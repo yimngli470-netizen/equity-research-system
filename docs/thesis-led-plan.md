@@ -2,18 +2,20 @@
 
 Created: 2026-10-06 (America/Los_Angeles)
 
-**Current phase: 3 — external evidence pipeline and industry study.**
-**Status: Phase 3 review follow-up accepted for release; Phase 2/3 code published and deployed November 23. Pause before Phase 4.**
+**Current phase: 4 — real-evidence Jev evaluation.**
+**Status: Phase 4 execution complete November 23; pause for review before Phase 5.**
 
-Latest review follow-up: Claude's Phase 3 findings are addressed in the isolated
-checkout and append-only [review packet](research/thesis-led/phase-3/claude-followup-001/response.md).
-C1 is fixed; 175 backend tests and 84 migrated-schema checks pass. Three recorded
-subscription evaluations consumed 51,629 input and 52,066 output tokens in 666.25
-seconds: two reports passed citation membership, with substantive semantic errors
-recorded; Broadcom's answer failed JSON parsing and was not rerolled. Twenty-four
-primary documents and dated reverse-valuation diagnostics are retained. These are
-process results, not forecast or trading validation. Phase 4 remains unapproved.
-The user separately authorized repairing Paper008 after this review follow-up.
+The user authorized Phase 4 with “continue on phase 4.” The
+[review packet](research/thesis-led/phase-4/README.md) records 150 source-anchored
+constructed claims, 180 Jev calls and four Claude Opus 5 subscription batches.
+Jev matched 95/100 frozen heldout labels, with no false support and 30/30 explicit
+contradictions detected, for an estimated $0.006225. Three incomplete Claude batches
+remain rejected; a separate partial-answer diagnostic matched 92/100, including two
+omissions. Source-attribution and temporal-label weaknesses prevent a strong model
+comparison. All frozen records remain intact; no rerolls. Recommend only a future
+monitored evidence-triage trial after independent label/packet review, not trading or
+forecast authority. Phase 5 is not authorized. The completed technical Paper008
+closeout and deployed Phase 2/3 application remain unchanged.
 
 ## Objective
 
@@ -46,8 +48,9 @@ investment at the entry valuation are three different achievements.
   These are a proposed research scope, not stock recommendations or a portfolio.
 - Working horizon: **12–24 months**, with observable next-quarter and six-month
   milestones. Use real issuer fiscal periods and publication dates.
-- Preserve technical Paper Pilot 008/run-v5, its automation, frozen rules, accounts
-  and finite schedule. Its existing scheduled work continues independently.
+- Preserve the completed technical Paper Pilot 008 archives, closeout accounting,
+  frozen rules and accounts. Its automation was deleted after verified completion
+  November 23; do not restart it as part of thesis research.
 - Keep the historical strategy holdout closed and episode-source review paused.
   Do not restart numerical fundamental screens as the default research direction.
 - No real brokerage orders, account funding or credit redemption. Do not invoke
@@ -101,7 +104,7 @@ frozen pilot nor activates later research budgets; those require their phase gat
 | 1 | Bounded scope, reuse audit and measurement contract | Source-linked findings, contract, offline verification | Complete; reviewed |
 | 2 | Trustworthy prediction storage and grading | Focused regression tests and reviewed migration plan | Complete; reviewed, published and deployed November 23 |
 | 3 | External evidence pipeline and first competing theses | One dated industry evidence pack and three company thesis cards | Review follow-up complete; published and deployed November 23 |
-| 4 | Real-evidence Jev evaluation | Fixed held-out results, errors, costs and integration recommendation | Not started |
+| 4 | Real-evidence Jev evaluation | Fixed held-out results, errors, costs and integration recommendation | Execution complete; review pending before Phase 5 |
 | 5 | Prospective probability study | Approximately 20 timestamped future-event forecasts and resolution rules | Not started |
 | 6 | Long-horizon paper research portfolio | Reviewed policy, tested accounting and initialized separate paper ledger | Not started |
 | 7 | Bounded monitoring and outcome review | A finite observation report; subsequent blocks need their own review | Not started |
@@ -376,6 +379,45 @@ comparison, revise the design at review rather than silently dropping cases.
 
 **Gate:** inspect held-out errors and costs; decide whether Jev merits a role and
 approve the precise next experiment. No automatic trade authority follows accuracy.
+
+### Phase 4 execution record — November 23, 2026
+
+Completed the registered 150-case challenge (50 development/100 heldout, 15 source
+captures, issuer-separated splits) and 30 paired option-order probes. Jev 1.14.0:
+180/180 valid calls, 148,211 input/8,439 output tokens, 13.24 aggregate call seconds,
+estimated API charge $0.006224862. Heldout 95/100 reference matches, contradiction
+recall 30/30, zero false support among 60 non-support cases, Brier 0.0621; no label
+flips in 30 order probes. These are evidence-entailment results, not forecasts.
+
+Claude Opus 5 subscription: four calls, 64,786 input/14,265 output, 162.72 seconds.
+All three primary batches omitted cases (46/50, 49/50, 49/50) and were rejected by
+the frozen whole-batch check; the probe batch returned 30/30. No retry/repair.
+An explicitly post-hoc exact-ID diagnostic scores retained answers: 92/100 heldout
+matches, with two omissions counted as failures. Do not interpret strict batch
+rejection as zero reasoning accuracy or claim Jev superiority from it.
+
+The post-output source audit found missing IEA publisher attribution and seven
+debatable temporal labels. Frozen gold remains unchanged. A separate sensitivity
+excluding the entire IEA document and all seven temporal cases leaves 95 heldout
+cases: Jev 93 matches; partial Claude 92, two omitted. The paired issuer-bootstrap
+accuracy-difference interval spans approximately -2.6 to +4.3 points. Eight clusters,
+shared templates and no independent human annotation panel limit all conclusions.
+The deterministic EPS guard matched 8/8 heldout cases at only 8% coverage.
+
+Eight harness tests and full receipt/source/scoring verification pass. All 24
+registered file hashes and 15 source capture offsets are intact, no incomplete
+transactions, no cap violations, no application/database or paper-pilot changes.
+Coordinator usage is additional/unmetered. Per-call registration preceded execution;
+the weekly aggregate ledger was populated after reconciliation, not backdated.
+
+Review packet: `research/thesis-led/phase-4/README.md`, `registration.json`,
+`results/metrics.json`, `results/partial-baseline-diagnostic.json`,
+`results/label-audit.json`, `results/verification.json`, and `usage.json`.
+Recommendation: no production integration now; a fresh monitored evidence-triage
+trial is worth considering after independent packet/label review. No new inference,
+forecast, portfolio, deployment or Phase 5 work without the next review gate.
+
+**Pause for user review before Phase 5.**
 
 ## Phase 5 — Register forward probability forecasts
 

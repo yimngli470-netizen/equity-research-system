@@ -1,5 +1,26 @@
 # Roadmap: From Quant Screener → Reliable AI Research Analyst
 
+## November 23, 2026 — Phase 4 Jev evaluation complete, review before Phase 5
+
+The authorized isolated evidence-entailment challenge is complete: 150 constructed
+claims from 15 retained sources, 50 development and 100 issuer-separated heldout.
+Jev 1.14.0 matched 95/100 frozen heldout labels, with 30/30 explicit contradictions
+caught and no false support. Total 180 calls cost an estimated $0.006225 at the
+captured published input rate. No forecasting, calibration or alpha claim follows.
+
+Four Claude Opus5 subscription batches used 64,786 input/14,265 output tokens.
+Three primary batches omitted cases and remain rejected; an explicit post-hoc
+partial-answer diagnostic matched 92/100 heldout labels, including two omissions.
+Source audit found missing IEA attribution and debatable temporal labels. An
+exclusion sensitivity does not show a reliable difference between models.
+Eight harness tests and source/request/usage/scoring verification pass. Full evidence,
+failures and limits are in `docs/thesis-jev-phase4-review.md` and the canonical
+planning directory. No rerolls or application/DB changes. Keep Jev outside the
+production path pending independent packet/label review and a bounded triage trial.
+Pause for the user before Phase5; do not run new forecasts or start a portfolio.
+Phase2/3 were deployed November23; technicalPaper008 finished and its automation
+was deleted after verified accounting. Older dated entries remain historical.
+
 ## October 7, 2026 — thesis-led Phase 3 complete, review pending
 
 The user authorized Phase 3 after confirming Claude published Phase 2. The isolated
