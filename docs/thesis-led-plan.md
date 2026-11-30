@@ -2,8 +2,12 @@
 
 Created: 2026-10-06 (America/Los_Angeles)
 
-**Current phase: 4 — real-evidence Jev evaluation.**
-**Status: Phase 4 execution complete November 23; pause for review before Phase 5.**
+**Phase 4 is complete and under user review.** On November 26 the user separately
+authorized a study refresh and registration of 20 forward events. The
+[November 26 register](research/thesis-led/phase-5/register-001/README.md) records
+both deliverables, the directional research calls and verified database IDs.
+On November 29 the user authorized paired probability collection. All 20 events now have independently recorded Jev and subscription Claude primary forecasts, verified in the deployed database before their cutoffs. Outcomes remain pending. See the [Phase 5 review](research/thesis-led/phase-5/paired-001/README.md). Phase 4 full-document review remains open, and Phase 6 awaits review.
+The [Phase 4 review follow-up](research/thesis-led/phase-4/full-document-review-002/README.md) has a validated, single Claude-reviewed reference for all 22 claims. The saved lexical baseline matched nine verdicts and supplied a complete accepted evidence set with the correct verdict for two. Full-document Jev evaluation remains pending.
 
 The user authorized Phase 4 with “continue on phase 4.” The
 [review packet](research/thesis-led/phase-4/README.md) records 150 source-anchored
@@ -14,7 +18,7 @@ remain rejected; a separate partial-answer diagnostic matched 92/100, including 
 omissions. Source-attribution and temporal-label weaknesses prevent a strong model
 comparison. All frozen records remain intact; no rerolls. Recommend only a future
 monitored evidence-triage trial after independent label/packet review, not trading or
-forecast authority. Phase 5 is not authorized. The completed technical Paper008
+forecast authority. The completed technical Paper008
 closeout and deployed Phase 2/3 application remain unchanged.
 
 ## Objective
@@ -104,8 +108,8 @@ frozen pilot nor activates later research budgets; those require their phase gat
 | 1 | Bounded scope, reuse audit and measurement contract | Source-linked findings, contract, offline verification | Complete; reviewed |
 | 2 | Trustworthy prediction storage and grading | Focused regression tests and reviewed migration plan | Complete; reviewed, published and deployed November 23 |
 | 3 | External evidence pipeline and first competing theses | One dated industry evidence pack and three company thesis cards | Review follow-up complete; published and deployed November 23 |
-| 4 | Real-evidence Jev evaluation | Fixed held-out results, errors, costs and integration recommendation | Execution complete; review pending before Phase 5 |
-| 5 | Prospective probability study | Approximately 20 timestamped future-event forecasts and resolution rules | Not started |
+| 4 | Real-evidence Jev evaluation | Fixed held-out results, errors, costs and integration recommendation | Execution complete, user review in progress |
+| 5 | Prospective probability study | Approximately 20 timestamped future-event forecasts and resolution rules | Study and contracts registered November 26. Both models submitted all 20 probabilities on November 29. Outcomes pending and collection complete, awaiting review. |
 | 6 | Long-horizon paper research portfolio | Reviewed policy, tested accounting and initialized separate paper ledger | Not started |
 | 7 | Bounded monitoring and outcome review | A finite observation report; subsequent blocks need their own review | Not started |
 
@@ -610,3 +614,12 @@ Do not expand into another strategy search simply to manufacture a positive resu
   remote CI and read-only application checks pass. Local mobile edits preserved.
   No model call, evidence import or Phase 4 activation. See
   research/thesis-led/deployments/2026-11-23/report.md.
+
+- 2026-11-26: independent review of Phase 4 (Claude; functionality and token efficiency only).
+  Harness and scoring verified. The templated short-excerpt benchmark is at ceiling (62/105
+  decisive cases solvable by a numbers-present check), so it does not test real evidence triage;
+  the Claude baseline failed on 50-case batching forced by the call cap; coordinating-chat tokens
+  remain unmetered. AVGO reports 2026-12-09 and MU 2026-12-17: Phase 5 registration is time-critical.
+  See [the review](research/thesis-led/phase-4/claude-review-2026-11-26.md). Phase 5 not authorized.
+
+- November 26, after the independent review, the user selected a blind packet for themselves or their reviewer. See the [follow-up](research/thesis-led/phase-4/full-document-review-002/README.md). The reviewer’s registration-timing note predates the completed 20-event registration. Formal probabilities are still pending.
