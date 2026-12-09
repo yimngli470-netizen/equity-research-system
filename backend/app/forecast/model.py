@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 HORIZON = 12
-COMPILER_VERSION = "2026-09-20.1"
+COMPILER_VERSION = "2026-12-06.1"
 
 # Hygiene clamps (the P8 lesson: every LLM-emitted number gets bounds enforced in code).
 _CLAMPS = {
@@ -61,7 +61,7 @@ class ScenarioPath:
     adjustments: list[str] = field(default_factory=list)
 
     @classmethod
-    def from_llm(cls, raw: dict, defaults: dict) -> "ScenarioPath":
+    def from_llm(cls, raw: dict, defaults: dict, *, recent_growth=(), actual_revenue=()) -> "ScenarioPath":
         """Parse + clamp one scenario from the LLM payload; pad/truncate paths to HORIZON.
         Missing values fall back to the driver-history medians (`defaults`)."""
         adjustments: list[str] = []
@@ -80,6 +80,24 @@ class ScenarioPath:
             if len(xs) != HORIZON:
                 adjustments.append(f"{key}: supplied {len(xs)} quarters; padded/truncated to {HORIZON}")
             xs = (xs + [xs[-1]] * HORIZON)[:HORIZON]
+            if clamp_key == "revenue_yoy":
+                revenues = list(actual_revenue)
+                amounts = raw.get("revenue_usd_path") or []
+                for i, change in enumerate(xs):
+                    if change < -1:
+                        raise ValueError(f"Revenue growth below -100% in quarter {i + 1}")
+                    projected = revenues[-4] * (1 + change) if len(revenues) >= 4 else None
+                    if not -.9 <= change <= 3:
+                        observed = [g for g in recent_growth if g is not None]
+                        supported = bool(observed and (change <= max(observed) if change > 3 else change >= min(observed)))
+                        amount = amounts[i] if isinstance(amounts, list) and i < len(amounts) else None
+                        reconciles = (type(amount) in (float, int) and math.isfinite(amount)
+                                      and projected is not None and math.isclose(projected, amount, rel_tol=.015, abs_tol=1))
+                        if not supported and not reconciles:
+                            raise ValueError(f"Exceptional revenue growth in quarter {i + 1} needs a reconciling USD revenue assumption")
+                    if projected is not None:
+                        revenues.append(projected)
+                return xs
             bounded = [_clamp(x, clamp_key) for x in xs]
             for i, (before, after) in enumerate(zip(xs, bounded), 1):
                 if before != after:

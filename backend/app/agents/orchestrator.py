@@ -110,9 +110,12 @@ async def _run_forecast(ticker: str, mode: str) -> AgentResult:
     """The driver-based forecast (4.2): one smart-cached Opus call → the `forecasts` row the
     valuation agent (and later the DCF) consume. Thin history degrades to a clean no-op."""
     from app.forecast.engine import ensure_forecast, summarize_forecast
+    from app.forecast.issuer_guidance import ForecastAwaitingActuals
 
     try:
         async with async_session() as db:
+            from app.ingestion.earnings_disclosures import ingest_disclosures
+            await ingest_disclosures(db, ticker)
             row, cached = await ensure_forecast(db, ticker, mode=mode if mode != "cache" else "smart")
         if row is None:
             return AgentResult(agent_type="forecast", success=True,
@@ -126,6 +129,8 @@ async def _run_forecast(ticker: str, mode: str) -> AgentResult:
                     "summary": summarize_forecast(row)},
             cached=cached,
         )
+    except ForecastAwaitingActuals as exc:
+        return AgentResult(agent_type="forecast", success=True, report={"skipped": str(exc)})
     except LLMUsageLimitError as e:
         logger.warning("[forecast] subscription usage limit hit for %s", ticker)
         return AgentResult(agent_type="forecast", success=False, error=str(e), usage_limited=True)
@@ -219,7 +224,7 @@ async def run_all_agents(
         result.results.append(agent_result)
         status = "cached" if agent_result.cached else ("ok" if agent_result.success else "FAILED")
         logger.info("[forecast] %s → %s", ticker, status)
-        if _limit_hit():
+        if _limit_hit() or not agent_result.success:
             return result
 
     for agent_type in analytical:

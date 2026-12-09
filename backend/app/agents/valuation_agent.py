@@ -214,7 +214,10 @@ replacement target. Numeric output fields are populated by code after your respo
 Explain whether this company's growth duration, operating margin path, reinvestment/cash conversion,
 dilution and risk justify the chosen method. Companies sharing an archetype can have different
 economics. Small market cap by itself earns no premium. Cyclicals use normalized earning power;
-financial companies need capital/distribution models. Identify unsupported assumptions honestly.
+financial companies need capital/distribution models. For a cyclical, distinguish the common
+normalized-earnings assumption from the sensitivity that holds each case's final forecast earnings
+through maturity. Explain which business development would support a different long-run earnings level.
+Identify unsupported assumptions honestly.
 Compare like periods and accounting bases: fiscal-year estimates are not NTM; provider-unspecified
 EPS is not GAAP. Explain material disagreement with street targets as a difference in assumptions,
 not proof either number is correct. A large downside gap calls for thesis/assumption review,

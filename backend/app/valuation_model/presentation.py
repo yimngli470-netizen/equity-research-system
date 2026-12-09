@@ -1,7 +1,8 @@
 """One response contract for current and historical valuation artifacts."""
 from copy import deepcopy
 from datetime import date
-from app.valuation_model.economics import MODEL_VERSION
+from app.valuation_model.economics import MODEL_VERSION, ValuationPolicy
+from app.valuation_model.equity import equity_dcf
 from app.valuation_model.target import scenario_summary
 
 
@@ -37,16 +38,57 @@ def _current_method(method, *, as_of, forecast_as_of=None, today=None, latest_fi
     return method
 
 
+def _cycle_sensitivity(pt, method):
+    """Reprice the saved funded paths with each final explicit year's earnings held to maturity."""
+    if not method.get("normalized_net_income"):
+        return None
+    scenarios = pt.scenarios or {}
+    target_date = _date(method.get("target_date"))
+    if not target_date:
+        return None
+    targets = {}
+    for name in ("bear", "base", "bull"):
+        scenario = scenarios.get(name) or {}
+        quarters = scenario.get("funded_quarters") or []
+        dcf = scenario.get("dcf") or {}
+        if len(quarters) < 8 or not dcf.get("cash_flows") or not scenario.get("policy"):
+            return None
+        try:
+            policy = ValuationPolicy(**scenario["policy"])
+            last_income = sum(q["net_income"] for q in quarters[-4:])
+            # equity_dcf grows its normalized starting income to maturity before fading.
+            anchor = last_income / (1 + policy.terminal_growth) ** policy.maturity_year
+            shares = quarters[0]["shares"] - dcf["cash_flows"][0]["net_share_change"]
+            alternative = equity_dcf(quarters, dcf["fcf_conversion"], dcf["discount_rate"], policy,
+                pt.as_of, target_date, shares, reference_price=dcf["repurchase_reference_price"],
+                stock_comp_ratio=dcf["stock_comp_ratio"], terminal_roe=dcf["terminal_roe"],
+                normalized_income=anchor)
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            # Older artifacts can lack the audited funding inputs for this comparison.
+            return None
+        targets[name] = alternative["price_at_horizon"]
+    return {"normalized_income_today": method["normalized_net_income"], "targets": targets}
+
+
 def price_target_payload(pt, *, today=None, latest_financial_end=None):
     method = _current_method(pt.method, as_of=pt.as_of, forecast_as_of=pt.forecast_as_of,
                              today=today, latest_financial_end=latest_financial_end)
     ready = method.get("status") == "ready"
+    if ready:
+        if any(str(adj).startswith("revenue_yoy_path ") and "adjusted to" in adj
+               for scenario in (pt.scenarios or {}).values() for adj in scenario.get("forecast_adjustments", [])):
+            message = ("This saved target used capped revenue growth. Run the full pipeline to value "
+                       "fresh scenario assumptions with the corrected forecast compiler.")
+            method["warnings"] = list(dict.fromkeys([*(method.get("warnings") or []), message]))
+        alternate = _cycle_sensitivity(pt, method)
+        if alternate:
+            method["cycle_sensitivity"] = alternate
     return {
         "as_of": pt.as_of.isoformat(), "forecast_as_of": pt.forecast_as_of.isoformat() if pt.forecast_as_of else None,
         "price_at": pt.price_at, "fair_value": pt.fair_value if ready else None,
         "price_target": pt.price_target if ready else None, "horizon_months": pt.horizon_months,
         "upside": pt.upside if ready else None, "probabilities": pt.probabilities,
-        "scenarios": scenario_summary(pt.scenarios) if ready else {}, "modes": pt.modes if ready else {},
+        "scenarios": scenario_summary(pt.scenarios) if ready or method.get("status") == "review_required" else {}, "modes": pt.modes if ready else {},
         "method": method, "wacc": pt.wacc, "sensitivity": pt.sensitivity if ready else {},
         "street_target_mean": pt.street_target_mean,
     }

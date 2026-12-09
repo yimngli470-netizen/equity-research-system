@@ -128,6 +128,10 @@ def compute_position_size(
     cur = round(max(current_weight_pct, 0.0), 2)
 
     # Non-buys: trim/exit/hold the EXISTING position (target is relative to what's held).
+    if cur == 0 and signal in {"REDUCE", "SELL"}:
+        return SizingResult(action="hold", target_weight_pct=0, current_weight_pct=0, delta_pct=0,
+                            max_weight_pct=MAX_POSITION_PCT, tier="none",
+                            rationale="No holding to trim. Avoid initiating a position on this thesis.")
     if signal in {"SELL", "REDUCE", "HOLD"}:
         target = {"SELL": 0.0, "REDUCE": round(cur * 0.5, 2), "HOLD": cur}[signal]
         action = {"SELL": "exit", "REDUCE": "trim", "HOLD": "hold"}[signal]
@@ -147,6 +151,10 @@ def compute_position_size(
     conv_m = _conviction_mult(conviction)
     conf_m = _CONF_MULT.get(confidence, 0.8)
     risk_m, risk_note = _risk_mult(risk_flags)
+    if risk_m == 0:
+        return SizingResult(action="hold", target_weight_pct=cur, current_weight_pct=cur, delta_pct=0,
+                            max_weight_pct=MAX_POSITION_PCT, tier=_tier(cur), multipliers={"risk": 0.0},
+                            rationale=f"{risk_note}. Hold current exposure and defer additions.")
     conc_m, conc_note = _concentration_mult(sector_weight, corr_with_book)
     cal_m = max(min(calibration_factor, 1.0), 0.0)
 

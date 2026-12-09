@@ -170,6 +170,14 @@ def patch_world(engine, monkeypatch):
                     # The bull/bear debate (DebateAgent) asks for both cases in one call → nest them.
                     if "DUAL ADVOCATE" in system:
                         payload = {"bull": _AGENT_REPORT, "bear": _AGENT_REPORT}
+                    elif "You are the JUDGE" in system:
+                        block = messages[-1]["content"].split("UNWEIGHTED HOUSE SCENARIOS FOR REVIEW\n")[1]
+                        packet, _ = json.JSONDecoder().raw_decode(block)
+                        payload = {**_AGENT_REPORT, "scenario_review": {
+                            "status": "accepted", "reconciliation": "The modeled downside supports caution.",
+                            "cases": {k: {"target": v["target"], "implied_forward_pe": v["implied_forward_pe"],
+                                          "reason": "The case uses fixture earnings and cash conversion."}
+                                      for k, v in packet["cases"].items()}}}
                     elif "driver-based" in system:  # the forecast assumptions call (4.2)
                         payload = _FORECAST_ASSUMPTIONS
                     else:
@@ -188,6 +196,8 @@ def patch_world(engine, monkeypatch):
     monkeypatch.setattr("app.config.settings.llm_backend", "api", raising=False)
     # No real third-party calls: FMP (earnings surprises) is gated on this key being set.
     monkeypatch.setattr("app.config.settings.fmp_api_key", None, raising=False)
+
+    monkeypatch.setattr("app.ingestion.earnings_disclosures._fetch", lambda ticker, previous: [])
 
     # EDGAR — keep the real parser, fake the HTTP.
     monkeypatch.setattr("app.ingestion.edgar.get_cik", lambda t: 1)

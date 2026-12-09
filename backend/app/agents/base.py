@@ -157,6 +157,14 @@ class BaseAgent(ABC):
         Subclasses override; the prompt hash is appended automatically."""
         return None
 
+    async def _eps_marker(self, db, ticker):
+        from app.measurement.adjusted_eps import latest_issuer_eps
+        return (await latest_issuer_eps(db, ticker)).marker()
+
+    async def _disclosure_urls(self, db, ticker):
+        from app.ingestion.earnings_disclosures import house_disclosures
+        return [doc["source_url"] for doc in await house_disclosures(db, ticker)]
+
     async def _full_fingerprint(self, db: AsyncSession, ticker: str) -> dict | None:
         """Agent's data fingerprint + a hash of the system prompt, so ANY prompt/schema change
         auto-invalidates every cached report generated under the old prompt."""
@@ -164,6 +172,10 @@ class BaseAgent(ABC):
         if fp is None:
             return None
         fp = dict(fp)
+        urls = await self._disclosure_urls(db, ticker)
+        if urls:
+            fp["issuer_disclosures"] = urls
+        fp["adjusted_eps"] = await self._eps_marker(db, ticker)
         fp["prompt"] = hashlib.sha256(self.get_system_prompt().encode()).hexdigest()[:12]
         return fp
 
@@ -196,13 +208,30 @@ class BaseAgent(ABC):
         Pure code, no LLM — keeps agents from narrating stale data as 'current'."""
         # Anchor the agent in real time so it stops hallucinating "validation_date: 2024-12-19"
         # and so claims about "current" / "latest" data have a concrete reference point.
-        prefix_parts = [f"Today's date is {date.today().isoformat()}."]
+        from app.measurement.adjusted_eps import latest_issuer_eps
+        basis = await latest_issuer_eps(db, ticker)
+        prefix_parts = [f"Today's date is {date.today().isoformat()}.", basis.context()]
 
         # If a quarter was reported in the last 90 days, surface it so agents anchor
         # their analysis on the just-released quarter instead of the prior one.
         recency = await self._get_recency_marker(db, ticker)
         if recency:
             prefix_parts.append(recency)
+
+        from app.ingestion.earnings_disclosures import house_disclosures
+        disclosures = await house_disclosures(db, ticker)
+        if disclosures:
+            prefix_parts.append(
+                "Dated issuer disclosures follow in filing order. Before using a material premise, "
+                "reconcile later updates on the same matter with the transcript, news, prior forecasts "
+                "and analyst opinions below. Identify the effective date and the latest supported state. "
+                "An earlier intention can be reversed. A later filing about a separate matter does not "
+                "supersede it. If sources conflict and the current state is unclear, qualify the claim. "
+                "Explain any material impact briefly in your existing conclusion."
+            )
+        for doc in disclosures:
+            prefix_parts.append(f"Issuer disclosure ({doc['kind']}, filed {doc['date']}), "
+                                f"{doc['source_url']}\n{doc['excerpt']}")
 
         # Deterministic data freshness warnings — prevents agents from calling
         # stale data current. Pure code (no LLM); only emits when something is
@@ -315,10 +344,9 @@ class BaseAgent(ABC):
         if days_old < 0 or days_old > 90:
             return None
         return (
-            f"NOTE: {ticker}'s most recently reported quarter is {latest.period} "
+            f"NOTE: {ticker}'s most recent structured quarterly statement is {latest.period} "
             f"(ended {latest.period_end_date}, {days_old} days ago). "
-            f"Anchor your analysis on THIS quarter — discuss what changed in {latest.period} "
-            f"vs prior quarters, not just trailing trends."
+            "Use any newer issuer release supplied alongside it for the latest reported results."
         )
 
     async def _get_cached(self, db: AsyncSession, ticker: str) -> AnalysisReport | None:
@@ -334,7 +362,14 @@ class BaseAgent(ABC):
             .order_by(AnalysisReport.run_date.desc())
             .limit(1)
         )
-        return result.scalar_one_or_none()
+        row = result.scalar_one_or_none()
+        if row and isinstance(row.report, dict) and "error" in row.report:
+            return None
+        if row and (row.input_fingerprint or {}).get("issuer_disclosures", []) != await self._disclosure_urls(db, ticker):
+            return None
+        if row and (row.input_fingerprint or {}).get("adjusted_eps") != await self._eps_marker(db, ticker):
+            return None
+        return row
 
     async def _save_report(self, db: AsyncSession, ticker: str, report: dict,
                            fingerprint: dict | None = None):

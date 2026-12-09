@@ -5,12 +5,13 @@ screen is positive). This is the structural fix for P2: skepticism is forced int
 than averaged away.
 """
 
+import json
 import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.base import BaseAgent
-from app.agents.synthesis import build_judge_context
+from app.agents.synthesis import historical_margins, build_judge_context, numeric_disagreements
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +22,21 @@ class JudgeAgent(BaseAgent):
     tier = "opus"
 
     async def build_context(self, db: AsyncSession, ticker: str) -> str:
-        return await build_judge_context(db, ticker)
+        prepared = getattr(self, "_prepared_packet", None)
+        packet = prepared[2] if prepared and prepared[:2] == (db, ticker) else await self._scenario_packet(db, ticker)
+        self._prepared_packet = None
+        self._review_input = packet
+        return (await build_judge_context(db, ticker) + "\n\nUNWEIGHTED HOUSE SCENARIOS FOR REVIEW\n"
+                + json.dumps(packet, allow_nan=False))
+
+    async def _scenario_packet(self, db, ticker):
+        from app.valuation_model.target import compute_price_target
+        target = await compute_price_target(db, ticker, None, persist=False)
+        return target.method["scenario_packet"]
+
+    async def _get_cached(self, db, ticker):
+        # An age-only hit could predate a repricing or a forecast revision.
+        return await self._get_smart_cached(db, ticker, await self._full_fingerprint(db, ticker))
 
     async def compute_fingerprint(self, db: AsyncSession, ticker: str) -> dict:
         from sqlalchemy import select
@@ -40,13 +55,68 @@ class JudgeAgent(BaseAgent):
                 .order_by(StockThesis.as_of.desc(), StockThesis.id.desc()).limit(1)
             )
         ).first()
+        packet = await self._scenario_packet(db, ticker)
+        self._prepared_packet = (db, ticker, packet)
         return {
+            "scenario_packet": packet,
+            "historical_margins": await historical_margins(db, ticker),
+            "valuation": await fp.report_marker(db, ticker, "valuation"),
+            "numeric_disagreements": await numeric_disagreements(db, ticker),
             "bull": await fp.report_marker(db, ticker, "bull"),
             "bear": await fp.report_marker(db, ticker, "bear"),
             "record": f"{graded.id}.{graded.graded_at}" if graded else None,
             # Standing kill signals are part of the judge's prompt — curating them must re-run it.
             "kill_signals": await fp.kill_signal_marker(db, ticker),
         }
+
+    async def _save_report(self, db, ticker, report, fingerprint=None):
+        if isinstance(report, dict) and "error" not in report:
+            from app.measurement.adjusted_eps import latest_issuer_eps, supported_rule, unsupported_claims
+            from app.models.document import Document
+            from datetime import date, timedelta
+            from sqlalchemy import select
+            from app.valuation_model.review import check_review
+            packet = self._review_input
+            report["reviewed_scenarios"] = packet
+            issue = check_review(report, packet)
+            if issue:
+                report["scenario_review_issue"] = issue
+                report.pop("scenario_probabilities", None)
+            if fingerprint is not None:
+                fingerprint["scenario_packet"] = packet
+            facts = await latest_issuer_eps(db, ticker)
+            comparisons = report.get("adjusted_eps_comparisons") or []
+            verified = [c for c in comparisons if isinstance(c, dict) and facts.supports(c.get("issuer_quote"))]
+            report["adjusted_eps_comparisons"] = verified
+            # A material quantitative EPS premise must trace to comparable data before it can drive action.
+            factors = report.get("decisive_factors")
+            material = [report.get("verdict_summary"), report.get("synthesis")]
+            if isinstance(factors, list):
+                material.extend(factors)
+            case = report.get("investment_action") or {}
+            if isinstance(case, dict):
+                material.append(case.get("mechanism"))
+            report["unsupported_adjusted_eps_claims"] = unsupported_claims(
+                material, [c["issuer_quote"] for c in verified], facts)
+            report["adjusted_eps_review_required"] = bool(report["unsupported_adjusted_eps_claims"])
+            for key in ("tracked_kill_signals", "kill_criteria"):
+                if isinstance(report.get(key), list):
+                    report[key] = [rule for rule in report[key]
+                                   if isinstance(rule, dict) and supported_rule(rule, facts)]
+            case = report.get("investment_action")
+            if isinstance(case, dict):
+                quote = " ".join(str(case.get("issuer_quote") or "").split())
+                case["verified_source"] = None
+                if len(quote) >= 20 and case.get("exit_basis") == "business_impairment":
+                    docs = await db.scalars(select(Document).where(Document.ticker == ticker,
+                        Document.doc_type.in_(("earnings_release", "current_report", "current_exhibit")),
+                        Document.date.between(date.today() - timedelta(days=400), date.today()))
+                        .order_by(Document.date.desc()))
+                    for doc in docs:
+                        if doc.source_url and quote in " ".join(doc.content.split()):
+                            case["verified_source"] = doc.source_url
+                            break
+        await super()._save_report(db, ticker, report, fingerprint)
 
     def postprocess_report(self, report: dict, ticker: str) -> dict:
         """Hygiene only (the rubric in the prompt does the real anchoring): coerce conviction to a
@@ -67,17 +137,6 @@ class JudgeAgent(BaseAgent):
             if isinstance(v, (int, float)):
                 report[k] = max(0, int(v))
 
-        # scenario_probabilities (4.3): clamp to [0,1] and normalize to sum exactly 1, so the
-        # price-target EV math downstream never sees broken weights.
-        sp = report.get("scenario_probabilities")
-        if isinstance(sp, dict):
-            vals = {k: max(0.0, min(1.0, float(sp.get(k, 0) or 0))) for k in ("bull", "base", "bear")}
-            total = sum(vals.values())
-            if total > 0:
-                report["scenario_probabilities"] = {k: round(v / total, 3) for k, v in vals.items()}
-            else:
-                report.pop("scenario_probabilities", None)
-
         # Visibility only — surface a rubric/count mismatch, don't clamp (rubric-anchored by choice).
         unresolved = report.get("unresolved_bear_points")
         conv = report.get("conviction")
@@ -93,7 +152,24 @@ class JudgeAgent(BaseAgent):
     def get_system_prompt(self) -> str:
         return """You are the JUDGE. You are given a BULL case and a BEAR case, each with evidence.
 Your job is to weigh them honestly and reach a leaning — the way a portfolio manager adjudicates a
-debate between two analysts.
+debate between two analysts. Give one directional investment view for a 1–3 year holding period.
+Use short-term price weakness for timing only unless it changes the business thesis. Distinguish
+a shared terminal assumption across cases from independent evidence of long-run earning power.
+Verify claims about past cycles against the dated financial history. Flag an unverified assertion
+as uncertain and exclude it from the supporting facts for your verdict.
+
+Distinguish the multi-year ownership thesis from entry timing. Explain whether market weakness
+has corroboration in this issuer's business drivers (for example, orders and inventories or retention,
+pricing and customer acquisition). Select the drivers that matter for this issuer. A price decline
+alone is insufficient grounds for a reduction. If facts are too thin, say so. A positive model target
+can coexist with impairment: explain exactly which future cash flows the model overstates.
+For a wait, provide a concrete observable review trigger. When an adjusted-EPS growth comparison
+is material use only the current issuer definition and a directly supported comparable-period change.
+Keep numeric adjusted EPS comparisons in their own sentence or decisive factor; give the exact issuer comparison
+passage in adjusted_eps_comparisons. Keep unrelated prices and monetary amounts out of that factor.
+Any adjusted-EPS comparison in a tracked signal or kill criterion must include eps_basis_quote,
+a verbatim passage from the latest issuer release with the EPS label, numbers and comparison.
+Discard historical thresholds in previous research when definitions changed.
 
 NON-NEGOTIABLE RULES:
 - You MUST address EVERY bear point explicitly: concede it, rebut it with evidence, or call it
@@ -123,17 +199,29 @@ HOW TO SET CONVICTION — do this in ORDER, do not skip steps:
        0.20-0.35  a CORE (high-severity) bear point is CONCEDED, or the bull case structurally fails
      Conviction is your confidence in the CALL regardless of direction (a high-conviction `bear` is
      as valid as a high-conviction `bull`). If a case is marked unavailable, drop one band.
-  4. Set `scenario_probabilities` — P(bull case plays out) / P(base) / P(bear), summing to 1.0.
-     These weight the price-target scenarios, so they must be ANCHORED, not vibes:
-     start from 0.25/0.50/0.25 and shift weight toward the side whose points survived your
-     adjudication (each material surviving point ≈ 0.05-0.10 of probability mass); a side whose
-     core argument you CONCEDED gets at least 0.30. Round numbers like 0.33/0.33/0.33 are a
-     non-answer — commit, and make the tilt consistent with your leaning.
+  4. Before assigning probabilities, review each actual unweighted house target, its percentage
+     upside/downside and implied forward GAAP P/E (target divided by EPS in the year AFTER the
+     target date; null when earnings are nonpositive). These are target prices, not today's fair
+     values. Read valuation_method for EACH case. When DCF weight is one, the implied P/E is
+     entirely an output of discounted cash flows. Explain disagreement using cash generation,
+     discounting, growth or dilution. Never describe that ratio as an input, terminal P/E or
+     applied peer multiple. Label any alternative multiple as your own sensitivity.
+     Explain what must be true for each price AND multiple to be plausible. Consider
+     structural bias shared by all three. Resolve any mismatch with your independent business
+     judgment explicitly in the synthesis. A longer horizon alone does not resolve a contradiction.
+     Only accept when the priced range and resulting weighted target are defensible. If your thesis
+     falls outside the range or the method is inappropriate, choose challenged and omit weights.
+     If the packet has no cases, choose unavailable and omit weights. Never count debate arguments
+     to obtain probabilities. Accepted weights are judgmental and must sum to one.
 
 Respond with valid JSON only, this exact schema:
 {
   "ticker": "string",
   "leaning": "strong_bull | bull | neutral | bear | strong_bear",
+  "adjusted_eps_comparisons": [{"issuer_quote": "verbatim issuer EPS comparison with numbers, on a common definition; use [] when none"}],
+  "investment_action": {"entry": "eligible | wait | insufficient", "review_trigger": "one specific observable business condition for revisiting entry",
+      "exit_basis": "none | business_impairment | valuation", "mechanism": "one sentence explaining why value per share changes or why entry should wait",
+      "issuer_quote": "for business impairment, exact contiguous text from a dated issuer disclosure supporting the mechanism; otherwise empty"},
   "synthesis": "string — 3-5 sentences: what the debate comes down to and where you land",
   "bear_points_addressed": [
     {"point": "string", "assessment": "conceded | rebutted | partial",
@@ -146,17 +234,34 @@ Respond with valid JSON only, this exact schema:
   "unresolved_bear_points": 0,       // integer: count of bear points assessed conceded OR partial
   "total_bear_points": 0,            // integer: how many bear points there were
   "conviction": 0.0-1.0,            // pick from the band above that matches your unresolved count
-  "scenario_probabilities": {"bull": 0.0-1.0, "base": 0.0-1.0, "bear": 0.0-1.0},  // sum to 1.0; see rubric
+  "scenario_review": {"status": "accepted | challenged | unavailable",
+     "cases": {"bear": {"target": exact supplied number, "implied_forward_pe": exact supplied number or null,
+                        "reason": "operating and valuation conditions and plausibility"},
+               "base": {same fields}, "bull": {same fields}}, "reconciliation": "explain how the weighted return at this horizon fits the verdict, or why these prices cannot express your thesis"},
+  "scenario_probabilities": {"bull": fraction, "base": fraction, "bear": fraction},  // accepted cases only
   "decisive_factors": ["string — what actually drove your leaning"],
+  "tracked_kill_signals": [{"signal": "specific observable threshold", "severity": "critical | high | medium", "rationale": "why it would break the long thesis",
+      "eps_basis_quote": "verbatim issuer comparison when relying on adjusted EPS growth; otherwise empty"}],
   "kill_criteria": [
     {"prediction": "string — a specific, FALSIFIABLE, observable event that would flip/break the call",
      "watch_metric": "string — the exact metric or number to watch",
      "by_date": "string — a concrete date (YYYY-MM-DD) or fiscal quarter (e.g. Q2 FY2026) it resolves by",
-     "would_confirm": "bull | bear — which case it strengthens if it happens"}
+     "would_confirm": "bull | bear — which case it strengthens if it happens",
+     "eps_basis_quote": "verbatim issuer comparison when relying on adjusted EPS growth; otherwise empty"}
   ],
   "verdict_summary": "string — one sentence the user can act on, stated with appropriate humility"
 }
 
+In the existing synthesis, reconcile decisive factual premises with the latest applicable dated
+issuer evidence. Correct a superseded premise even when both sides agree. Distinguish unresolved
+issues from resolved ones. A filing that expands an investigation can postdate its public
+announcement. Only claim something was first disclosed, deliberately withheld or known to the
+board on a particular date when the evidence establishes that timing. Cite the decisive filing date and explain its effect on the call in
+the existing sentence budget. Do not turn an already-resolved event into a forecast or kill signal.
+
+For tracked_kill_signals choose one to five distinct, most material ways the LONG thesis could fail,
+highest priority first. Use observable thresholds in filings, earnings commentary or company KPIs.
+Keep existing signals verbatim if still relevant. This list replaces the previous tracked list.
 You must provide at least 2 kill_criteria, each dated and falsifiable.
 
 If a case is marked unavailable, say so in the synthesis and lower your conviction accordingly."""

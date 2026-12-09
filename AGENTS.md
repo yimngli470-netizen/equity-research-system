@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## Publishing changes
+
+After verifying a project fix or update, commit it and push it to this project’s GitHub repository. Confirm the commit reached the remote and report the result.
+
 This project's canonical documentation for AI coding agents lives in **[`CLAUDE.md`](./CLAUDE.md)**
 (architecture, how to run, project structure, data flow, conventions) and
 **[`ANALYST_ROADMAP.md`](./ANALYST_ROADMAP.md)** (current direction + dated progress log).

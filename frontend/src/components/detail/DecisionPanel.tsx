@@ -3,6 +3,7 @@ import Card from '../primitives/Card';
 import ConfidencePill from '../primitives/ConfidencePill';
 import SignalBadge from '../primitives/SignalBadge';
 import type { Decision } from '../../api/client';
+import './DecisionPanel.css';
 
 type PtBasis = 'gaap' | 'operating';
 
@@ -12,7 +13,7 @@ interface Props {
 
 export default function DecisionPanel({ decision }: Props) {
   return (
-    <Card padding={24} style={{ marginBottom: 18 }}>
+    <Card padding={24} className="decision-panel" style={{ marginBottom: 18 }}>
       <div
         style={{
           display: 'flex',
@@ -23,57 +24,27 @@ export default function DecisionPanel({ decision }: Props) {
           gap: 12,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+        <div className="decision-panel-signal" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <SignalBadge signal={decision.final_signal} size="lg" variant="prominent" />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
             <ConfidencePill confidence={decision.confidence} />
-            <span style={{ fontSize: 11, color: 'var(--color-ink-3)' }}>
-              {decision.raw_signal !== decision.final_signal ? (
-                <>
-                  Quant screen{' '}
-                  <span style={{ textDecoration: 'line-through', color: 'var(--color-ink-3)' }}>
-                    {decision.raw_signal.replace(/_/g, ' ')}
-                  </span>{' '}
-                  · adjusted ·{' '}
-                </>
-              ) : (
-                <>Composite {decision.raw_composite.toFixed(2)} · </>
-              )}
-              {decision.risk_flags.length} flag{decision.risk_flags.length !== 1 ? 's' : ''}
-            </span>
-            {decision.judge_leaning && (
-              <span style={{ fontSize: 11, color: 'var(--color-ink-3)' }}>
-                Judge:{' '}
-                <span style={{ color: 'var(--color-ink-2)', textTransform: 'capitalize' }}>
-                  {decision.judge_leaning.replace(/_/g, ' ')}
-                </span>
-                {decision.judge_conviction != null && (
-                  <>
-                    {' · conviction '}
-                    <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-ink-2)' }}>
-                      {decision.judge_conviction.toFixed(2)}
-                    </span>
-                  </>
-                )}
-              </span>
-            )}
           </div>
         </div>
         <div
           style={{
-            fontSize: 11,
+            fontSize: 'var(--text-caption, 11px)',
             color: 'var(--color-ink-3)',
             letterSpacing: '.06em',
             textTransform: 'uppercase',
             fontWeight: 600,
           }}
         >
-          Decision · {decision.date}
+          {decision.reasoning.startsWith('Investment view') ? '1–3 year house rating' : 'Recorded pipeline decision'} · {decision.date}
         </div>
       </div>
       <p
         style={{
-          fontSize: 14,
+          fontSize: 'var(--text-reading, 14px)',
           lineHeight: 1.65,
           color: 'var(--color-ink)',
           margin: 0,
@@ -82,7 +53,7 @@ export default function DecisionPanel({ decision }: Props) {
           maxWidth: '70ch',
         }}
       >
-        {decision.reasoning}
+        {decision.reasoning.startsWith('Investment view') ? decision.reasoning : 'This saved decision used the earlier scoring and risk rules.'}
       </p>
       {decision.price_target && <PriceTargetBlock pt={decision.price_target} signal={decision.final_signal} />}
       {decision.position_sizing && <SizingBlock sizing={decision.position_sizing} />}
@@ -112,17 +83,18 @@ function ScenarioLegsTable({
   const cell: React.CSSProperties = {
     padding: '2px 10px 2px 0',
     fontFamily: 'var(--font-mono)',
-    fontSize: 11.5,
+    fontSize: 'var(--text-caption-plus, 11.5px)',
     textAlign: 'right',
   };
   const label: React.CSSProperties = { ...cell, textAlign: 'left', color: 'var(--color-ink-3)' };
   return (
-    <table style={{ borderCollapse: 'collapse', margin: '8px 0 0' }}>
+    <>
+    <table className="scenario-comparison-table" aria-label="Valuation scenarios" style={{ borderCollapse: 'collapse', margin: '8px 0 0' }}>
       <thead>
         <tr>
           <th style={label} />
           {cols.map((s) => (
-            <th key={s} style={{ ...cell, color: 'var(--color-ink-3)', fontWeight: 600, textTransform: 'capitalize' }}>
+            <th key={s} scope="col" style={{ ...cell, color: 'var(--color-ink-3)', fontWeight: 600, textTransform: 'capitalize' }}>
               {s}
               {typeof probabilities?.[s] === 'number' && (
                 <span style={{ fontWeight: 400 }}> {((probabilities[s] as number) * 100).toFixed(0)}%</span>
@@ -134,46 +106,77 @@ function ScenarioLegsTable({
       <tbody>
         {hasMultiple && <>
         <tr>
-          <td style={label}>DCF at target date</td>
+          <th scope="row" style={{ ...label, fontWeight: 400 }}>DCF at target date</th>
           {cols.map((s) => (
             <td key={s} style={cell}>{fmt(dcfOf(s))}</td>
           ))}
         </tr>
         <tr>
-          <td style={label}>Forward-earnings value</td>
+          <th scope="row" style={{ ...label, fontWeight: 400 }}>Forward-earnings value</th>
           {cols.map((s) => (
             <td key={s} style={cell}>{fmt(multOf(s))}</td>
           ))}
         </tr>
         </>}
         <tr>
-          <td style={{ ...label, color: 'var(--color-ink-2)' }}>Scenario target</td>
+          <th scope="row" style={{ ...label, fontWeight: 400, color: 'var(--color-ink-2)' }}>Scenario target</th>
           {cols.map((s) => (
             <td key={s} style={{ ...cell, fontWeight: 600, color: 'var(--color-ink)' }}>
               {fmt(blendOf(s))}
             </td>
           ))}
         </tr>
+        {!op && <tr>
+        <th scope="row" style={label}>Implied forward GAAP P/E</th>
+        {cols.map(s => <td key={s} style={cell}>{scenarios[s].implied_forward_pe?.toFixed(1) ?? '—'}{scenarios[s].implied_forward_pe != null && '×'}</td>)}
+      </tr>}
       </tbody>
     </table>
+    <div className="scenario-comparison-cards" aria-label="Valuation scenarios">
+      {cols.map((s) => (
+        <section key={s} className={`scenario-comparison-card scenario-comparison-card--${s}`} aria-label={`${s} scenario`}>
+          <div className="scenario-comparison-heading">
+            <div>
+              <strong className="scenario-comparison-name">{s}</strong>
+              {typeof probabilities?.[s] === 'number' && (
+                <span className="scenario-comparison-probability">{((probabilities[s] as number) * 100).toFixed(0)}% probability</span>
+              )}
+            </div>
+            <div className="scenario-comparison-target">
+              <span>Scenario target</span>
+              <strong>{fmt(blendOf(s))}</strong>
+              {!op && scenarios[s].implied_forward_pe != null && <small>Forward P/E {scenarios[s].implied_forward_pe.toFixed(1)}×</small>}
+            </div>
+          </div>
+          {hasMultiple && (
+            <dl className="scenario-comparison-legs">
+              <div><dt>DCF at target date</dt><dd>{fmt(dcfOf(s))}</dd></div>
+              <div><dt>Forward-earnings value</dt><dd>{fmt(multOf(s))}</dd></div>
+            </dl>
+          )}
+        </section>
+      ))}
+    </div>
+    </>
   );
 }
 
 function BasisToggle({ basis, onChange }: { basis: PtBasis; onChange: (b: PtBasis) => void }) {
   const opts: [PtBasis, string][] = [['gaap', 'GAAP'], ['operating', 'Operating DCF sensitivity']];
   return (
-    <div style={{ display: 'inline-flex', marginTop: 6, border: '1px solid var(--color-rule)', borderRadius: 6, overflow: 'hidden', width: 'fit-content' }}>
+    <div className="valuation-basis-toggle" role="group" aria-label="Valuation basis">
       {opts.map(([key, lbl]) => {
         const active = basis === key;
         return (
           <button
             key={key}
+            type="button"
+            aria-pressed={active}
             onClick={() => onChange(key)}
             title={key === 'operating'
               ? 'Sensitivity using an operating earnings-to-cash bridge; not company-reported non-GAAP EPS'
               : 'Value on reported GAAP net income'}
             style={{
-              fontSize: 10, fontWeight: 500, padding: '3px 9px', border: 'none', cursor: 'pointer',
               background: active ? 'var(--color-ink)' : 'transparent',
               color: active ? 'var(--color-bg)' : 'var(--color-ink-3)',
             }}
@@ -191,9 +194,10 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
   const [selectedBasis, setBasis] = useState<PtBasis>('gaap');
   const basis = hasOperating ? selectedBasis : 'gaap';
   if (pt.price_target == null || pt.method?.status !== 'ready') return (
-    <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--color-rule-soft)', fontSize: 12, lineHeight: 1.6 }}>
-      <strong>{pt.method?.status === 'refresh_required' ? 'Valuation needs a refresh' : 'Valuation unavailable'}</strong>
+    <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--color-rule-soft)', fontSize: 'var(--text-small, 12px)', lineHeight: 1.6 }}>
+      <strong>{pt.method?.status === 'review_required' ? 'House target under review' : pt.method?.status === 'refresh_required' ? 'Valuation needs a refresh' : 'Valuation unavailable'}</strong>
       <p style={{ margin: '4px 0', color: 'var(--color-ink-2)' }}>{pt.method?.issues?.join(' ') || 'Run analysis to build dated scenarios with the current model.'}</p>
+      {pt.method?.status === 'review_required' && pt.scenarios && <ScenarioLegsTable scenarios={pt.scenarios} probabilities={{}} basis="gaap" />}
       <span style={{ color: 'var(--color-ink-3)' }}>Last calculation {pt.as_of} · forecast {pt.forecast_as_of || 'unavailable'}</span>
     </div>
   );
@@ -206,21 +210,11 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
   const shownPt = m?.price_target ?? pt.price_target;
   const shownUpside = m?.upside ?? pt.upside;
   return (
-    <div
-      style={{
-        marginTop: 16,
-        paddingTop: 16,
-        borderTop: '1px solid var(--color-rule-soft)',
-        display: 'flex',
-        alignItems: 'flex-start',
-        gap: 18,
-        flexWrap: 'wrap',
-      }}
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 110 }}>
+    <div className="decision-panel-section valuation-target-block">
+      <div className="decision-panel-headline">
         <span
           style={{
-            fontSize: 10,
+            fontSize: 'var(--text-micro, 10px)',
             letterSpacing: '.06em',
             textTransform: 'uppercase',
             fontWeight: 600,
@@ -244,7 +238,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
         >
           ${shownPt.toFixed(0)}
         </span>
-        <span style={{ fontSize: 11, color: 'var(--color-ink-3)' }}>
+        <span style={{ fontSize: 'var(--text-caption, 11px)', color: 'var(--color-ink-3)' }}>
           {shownUpside != null && (
             <>
               {shownUpside >= 0 ? '+' : ''}
@@ -253,18 +247,18 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
           )}
           {pt.street_target_mean != null && <>{' · street $'}{pt.street_target_mean.toFixed(0)} ({pt.method.street_as_of})</>}
         </span>
-        <span style={{ fontSize: 11, color: 'var(--color-ink-3)' }}>
+        <span style={{ fontSize: 'var(--text-caption, 11px)', color: 'var(--color-ink-3)' }}>
           Reference ${pt.price_at?.toFixed(2) ?? '—'} · {pt.method.price_date}
         </span>
-        <span style={{ fontSize: 11, color: 'var(--color-ink-3)' }}>
+        <span style={{ fontSize: 'var(--text-caption, 11px)', color: 'var(--color-ink-3)' }}>
           Present DCF ${(m?.fair_value ?? pt.fair_value)?.toFixed(0) ?? '—'} · {pt.as_of}
         </span>
         {hasOperating && <BasisToggle basis={basis} onChange={setBasis} />}
       </div>
-      <div style={{ flex: 1, minWidth: 220 }}>
+      <div className="valuation-target-analysis">
         <p
           style={{
-            fontSize: 12,
+            fontSize: 'var(--text-small, 12px)',
             lineHeight: 1.6,
             color: 'var(--color-ink-2)',
             margin: 0,
@@ -279,25 +273,31 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
         </p>
         {pt.scenarios && <ScenarioLegsTable scenarios={pt.scenarios} probabilities={pt.probabilities} basis={basis} />}
         {hasOperating && (
-          <p style={{ fontSize: 10.5, color: 'var(--color-ink-3)', margin: '6px 0 0', fontStyle: 'italic' }}>
+          <p style={{ fontSize: 'var(--text-micro-plus, 10.5px)', color: 'var(--color-ink-3)', margin: '6px 0 0', fontStyle: 'italic' }}>
             {basis === 'operating'
               ? 'Operating DCF only, without the comparable-earnings blend. Uses a historical operating earnings-to-cash bridge and a 21% normalization tax; not company-reported non-GAAP EPS.'
               : 'GAAP earnings basis. Scenario targets value the cash flows and earnings remaining at the future target date.'}
           </p>
         )}
-        <p style={{ fontSize: 11, color: 'var(--color-ink-3)', margin: '8px 0' }}>
+        <p style={{ fontSize: 'var(--text-caption, 11px)', color: 'var(--color-ink-3)', margin: '8px 0' }}>
           Forecast {pt.forecast_as_of}
           {basis === 'gaap' && Object.values(pt.scenarios || {}).some((s) => s.multiple != null) && <> · Multiple earnings window {pt.method.earnings_start} to {pt.method.earnings_end}</>}
         </p>
         {shownUpside != null && shownUpside < -.2 && ['BUY', 'STRONG_BUY'].includes(signal) && (
-          <p style={{ fontSize: 12, color: 'var(--color-warn-fg)', margin: '8px 0' }}>
+          <p style={{ fontSize: 'var(--text-small, 12px)', color: 'var(--color-warn-fg)', margin: '8px 0' }}>
             Valuation and the buy thesis disagree. Review the growth, margin and multiple assumptions before adding capital; a lower price alone would not confirm the thesis.
           </p>
         )}
-        {(pt.method.warnings || []).map((warning) => <p key={warning} style={{ fontSize: 11, color: 'var(--color-ink-2)' }}>{warning}</p>)}
-        <details style={{ fontSize: 11, lineHeight: 1.6, color: 'var(--color-ink-2)', marginTop: 8 }}>
+        {(pt.method.warnings || []).map((warning) => <p key={warning} style={{ fontSize: 'var(--text-caption, 11px)', color: 'var(--color-ink-2)' }}>{warning}</p>)}
+        <details className="valuation-assumptions" style={{ fontSize: 'var(--text-caption, 11px)', lineHeight: 1.6, color: 'var(--color-ink-2)', marginTop: 8 }}>
           <summary style={{ cursor: 'pointer' }}>Why this model and these assumptions</summary>
           <p>{pt.method.policy?.rationale}. {pt.method.policy?.source}.</p>
+          {basis === 'gaap' && pt.method.cycle_sensitivity && <p>
+            All three DCFs use the same normalized annual earnings (${(pt.method.cycle_sensitivity.normalized_income_today / 1e9).toFixed(1)}B today).
+            {' '}If each case instead holds its last forecast year's earnings through maturity, the DCF targets are{' '}
+            {SCENARIO_ORDER.map(name => `${name} $${pt.method.cycle_sensitivity!.targets[name].toFixed(0)}`).join(' · ')}.
+            {' '}This sensitivity uses the same cash conversion, share counts and discount rate.
+          </p>}
           <p>Scenario economics below compare revenue in the second forecast year with the first; margins cover that second year.</p>
           {SCENARIO_ORDER.map((name) => {
             const scenario = pt.scenarios?.[name];
@@ -341,21 +341,11 @@ function SizingBlock({ sizing }: { sizing: NonNullable<Decision['position_sizing
       : `${sizing.target_weight_pct.toFixed(1)}%`;
   const headColor = isAdd ? 'var(--color-pos-fg)' : isTrim ? 'var(--color-neg-fg)' : 'var(--color-ink-3)';
   return (
-    <div
-      style={{
-        marginTop: 16,
-        paddingTop: 16,
-        borderTop: '1px solid var(--color-rule-soft)',
-        display: 'flex',
-        alignItems: 'flex-start',
-        gap: 18,
-        flexWrap: 'wrap',
-      }}
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 110 }}>
+    <div className="decision-panel-section decision-sizing-block">
+      <div className="decision-panel-headline">
         <span
           style={{
-            fontSize: 10,
+            fontSize: 'var(--text-micro, 10px)',
             letterSpacing: '.06em',
             textTransform: 'uppercase',
             fontWeight: 600,
@@ -367,7 +357,7 @@ function SizingBlock({ sizing }: { sizing: NonNullable<Decision['position_sizing
         <span style={{ fontFamily: 'var(--font-mono)', fontSize: 22, fontWeight: 700, color: headColor }}>
           {headline}
         </span>
-        <span style={{ fontSize: 11, color: 'var(--color-ink-3)' }}>
+        <span style={{ fontSize: 'var(--text-caption, 11px)', color: 'var(--color-ink-3)' }}>
           {actionLabel[sizing.action] ?? sizing.action}
           {' · target '}{sizing.target_weight_pct.toFixed(1)}%
           {' · now '}{(sizing.current_weight_pct ?? 0).toFixed(1)}%
@@ -375,10 +365,9 @@ function SizingBlock({ sizing }: { sizing: NonNullable<Decision['position_sizing
         </span>
       </div>
       <p
+        className="decision-sizing-rationale"
         style={{
-          flex: 1,
-          minWidth: 200,
-          fontSize: 12,
+          fontSize: 'var(--text-small, 12px)',
           lineHeight: 1.6,
           color: 'var(--color-ink-2)',
           margin: 0,

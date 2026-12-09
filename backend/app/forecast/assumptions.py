@@ -20,7 +20,7 @@ from app.llm import make_llm_client
 from app.forecast.drivers import DriverHistory, format_drivers_for_llm
 from app.models.estimate import AnalystEstimate
 from app.models.stock import Stock
-from app.models.transcript import EarningsTranscript
+from app.forecast.issuer_guidance import guidance_sources, guidance_packet, check_guidance, later_filings
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +36,9 @@ its business-model archetype, management guidance excerpts, and street consensus
 RULES:
 - ALL numbers are FRACTIONS, not percents (operating margin 0.14, NOT 14; revenue YoY +0.12, NOT 12).
 - Emit 12-quarter paths for revenue YoY growth and OPERATING MARGIN per scenario.
+  If any growth is above 300% or below -90%, also give revenue_usd_path for the
+  same twelve quarters in nominal dollars. Reconcile q1 to the latest dated issuer
+  guidance and explain any divergence. Management guidance is a forecast.
   revenue_yoy_path[i] is growth vs the same quarter one year earlier (seasonality is handled by
   the compiler — do not re-seasonalize).
 - OPERATING MARGIN is the primary profitability driver: code computes operating income =
@@ -61,6 +64,15 @@ RULES:
   * mature-compounder / financial: stability is the prior; deviations need explicit drivers.
 - Scenarios must be genuinely distinct and ordered: bear ≤ base ≤ bull on revenue growth and
   margins, quarter by quarter. Bear = things going wrong plausibly, not Armageddon.
+- Use the most recent issuer guidance for EACH metric and fiscal period, including changes,
+  reaffirmations or withdrawals in interim disclosures. Check subsequent issuer filings before
+  relying on an announcement's status, share count or effective date. Omit unrelated developments. Identify superseded ranges and reconcile
+  overlapping sources by topic and date. Do not treat an earlier range in a comparison as current.
+  For each numbered outlook source select the supplied passage IDs for the operative guidance, including revenue,
+  expenses, capex and margins where given; label inapplicable information. Bridge annual guidance
+  to the remaining quarters using YTD actuals when possible, separate discrete items, capex and
+  depreciation, and quantify material differences between your base case and the issuer range.
+  Do not supplement missing guidance from memory or present consensus as management guidance.
 - EVERY material assumption needs a basis: "guidance" (management said it — quote/paraphrase),
   "trend" (visible in the driver history), or "judgment" (your call — defend it). If guidance and
   the through-cycle anchor disagree, say which you weighted and why.
@@ -83,6 +95,7 @@ Respond with valid JSON only, this exact schema:
     "bull": { same shape },
     "bear": { same shape }
   },
+  "guidance_review": [{"source_id": "G1", "passage_ids": ["P1", "P2"], "application": "period, current or superseded guidance and effect on assumptions"}],
   "assumption_bases": [
     {"assumption": "string", "basis": "guidance | trend | judgment", "note": "string — the cite or defense"}
   ],
@@ -90,26 +103,27 @@ Respond with valid JSON only, this exact schema:
 }"""
 
 
-async def build_assumptions_context(db: AsyncSession, ticker: str, drivers: DriverHistory) -> str:
+async def build_assumptions_context(db: AsyncSession, ticker: str, drivers: DriverHistory, *, sources=None) -> str:
     """Driver table + archetype + guidance + consensus — everything the assumptions call reads."""
-    sections = [format_drivers_for_llm(drivers)]
+    from app.measurement.adjusted_eps import latest_issuer_eps
+    eps = await latest_issuer_eps(db, ticker)
+    sections = [format_drivers_for_llm(drivers), eps.context()]
 
     stock = await db.get(Stock, ticker)
     if stock and stock.archetype:
         sections.append(f"--- ARCHETYPE ---\n{stock.archetype}"
                         + (f" — {stock.archetype_rationale}" if stock.archetype_rationale else ""))
 
-    t = (
-        await db.execute(
-            select(EarningsTranscript)
-            .where(EarningsTranscript.ticker == ticker)
-            .order_by(EarningsTranscript.year.desc(), EarningsTranscript.quarter.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if t and isinstance(t.summary, dict) and t.summary.get("guidance"):
-        sections.append("--- MANAGEMENT GUIDANCE (latest call) ---\n"
-                        + json.dumps(t.summary["guidance"], indent=1, default=str)[:2500])
+    if sources is None:
+        sources = await guidance_sources(db, ticker)
+    sections.append("--- NUMBERED PRIMARY OUTLOOKS (newest first; use only these source and passage IDs in guidance_review; use [] if none) ---\n" +
+                    (json.dumps(guidance_packet(sources), ensure_ascii=False) if sources else
+                     "No current issuer outlook located. Identify unguided assumptions as estimates."))
+
+    updates = await later_filings(db, ticker, sources)
+    if updates:
+        sections.append("--- SUBSEQUENT ISSUER FILINGS (context for operating and share assumptions) ---\n"
+                        + json.dumps(updates, ensure_ascii=False))
 
     est = (
         await db.execute(
@@ -149,11 +163,13 @@ def _call_llm(system: str, user: str) -> dict:
 
 async def generate_assumptions(db: AsyncSession, ticker: str, drivers: DriverHistory) -> dict:
     """One Opus call → the raw assumptions payload (clamping happens in model.ScenarioPath)."""
-    context = await build_assumptions_context(db, ticker, drivers)
+    sources = await guidance_sources(db, ticker)
+    context = await build_assumptions_context(db, ticker, drivers, sources=sources)
     user = (f"Today's date is {date.today().isoformat()}.\n\n"
             f"Build the 12-quarter forecast assumptions for {ticker}.\n\n{context}\n\n"
             f"Respond with JSON only.")
     out = await asyncio.to_thread(_call_llm, SYSTEM_PROMPT, user)
+    out["guidance_review"] = check_guidance(out.get("guidance_review"), guidance_packet(sources))
     logger.info("[forecast] %s: assumptions generated (%d bases cited)",
                 ticker, len(out.get("assumption_bases") or []))
     return out

@@ -144,7 +144,19 @@ async def test_target_uses_valid_gaap_peers_and_shared_agent_calculator(db, monk
     for t in ("PEER1", "PEER2", "AIRLINE"):
         db.add(PeerWeight(ticker="SUBJECT", peer=t, weight=1, as_of=at))
     await db.commit()
-    pt = await compute_price_target(db, "SUBJECT", {"scenario_probabilities": {"bull": .2, "base": .5, "bear": .3}})
+    preview = await compute_price_target(db, "SUBJECT", None, persist=False)
+    packet = preview.method["scenario_packet"]
+    report = {"scenario_probabilities": {"bull": .2, "base": .5, "bear": .3},
+              "reviewed_scenarios": packet, "scenario_review": {
+                  "status": "accepted", "reconciliation": "Range consistent with earnings.",
+                  "cases": {k: {"target": v["target"], "implied_forward_pe": v["implied_forward_pe"],
+                                "reason": "Cash conversion supports this valuation."}
+                            for k, v in packet["cases"].items()}}}
+    unreviewed = await compute_price_target(db, "SUBJECT", {"scenario_probabilities": report["scenario_probabilities"]})
+    assert unreviewed.price_target is None and unreviewed.method["status"] == "review_required"
+    stale = await compute_price_target(db, "SUBJECT", {**report, "reviewed_scenarios": {**packet, "forecast_id": -1}})
+    assert stale.price_target is None
+    pt = await compute_price_target(db, "SUBJECT", report)
     assert pt.method["status"] == "ready", pt.method
     constituents = pt.method["comparable_anchor"]["constituents"]
     assert {c["ticker"] for c in constituents} == {"PEER1", "PEER2"}
@@ -168,6 +180,14 @@ async def test_target_uses_valid_gaap_peers_and_shared_agent_calculator(db, monk
     assert alternate.method["status"] == "ready"
     assert alternate.scenarios["base"]["eps_at_horizon"] > base["eps_at_horizon"]
     assert (await db.execute(select(PriceTarget))).scalar_one().horizon_months == 12
+
+    # A later interim filing invalidates a previously reviewed forecast even within the same day.
+    from app.models.document import Document
+    db.add(Document(ticker="SUBJECT", doc_type="current_exhibit", date=at, title="Update",
+                    source_url="https://issuer.test/update", content="We withdraw our revenue guidance."))
+    await db.commit()
+    outdated = await compute_price_target(db, "SUBJECT", report)
+    assert outdated.price_target is None and "issuer guidance has changed" in outdated.method["issues"][0]
 
 
 async def test_missing_forecast_coverage_and_stale_artifacts_are_not_buy_prices(db, monkeypatch):
@@ -236,7 +256,7 @@ async def test_optional_operating_failure_preserves_gaap_target(db, monkeypatch)
             raise ValueError("Operating cash does not fund buybacks")
         return real_dcf(*args, **kwargs)
     monkeypatch.setattr("app.valuation_model.target.equity_dcf", fail_operating)
-    pt = await compute_price_target(db, "GAAP", None)
+    pt = await compute_price_target(db, "GAAP", None, persist=False)
     assert pt.method["status"] == "ready" and pt.price_target > 0
     assert "operating" not in pt.modes
     assert len([w for w in pt.method["warnings"] if "sensitivity unavailable" in w]) == 3
@@ -289,7 +309,7 @@ async def test_target_reconciles_requested_buybacks_to_cash_and_carries_dilution
                      for s in ("base", "bull", "bear")}
     await db.commit()
     raw_eps = window_total(f.projections["base"]["quarters"], _add_months(at, 12), _add_months(at, 24), "eps")
-    pt = await compute_price_target(db, "FUNDED", None)
+    pt = await compute_price_target(db, "FUNDED", None, persist=False)
     assert pt.method["status"] == "ready", pt.method
     base = pt.scenarios["base"]
     assert base["funding_adjustments"]
@@ -300,3 +320,48 @@ async def test_target_reconciles_requested_buybacks_to_cash_and_carries_dilution
     assert any("additional dilution" in w for w in pt.method["warnings"])
     # Saved forecast assumptions remain reviewable beside the valuation's funded path.
     assert window_total(f.projections["base"]["quarters"], _add_months(at, 12), _add_months(at, 24), "eps") == raw_eps
+
+
+def test_exceptional_revenue_growth_is_preserved_or_rejected_at_its_quarter():
+    raw = {"revenue_yoy_path": [3.4] + [0.1] * 11}
+    history = [10e9] * 4
+    from_observations = ScenarioPath.from_llm(raw, {}, recent_growth=[3.8], actual_revenue=history)
+    assert compile_scenario(from_observations, history, date(2026, 6, 30), 1e8)[0]["revenue"] == 44e9
+    with pytest.raises(ValueError, match="quarter 1"):
+        ScenarioPath.from_llm(raw, {}, recent_growth=[.8], actual_revenue=history)
+    assert ScenarioPath.from_llm(dict(raw, revenue_usd_path=[44e9]), {},
+                                 actual_revenue=history).revenue_yoy[0] == 3.4
+    with pytest.raises(ValueError, match="quarter 1"):
+        ScenarioPath.from_llm(dict(raw, revenue_usd_path=[400e9]), {}, actual_revenue=history)
+
+
+def test_one_investment_rating_uses_thesis_and_price_without_double_counting_momentum():
+    from app.decision.engine import investment_view
+    from app.decision.risk_flags import RiskFlag
+    weak_price = RiskFlag("major", "sharp_decline_3m", "momentum", "Recent price declined")
+    expensive = RiskFlag("critical", "ai_overvalued", "valuation", "Rich valuation")
+    assert investment_view("BUY", [weak_price], {"leaning": "neutral"}, "high", None)[0] == "HOLD"
+    assert investment_view("BUY", [weak_price], {"leaning": "bull"}, "high", None)[0] == "BUY"
+    assert investment_view("BUY", [expensive, weak_price], {"leaning": "bull"}, "high", None)[0] == "HOLD"
+    target = {"method": {"status": "ready"}, "upside": -.3}
+    assert investment_view("BUY", [], {"leaning": "bull"}, "high", target)[0] == "HOLD"
+    assert investment_view("BUY", [], {"leaning": "bear"}, "high", None)[0] == "HOLD"
+    assert investment_view("SELL", [], None, "high", None)[:2] == ("HOLD", "low")
+
+
+def test_cyclical_sensitivity_reuses_the_same_cash_flows_when_the_terminal_anchors_agree():
+    at = date(2026, 6, 30)
+    policy = ValuationPolicy(5, .02, .25, "cyclical")
+    qs = quarters(at, growth=.1)
+    end = _add_months(at, 12)
+    anchor = sum(q["net_income"] for q in qs[-4:]) / (1 + policy.terminal_growth) ** 5
+    def price(normalized):
+        return equity_dcf(qs, .8, .1, policy, at, end, 1e8, reference_price=100,
+                          stock_comp_ratio=0, normalized_income=normalized)
+    from app.valuation_model.presentation import _cycle_sensitivity
+    method = {"target_date": end.isoformat(), "normalized_net_income": anchor / 2}
+    sc = dict(dcf=price(anchor / 2), policy=policy.to_dict(), funded_quarters=qs)
+    pt = SimpleNamespace(as_of=at, scenarios=dict.fromkeys(["base", "bull", "bear"], sc))
+    alternative = _cycle_sensitivity(pt, method)["targets"]
+    assert set(alternative.values()) == {price(anchor)["price_at_horizon"]}
+    assert alternative["base"] > sc["dcf"]["price_at_horizon"]

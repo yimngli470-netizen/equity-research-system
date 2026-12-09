@@ -210,7 +210,7 @@ export interface PriceTargetInfo {
   // Operating cash-conversion variants present when an operating DCF was computed.
   scenarios?: Record<string, {
     dcf: number | null; dcf_today?: number | null; multiple: number | null; blended: number | null;
-    eps_at_horizon?: number | null; multiple_pe?: number | null; w_dcf?: number;
+    implied_forward_pe?: number | null; eps_at_horizon?: number | null; multiple_pe?: number | null; w_dcf?: number;
     revenue_growth?: number; operating_margin?: number;
     dcf_operating?: number | null; multiple_operating?: number | null; blended_operating?: number | null;
   }>;
@@ -218,7 +218,7 @@ export interface PriceTargetInfo {
   modes?: Record<string, { fair_value: number | null; price_target: number | null; upside: number | null }> | null;
   method: {
     version?: string;
-    status?: 'ready' | 'unavailable' | 'refresh_required';
+    status?: 'ready' | 'unavailable' | 'refresh_required' | 'review_required';
     issues?: string[];
     warnings?: string[];
     target_date?: string;
@@ -227,6 +227,7 @@ export interface PriceTargetInfo {
     price_date?: string;
     street_as_of?: string;
     policy?: { maturity_year: number; rationale: string; source: string };
+    cycle_sensitivity?: { normalized_income_today: number; targets: Record<string, number> };
     comparable_anchor?: { source: string; reason?: string; constituents?: { ticker: string; pe: number; weight: number; forecast_as_of: string }[] };
     cash_conversion?: { observed_conversion?: number; source?: string; start?: string; end?: string };
     share_funding?: {

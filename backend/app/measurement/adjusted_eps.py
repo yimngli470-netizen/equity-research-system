@@ -1,0 +1,242 @@
+"""Issuer evidence for comparing adjusted earnings per share across periods."""
+import hashlib
+import re
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+
+from sqlalchemy import func, select
+
+from app.models.document import Document
+from app.models.financial import Financial
+
+
+POLICY = (
+    "Use GAAP diluted EPS for the GAAP series. For adjusted EPS, use the issuer's own "
+    "growth on the current definition or its explicitly comparable current and prior figures "
+    "for matching fiscal periods. A recurring adjustment can change (including stock compensation, "
+    "amortization, taxes or divestitures). Check restatements and continuing operations. "
+    "Keep annual, quarterly and rolling periods distinct. An analyst estimate with unspecified "
+    "basis, an old report, or two numbers both labeled adjusted cannot establish comparability. "
+    "If the issuer comparison is unavailable, mark adjusted EPS growth unknown. Do not treat a "
+    "change of definition as earnings deterioration or improvement. Never infer an exact prior "
+    "EPS by inverting a rounded growth rate. A forward hypothesis must identify its basis."
+)
+_ADJUSTED = r"(?:non[-\s\u2010-\u2014]?GAAP|adjusted|non[- ]IFRS|underlying|normalized|core)"
+_PER_SHARE = r"(?:EPS|earnings per (?:diluted )?share|(?:net )?income per (?:diluted )?share)"
+EPS = re.compile(rf"\b(?:{_ADJUSTED}(?:\s+\w+){{0,3}}\s+{_PER_SHARE}\b|{_PER_SHARE}\s*\(\s*{_ADJUSTED}\s*\))", re.I)
+_BASIS = re.compile(rf"(?:{_ADJUSTED}.{{0,130}}?(?:no longer|now includ|recast|restate|redefin|updated to|changed|revis(?:e|ion))|(?:recast|restated|revised definition|comparab\w* basis).{{0,100}}?{_ADJUSTED})", re.I)
+_TABLE = re.compile(rf"(?:diluted\s+)?{_PER_SHARE}\s*[:(\[$€£¥\d]", re.I)
+_CURRENCY = r"(?:[$€£¥]|\b(?:USD|EUR|GBP|JPY|CNY|CAD|AUD|CHF|INR|HKD|TWD)\b)"
+_NUMBER = re.compile(rf"\(\s*{_CURRENCY}\s*\d+(?:\.\d+)?\s*\)|(?:(?<!\d)-\s*)?{_CURRENCY}\s*-?\d+(?:\.\d+)?", re.I)
+_PERCENT = re.compile(r"([+-]?\d+(?:\.\d+)?)\s*\)?\s*(?:%|percent)", re.I)
+_GUIDED_RANGE = re.compile(rf"{_CURRENCY}\s*[\d.,]+\s+to\s+{_CURRENCY}\s*[\d.,]+\s+\(?[+-]?[\d.]+\)?%\s+to\s+\(?[+-]?[\d.]+\)?%", re.I)
+_UP = re.compile(r"\b(?:growth|growing|grows?|grew|gain(?:ed)?|rose|rising|increas\w*|up)\b", re.I)
+_DOWN = re.compile(r"\b(?:fell|fall(?:ing)?|down|declin\w*|decreas\w*|contract(?:ed|ion|ing)?)\b", re.I)
+_COMPARISON = re.compile(r"year.over.year|\byoy\b|prior.year|last year|versus|\bvs\b|compar(?:ed|able)|\bfrom\b|accelerat|decelerat", re.I)
+_CLAUSE_BREAK = re.compile(r"(?<=[.!?])\s+|[;•\n]+")
+_UNKNOWN_EPS_GROWTH = re.compile(rf"(?:{EPS.pattern})\s+growth\s+(?:is|was|remains)\s+"
+                                 r"(?:unknown|unavailable|undisclosed|unverified)\b", re.I)
+# A single disclosed ex-charge figure or a labeled tax rate can explain why a comparison is
+# unavailable. Leave any other number for the normal evidence check, including a change that
+# follows the disclaimer ("but it fell 12%").
+_CONTEXT_FIGURE = re.compile(
+    rf"\bex[- ]charge\s+{_CURRENCY}\s*\d+(?:\.\d+)?\s+EPS\b|"
+    r"\b\d+(?:\.\d+)?\s*%\s+(?:(?:prior[- ]year|current[- ]year)\s+)?(?:effective\s+)?tax rate\b",
+    re.I,
+)
+_COLUMNS = re.compile(r"(?<!non-)\bGAAP\s+Non[- ]GAAP\b", re.I)
+_RANGE = r"\s*(?:to|[-–—])\s*"
+_PERCENT_RANGE = re.compile(r"(\d+(?:\.\d+)?)" + _RANGE + r"(\d+(?:\.\d+)?)\s*(?:%|percent)", re.I)
+_MONEY_RANGE = re.compile(rf"({_CURRENCY})\s*-?\d+(?:\.\d+)?" + _RANGE + rf"(?:({_CURRENCY})\s*)?(-?\d+(?:\.\d+)?)", re.I)
+_PLAIN_DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\d)")
+_GUIDANCE_PERIOD = re.compile(r"\b(Full Year|First Quarter|Second Quarter|Third Quarter|Fourth Quarter)\s+Fiscal\s+(\d{4})\s+Guidance\b", re.I)
+
+
+def _period_matches_table(claim, heading):
+    if not heading:
+        return True
+    label, year = heading.groups()
+    quarter = {"first quarter": 1, "second quarter": 2, "third quarter": 3, "fourth quarter": 4}.get(label.lower())
+    claim_quarters = re.findall(r"\bQ([1-4])\b", claim, re.I)
+    if claim_quarters and any(int(q) != quarter for q in claim_quarters):
+        return False
+    if quarter and re.search(r"\b(full[- ]year|annual)\b", claim, re.I):
+        return False
+    years = re.findall(r"\b(?:FY|fiscal(?: year)?)\s*['’]?(\d{2}|\d{4})\b", claim, re.I)
+    return not years or year[-2:] in {y[-2:] for y in years}
+
+
+def _monetary_values(text):
+    # Bare $ and ¥ are ambiguous for an international issuer. Preserve the printed unit.
+    currencies = {"EUR": "€", "GBP": "£"}
+    values = set()
+    for token in _NUMBER.findall(text):
+        currency = re.search(_CURRENCY, token, re.I).group().upper()
+        value = Decimal(re.search(r"\d+(?:\.\d+)?", token).group())
+        values.add((currencies.get(currency, currency), -value if "-" in token or token.startswith("(") else value))
+    for first, second, high in _MONEY_RANGE.findall(text):
+        currency = (second or first).upper()
+        values.add((currencies.get(currency, currency), Decimal(high)))
+    return values
+
+
+def _percentage_values(text):
+    values = _PERCENT.findall(text)
+    for low, high in _PERCENT_RANGE.findall(text):
+        values.extend((low, high))
+    return {abs(Decimal(v)) for v in values}
+
+
+def _compares(text):
+    return _COMPARISON.search(text) or _UP.search(text) or _DOWN.search(text)
+
+
+@dataclass(frozen=True)
+class IssuerEps:
+    url: str = ""
+    filed: str = ""
+    excerpts: tuple[str, ...] = ()
+
+    def context(self):
+        header = POLICY
+        if not self.excerpts:
+            return header + "\nNo dated issuer adjusted-EPS comparison was identified in the available release."
+        return header + f"\nIssuer exhibit filed {self.filed} {self.url}\n" + "\n…\n".join(self.excerpts)
+
+    def marker(self):
+        return hashlib.sha256(self.context().encode()).hexdigest()[:16]
+
+    def supports(self, quote):
+        """Require an exact issuer passage with EPS, its unit, and a numeric comparison."""
+        if not self.url or not self.filed or not isinstance(quote, str):
+            return False
+        q = " ".join(quote.split())
+        growth = _PERCENT.search(q)
+        paired = len(set(_NUMBER.findall(q))) >= 2 and _compares(q)
+        if not (growth or paired):
+            return False
+        # A bare reconciliation number or a bare 'EPS' cell has no accounting basis.
+        return bool(q and any(q in ex for ex in self.excerpts) and _adjusted_passages(q, self))
+
+
+def extract_issuer_eps(content, url, filed):
+    text = " ".join(content.split())
+    spans = []
+    for pattern, before, after, limit in [(_BASIS, 120, 450, 5), (EPS, 110, 200, 10), (_TABLE, 650, 125, 7)]:
+        for i, m in enumerate(pattern.finditer(text)):
+            if i >= limit:
+                break
+            spans.append((max(0, m.start()-before), min(len(text), m.end()+after)))
+    # Merge overlaps to preserve table column headings and their rows as one passage.
+    merged = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return IssuerEps(url, str(filed), tuple(text[a:b] for a, b in merged))
+
+
+async def latest_issuer_eps(db, ticker):
+    # An older release may use a superseded definition when newer financials are available.
+    period = select(func.max(Financial.period_end_date)).where(Financial.ticker == ticker,
+        Financial.period_end_date <= date.today()).scalar_subquery()
+    doc = await db.scalar(select(Document).where(Document.ticker == ticker,
+        Document.doc_type == "earnings_release", Document.date <= date.today(),
+        Document.date >= func.coalesce(period, Document.date)).order_by(Document.date.desc(), Document.id.desc()).limit(1))
+    return extract_issuer_eps(doc.content, doc.source_url, doc.date) if doc and doc.source_url else IssuerEps()
+
+
+def historical_eps_rule(text):
+    return bool(EPS.search(text) and _compares(text))
+
+
+def _adjusted_passages(quote, facts):
+    """Restrict number matching to the adjusted EPS sentence or the labeled table cell."""
+    ranges = _GUIDED_RANGE.findall(quote)
+    if ranges:
+        row = _TABLE.search(quote)
+        if len(ranges) == 2 and row and len(_GUIDED_RANGE.findall(quote[row.start():])) == 2:
+            for ex in facts.excerpts:
+                if quote not in ex:
+                    continue
+                header = ex[:ex.index(quote) + row.start()]
+                if _COLUMNS.search(header):
+                    headings = list(_GUIDANCE_PERIOD.finditer(header))
+                    # The sheet prints unsigned positive changes and parenthesized declines.
+                    return [(ranges[1], True, headings[-1] if headings else None)]
+        return []
+    return [(clause[match.start():], False, None) for clause in _CLAUSE_BREAK.split(quote)
+            if (match := EPS.search(clause)) and _compares(clause[match.start():])]
+
+
+def _matches_claim(text, passage, table):
+    if not (_monetary_values(text) <= _monetary_values(passage)
+            and _percentage_values(text) <= _percentage_values(passage)):
+        return False
+    # Reports sometimes omit the currency sign when stating a per-share figure.
+    if not {Decimal(v) for v in _PLAIN_DECIMAL.findall(text)} <= {
+            Decimal(v) for v in re.findall(r"\d+(?:\.\d+)?", passage)}:
+        return False
+    # A percentage shared between two statements cannot establish the direction.
+    negative_rate = re.search(r"(?<![%\d])-\d+(?:\.\d+)?\s*%", text)
+    if not (_UP.search(text) or _DOWN.search(text) or negative_rate):
+        return True
+    if table:
+        changes = re.findall(r"(\(?[+-]?\d+(?:\.\d+)?\)?)%", passage)
+        positive = all(not x.startswith(("(", "-")) for x in changes)
+        negative = all(x.startswith(("(", "-")) for x in changes)
+    else:
+        positive = bool(_UP.search(passage)) and not _DOWN.search(passage)
+        negative = bool(_DOWN.search(passage)) and not _UP.search(passage)
+    claim_down = bool(_DOWN.search(text) or negative_rate)
+    return negative if claim_down else positive
+
+
+def _quote_supports_claim(text, quote, facts):
+    if not facts.supports(quote):
+        return False
+    quote = " ".join(quote.split())
+    # Any specific asserted historical dollar anchor has to appear in the source.
+    # Prospective thresholds should be written as prospective, without an invented historical anchor.
+    return any(_matches_claim(text, passage, table) and _period_matches_table(text, heading)
+               for passage, table, heading in _adjusted_passages(quote, facts))
+
+
+def supported_rule(rule, facts):
+    text = " ".join(str(rule.get(k) or "") for k in ("signal", "prediction", "watch_metric", "rationale"))
+    return not historical_eps_rule(text) or _quote_supports_claim(text, rule.get("eps_basis_quote"), facts)
+
+
+def unsupported_claims(lines, quotes, facts):
+    unverified = []
+    for line in lines:
+        if not isinstance(line, str):
+            continue
+        for clause in _CLAUSE_BREAK.split(line):
+            if not historical_eps_rule(clause) or not re.search(r"\d", clause):
+                continue
+            remainder, disclaimers = _UNKNOWN_EPS_GROWTH.subn("", clause)
+            if disclaimers and not EPS.search(remainder) and not re.search(r"\d", _CONTEXT_FIGURE.sub("", remainder)):
+                continue
+            # Reporting an abandoned historical basis does not assert a change in EPS.
+            caveat = re.search(r"\b(?:is|was|are|were) not comparable (?:to|with)\b|\bcannot be compared (?:to|with)\b", clause, re.I)
+            if (caveat and not (_UP.search(clause) or _DOWN.search(clause) or _PERCENT.search(clause)
+                                or re.search(r"\b(?:below|above|lower|higher|weaker|stronger|sell|buy|reduce)\b", clause, re.I))
+                    and len(_NUMBER.findall(clause)) <= 1 and any(_BASIS.search(ex) for ex in facts.excerpts)):
+                continue
+            claim = clause.strip()
+            # In a GAAP and non-GAAP sentence, the GAAP metrics have their own columns.
+            # Keep period labels so a quarterly quotation cannot verify an annual claim.
+            adjusted = EPS.search(claim)
+            preceding = claim[:adjusted.start()]
+            if re.search(r"(?<!non-)\bGAAP\b", preceding, re.I):
+                joins = list(re.finditer(r"\b(?:and|whereas|while|but)\b", preceding, re.I))
+                if joins:
+                    before, after = claim[:joins[-1].end()], claim[joins[-1].end():]
+                    periods = re.findall(r"\b(?:Q[1-4]|FY\s*\d{2,4}|(?:full[- ]year|annual))\b", before, re.I)
+                    claim = " ".join([*periods, after.strip()])
+            if not any(_quote_supports_claim(claim, q, facts) for q in quotes):
+                unverified.append(clause.strip())
+    return unverified

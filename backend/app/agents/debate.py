@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.base import BaseAgent
-from app.agents.synthesis import build_evidence_pack
+from app.agents.synthesis import historical_margins, build_evidence_pack
 from app.models.analysis import AnalysisReport
 
 logger = logging.getLogger(__name__)
@@ -40,6 +40,7 @@ class DebateAgent(BaseAgent):
         from app.agents import fingerprints as fp
         sentiment, high_impact = await fp.news_materiality(db, ticker)
         return {
+            "historical_margins": await historical_margins(db, ticker),
             "earnings": await fp.report_marker(db, ticker, "earnings"),
             "industry": await fp.report_marker(db, ticker, "industry"),
             "valuation": await fp.report_marker(db, ticker, "valuation"),
@@ -127,6 +128,8 @@ class DebateAgent(BaseAgent):
         """Return {"bull","bear"} if BOTH are fresh (within max_age_days) and error-free, else None."""
         from datetime import date, timedelta
         cutoff = date.today() - timedelta(days=self.max_age_days)
+        urls = await self._disclosure_urls(db, ticker)
+        eps_marker = await self._eps_marker(db, ticker)
         out: dict = {}
         for side in ("bull", "bear"):
             row = (
@@ -139,6 +142,10 @@ class DebateAgent(BaseAgent):
                 )
             ).scalar_one_or_none()
             if not row or not isinstance(row.report, dict) or "error" in row.report:
+                return None
+            if (row.input_fingerprint or {}).get("issuer_disclosures", []) != urls:
+                return None
+            if (row.input_fingerprint or {}).get("adjusted_eps") != eps_marker:
                 return None
             out[side] = row.report
         return out

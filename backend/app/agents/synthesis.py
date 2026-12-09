@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ingestion.computed_metrics import format_for_llm, get_computed_metrics
 from app.models.analysis import AnalysisReport
+from app.models.financial import Financial
 from app.models.score import StockScore
 from app.models.stock import Stock
 
@@ -48,7 +49,17 @@ async def _latest_report(db: AsyncSession, ticker: str, agent_type: str) -> dict
 
 def _condense(agent_type: str, report: dict) -> dict:
     keys = _CONDENSE.get(agent_type, [])
-    return {k: report[k] for k in keys if k in report and report[k] is not None}
+    findings = {k: report[k] for k in keys if k in report and report[k] is not None}
+    if agent_type == "valuation":
+        model = report.get("valuation_model") or {}
+        method = model.get("method") or {}
+        if method.get("cycle_sensitivity"):
+            findings["cycle_sensitivity"] = {
+                "as_of": model.get("as_of"), "target_date": model.get("target_date"),
+                "interpretation": "DCF using each scenario's final explicit annual earnings through maturity. The published cases share a normalized earnings anchor.",
+                **method["cycle_sensitivity"],
+            }
+    return findings
 
 
 async def _archetype_and_screen(db: AsyncSession, ticker: str) -> str:
@@ -71,12 +82,32 @@ async def _archetype_and_screen(db: AsyncSession, ticker: str) -> str:
     return "\n".join(parts)
 
 
+async def historical_margins(db: AsyncSession, ticker: str) -> str:
+    """Bound historical claims to peaks in the available EDGAR quarterly records."""
+    rows = (await db.execute(select(Financial.period_end_date, Financial.period,
+            Financial.operating_income, Financial.revenue).where(
+        Financial.ticker == ticker, Financial.source == "edgar", Financial.period.like("Q%"),
+        Financial.revenue > 0, Financial.operating_income.is_not(None)
+    ).order_by(Financial.period_end_date))).all()
+    if not rows:
+        return "No filed quarterly margin history available here. Historical extremes are unverified."
+    peaks = {}
+    for end, period, income, revenue in rows:
+        margin = income / revenue
+        if end.year not in peaks or margin > peaks[end.year][0]:
+            peaks[end.year] = (margin, period, end)
+    observations = [f"{period} ({end}): {margin:.1%}" for margin, period, end in peaks.values()]
+    return (f"Filed operating income / revenue. Highest observed quarter in each calendar year "
+            f"({len(rows)} quarters from {rows[0][0]} to {rows[-1][0]}): " + "; ".join(observations)
+            + ". Cite a dated observation for a prior-cycle claim. Missing years provide no evidence.")
+
+
 async def build_evidence_pack(db: AsyncSession, ticker: str) -> str:
     """The shared evidence base bull and bear both argue from."""
     snapshot = await get_computed_metrics(db, ticker)
     financials = format_for_llm(snapshot)
 
-    sections = [financials, ""]
+    sections = [financials, await historical_margins(db, ticker), ""]
     meta = await _archetype_and_screen(db, ticker)
     if meta:
         sections += [meta, ""]
@@ -97,6 +128,20 @@ async def build_evidence_pack(db: AsyncSession, ticker: str) -> str:
     return "\n".join(sections)
 
 
+async def numeric_disagreements(db, ticker):
+    """Return the specific claims that conflict with stored numbers, for the judge to resolve."""
+    from app.decision.deterministic_validator import run_deterministic_validation
+    reports = {}
+    for kind in ("news", "earnings", "industry", "valuation"):
+        report = await _latest_report(db, ticker, kind)
+        if report:
+            reports[kind] = report
+    if not reports:
+        return []
+    checks = await run_deterministic_validation(db, ticker, reports)
+    return [f"{c.agent}: {c.claim} — {c.detail}" for c in checks if c.verdict == "CONTRADICTED"]
+
+
 async def build_judge_context(db: AsyncSession, ticker: str) -> str:
     """The bull case + the bear case the judge must reconcile (plus a short data anchor), and the
     judge's OWN PRIOR RECORD on this name (5.3) — each fresh verdict is written knowing how the
@@ -106,20 +151,26 @@ async def build_judge_context(db: AsyncSession, ticker: str) -> str:
     meta = await _archetype_and_screen(db, ticker)
     record = await _own_track_record(db, ticker)
 
-    sections = []
+    sections = [await historical_margins(db, ticker)]
     if meta:
         sections += [meta, ""]
     sections.append("=== BULL CASE ===")
     sections.append(json.dumps(bull, indent=2, default=str) if bull else "[bull case unavailable]")
     sections.append("\n=== BEAR CASE ===")
     sections.append(json.dumps(bear, indent=2, default=str) if bear else "[bear case unavailable]")
+    valuation = await _latest_report(db, ticker, "valuation")
+    stress = _condense("valuation", valuation or {}).get("cycle_sensitivity")
+    if stress:
+        sections.append("Cyclical valuation sensitivity: " + json.dumps(stress))
+    conflicts = await numeric_disagreements(db, ticker)
+    if conflicts:
+        sections.append("Reconcile these numerical discrepancies before relying on the claims:")
+        sections.extend(conflicts)
     if record:
         sections.append("\n=== YOUR PRIOR RECORD ON THIS NAME (graded — calibrate against it) ===")
         sections.append(record)
 
-    # The user's own standing kill signals. Given to the judge so it proposes NEW criteria rather
-    # than restating ones already being tracked — and so an already-TRIPPED signal weighs on the
-    # verdict. Deterministic, no LLM cost.
+    # Carry forward the selected conditions and their recorded trip status.
     from app.kill_signals import format_for_agent
     standing = await format_for_agent(db, ticker)
     if standing:

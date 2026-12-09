@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.accountability.store import append_revision
+from app.forecast.issuer_guidance import guidance_marker, check_forecast_period
 from app.forecast import assumptions as assumptions_mod
 from app.forecast.drivers import build_driver_history
 from app.forecast.model import COMPILER_VERSION, HORIZON, ScenarioPath, aggregate, compile_scenario
@@ -29,7 +30,9 @@ SMART_MAX_AGE_DAYS = 100  # a forecast on unchanged inputs is still stale after 
 async def _fingerprint(db: AsyncSession, ticker: str) -> dict:
     from app.agents import fingerprints as fp
     stock = await db.get(Stock, ticker)
-    return {
+    from app.measurement.adjusted_eps import latest_issuer_eps
+    markers = {
+        "adjusted_eps": (await latest_issuer_eps(db, ticker)).marker(),
         "archetype": stock.archetype if stock else None,
         "financials": await fp.financial_marker(db, ticker),
         "transcript": await fp.transcript_marker(db, ticker),
@@ -37,6 +40,10 @@ async def _fingerprint(db: AsyncSession, ticker: str) -> dict:
         "prompt": hashlib.sha256(assumptions_mod.SYSTEM_PROMPT.encode()).hexdigest()[:12],
         "compiler": COMPILER_VERSION,
     }
+    guidance = await guidance_marker(db, ticker)
+    if guidance:
+        markers["release_guidance"] = guidance
+    return markers
 
 
 async def _latest_forecast(db: AsyncSession, ticker: str) -> Forecast | None:
@@ -75,6 +82,7 @@ async def ensure_forecast(db: AsyncSession, ticker: str, mode: str = "smart") ->
     None ⇒ not forecastable (thin history) — callers degrade gracefully."""
     ticker = ticker.upper()
 
+    await check_forecast_period(db, ticker)
     fingerprint = await _fingerprint(db, ticker)
     latest = await _latest_forecast(db, ticker)
     previous_fingerprint = dict(latest.input_fingerprint or {}) if latest is not None else {}
@@ -121,7 +129,9 @@ async def ensure_forecast(db: AsyncSession, ticker: str, mode: str = "smart") ->
     projections: dict = {}
     aggregates: dict = {}
     for name in ("base", "bull", "bear"):
-        path = ScenarioPath.from_llm(scenarios_raw.get(name) or {}, drivers.medians)
+        path = ScenarioPath.from_llm(scenarios_raw.get(name) or {}, drivers.medians,
+                                     recent_growth=[q.revenue_yoy for q in drivers.last_n(4)],
+                                     actual_revenue=actual_rev_last4)
         rows = compile_scenario(path, actual_rev_last4, latest_end, shares_0)
         projections[name] = {"quarters": rows, **aggregate(rows),
                              "rationale": path.rationale,
@@ -141,7 +151,7 @@ async def ensure_forecast(db: AsyncSession, ticker: str, mode: str = "smart") ->
     values = dict(
         archetype=stock.archetype if stock else None,
         horizon_quarters=HORIZON,
-        assumptions={k: raw.get(k) for k in ("scenarios", "assumption_bases", "key_swing_factors")},
+        assumptions={k: raw.get(k) for k in ("scenarios", "assumption_bases", "key_swing_factors", "guidance_review")},
         projections=projections,
         base_next_q_eps=next_q_eps,
         base_ntm_eps=base["ntm_eps"],
@@ -154,6 +164,8 @@ async def ensure_forecast(db: AsyncSession, ticker: str, mode: str = "smart") ->
     inputs = {"fingerprint": fingerprint, "drivers": [
         {**asdict(q), "end": q.end.isoformat()} for q in drivers.quarters],
         "medians": drivers.medians, "street_eps": street}
+    if await guidance_marker(db, ticker) != fingerprint.get("release_guidance"):
+        raise ValueError("Issuer guidance changed while generating the forecast. Refresh with the new filing.")
     row = await append_revision(db, Forecast, ticker, values, inputs)
     await db.commit()
 

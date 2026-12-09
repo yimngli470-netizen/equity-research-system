@@ -25,6 +25,7 @@ from app.valuation_model.economics import (MODEL_VERSION, adjusted_multiple, com
 from app.valuation_model.equity import equity_dcf
 from app.valuation_model.funding import funded_share_path
 from app.valuation_model.wacc import build_wacc
+from app.valuation_model.review import scenario_packet, check_review
 
 logger = logging.getLogger(__name__)
 HORIZON_MONTHS = 12
@@ -35,6 +36,8 @@ def scenario_summary(scenarios: dict | None) -> dict:
     return {name: {
         "dcf": (s.get("dcf") or {}).get("price_at_horizon"),
         "dcf_today": (s.get("dcf") or {}).get("fair_value_per_share"),
+        "implied_forward_pe": round(s["blended"] / s["eps_at_horizon"], 2)
+        if number(s.get("blended")) is not None and (number(s.get("eps_at_horizon")) or 0) > 0 else None,
         "multiple": s.get("multiple_value"), "blended": s.get("blended"),
         "dcf_operating": (s.get("dcf_operating") or {}).get("price_at_horizon"),
         "multiple_operating": None, "blended_operating": s.get("blended_operating"),
@@ -280,6 +283,10 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         issue = forecast_issue(f, fins[0].period_end_date if fins else None, at)
         if issue:
             raise ValueError(issue)
+        from app.forecast.issuer_guidance import guidance_marker, check_forecast_period
+        await check_forecast_period(db, ticker)
+        if (f.input_fingerprint or {}).get("release_guidance") != await guidance_marker(db, ticker):
+            raise ValueError("The issuer guidance has changed since this forecast. Refresh the forecast before valuation.")
         if not px or not px.close or px.close <= 0 or (at - px.date).days > 7:
             raise ValueError("A market price from the last seven days is required.")
         shares = next((r.shares_outstanding for r in fins if r.shares_outstanding and r.shares_outstanding > 0), None)
@@ -396,6 +403,20 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         method["status"] = "unavailable"
         method["issues"].append(str(exc))
         logger.info("[pt] %s unavailable: %s", ticker, exc)
+    packet = scenario_packet(method, values["scenarios"], values["price_at"], f.id if f else None)
+    method["scenario_packet"] = packet
+    if (persist or judge_report is not None) and method["status"] == "ready":
+        report = judge_report or {}
+        issue = check_review(report, packet)
+        if not issue and report.get("reviewed_scenarios") != packet:
+            issue = "The valuation inputs changed since the judge reviewed them."
+        if issue:
+            method["status"] = "review_required"
+            method["issues"].append(issue)
+            values.update(price_target=None, fair_value=None, upside=None, modes={},
+                          probabilities={"source": "awaiting reconciled scenario review"})
+    if method["status"] == "unavailable" and persist:
+        values["probabilities"] = {"source": "scenarios unavailable"}
     row = None
     if persist:
         row = (await db.execute(select(PriceTarget).where(PriceTarget.ticker == ticker, PriceTarget.as_of == at))).scalar_one_or_none()

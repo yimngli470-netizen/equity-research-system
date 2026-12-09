@@ -201,7 +201,7 @@ def check_momentum_flags(
             level="critical",
             rule="severe_decline_12m",
             category="momentum",
-            message="Stock has suffered a severe 12-month decline — structural issue likely",
+            message="Severe 12-month price decline; check entry timing against current business evidence",
         ))
 
     # Divergence: short-term up but long-term down
@@ -342,18 +342,8 @@ def check_transcript_flags(
     scores: dict[str, float],
     features: dict[str, float],
 ) -> list[RiskFlag]:
-    """Check for transcript/validation-related risks."""
+    """Check for transcript-related risks."""
     flags = []
-
-    # Low agent reliability from validation agent
-    reliability = features.get("agent_reliability")
-    if reliability is not None and reliability < 0.4:
-        flags.append(RiskFlag(
-            level="watch",
-            rule="low_agent_reliability",
-            category="quality",
-            message="Validation agent found significant contradictions in agent outputs — treat analysis with caution",
-        ))
 
     # Management tone is evasive/defensive on earnings call
     tone = features.get("management_tone")

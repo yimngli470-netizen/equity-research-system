@@ -1,0 +1,66 @@
+"""The exact, unweighted valuation cases presented to the house judge."""
+from app.valuation_model.economics import number
+
+CASES = ("bear", "base", "bull")
+
+
+def scenario_packet(method, scenarios, price_at, forecast_id):
+    cases = {}
+    for name in CASES:
+        if name not in scenarios:
+            continue
+        s = scenarios[name]
+        price, eps = s["blended"], s["eps_at_horizon"]
+        dcf = s.get("dcf") or {}
+        weight = s["w_dcf"]
+        if weight == 1:
+            applied = "Equity DCF only. No P/E is used to set this price."
+        elif weight == 0:
+            applied = "Earnings multiple only."
+        else:
+            applied = "Weighted equity DCF and earnings multiple."
+        cases[name] = dict(target=price, forward_gaap_eps=round(eps, 4),
+                           implied_forward_pe=round(price / eps, 2) if eps > 0 else None,
+                           upside_pct=round(100 * (price / price_at - 1), 2),
+                           operating_margin=s["operating_margin"], revenue_growth=s["revenue_growth"],
+                           valuation_method=applied, dcf_weight=weight,
+                           applied_earnings_multiple=s.get("multiple_pe") if weight < 1 else None,
+                           earnings_multiple_basis=method.get("multiple_basis") if weight < 1 else None,
+                           dcf_cost_of_equity=dcf.get("discount_rate"),
+                           dcf_earnings_to_cash=dcf.get("fcf_conversion"),
+                           dcf_terminal_growth=dcf.get("terminal_growth"))
+    return dict(forecast_id=forecast_id, price=price_at, price_date=method.get("price_date"),
+                target_date=method.get("target_date"), earnings_end=method.get("earnings_end"),
+                pe_definition="Implied forward P/E is an output: scenario target divided by its own forward GAAP EPS.",
+                cases=cases,
+                issues=method.get("issues", []) if len(cases) != len(CASES) else [])
+
+
+def check_review(report, packet):
+    """Keep the qualitative judgment. Admit weights only for three reviewed, reconciled cases."""
+    if set(packet["cases"]) != set(CASES):
+        return "A complete set of scenario targets is unavailable."
+    review = report.get("scenario_review")
+    if not isinstance(review, dict):
+        return "Scenario review missing."
+    cases = review.get("cases")
+    if not isinstance(cases, dict):
+        return "The judge did not review each priced case."
+    for name in CASES:
+        given, actual = cases.get(name), packet["cases"][name]
+        if not isinstance(given, dict) or not isinstance(given.get("reason"), str) or not given["reason"].strip():
+            return f"The judge did not explain the {name} case."
+        for key in ("target", "implied_forward_pe"):
+            if key not in given or (given[key] is not None and number(given[key]) is None) or given[key] != actual[key]:
+                return f"The judge reviewed a different {name} {key}."
+    explanation = review.get("reconciliation")
+    if not isinstance(explanation, str) or not explanation.strip():
+        return "The judge did not reconcile the range with its verdict."
+    if review.get("status") != "accepted":
+        return "Judge challenged the scenario range. " + explanation
+    weights = report.get("scenario_probabilities")
+    if (not isinstance(weights, dict) or set(weights) != set(CASES)
+            or any(number(w) is None or not 0 <= w <= 1 for w in weights.values())
+            or abs(sum(weights.values()) - 1) > 0.001):
+        return "The reviewed scenario weights must sum to one."
+    return None
