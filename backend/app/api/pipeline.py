@@ -4,6 +4,8 @@ The loop runs in the backend (see app/pipeline/runner.py) so it survives the bro
 then poll status. Closing the tab no longer stalls the watchlist run.
 """
 
+from uuid import UUID
+
 from fastapi import APIRouter
 from pydantic import BaseModel
 
@@ -14,6 +16,7 @@ router = APIRouter(prefix="/api/pipeline", tags=["pipeline"])
 
 class RunAllRequest(BaseModel):
     concurrency: int = DEFAULT_CONCURRENCY
+    request_id: UUID | None = None
 
 
 @router.post("/run-all")
@@ -21,7 +24,7 @@ async def run_all(request: RunAllRequest | None = None):
     """Start a background Run All over every active ticker. No-op (returns live state) if one is
     already running."""
     concurrency = request.concurrency if request else DEFAULT_CONCURRENCY
-    return await start_run_all(concurrency=concurrency)
+    return await start_run_all(concurrency=concurrency, request_id=request.request_id if request else None)
 
 
 @router.get("/run-all/status")

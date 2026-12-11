@@ -304,7 +304,16 @@ class BaseAgent(ABC):
                 elif "```" in content:
                     content = content.split("```")[1].split("```")[0]
 
-                report = json.loads(content.strip())
+                # The CLI occasionally emits literal line breaks in a long JSON string.
+                # Preserve that prose instead of spending a new inference on formatting.
+                try:
+                    report = json.loads(content.strip())
+                except json.JSONDecodeError as exc:
+                    if not exc.msg.startswith("Invalid control character") or any(
+                        ord(c) < 32 and c not in "\t\n\r" for c in content
+                    ):
+                        raise
+                    report = json.loads(content.strip(), strict=False)
                 if attempt > 1:
                     logger.info("[%s] Claude call succeeded on attempt %d", self.agent_type, attempt)
                 else:

@@ -1,3 +1,52 @@
+export type AssessmentAuthor = 'opus' | 'astra' | 'house' | 'opus_panel' | 'opus_12m';
+
+export interface AssessmentReportSummary {
+  id: string;
+  author: AssessmentAuthor;
+  status: 'published' | 'failed';
+  attempt: number;
+  verdict: string | null;
+  model: string | null;
+  event_at: string;
+}
+
+export interface AssessmentRunSummary {
+  id: string;
+  ticker: string;
+  origin: 'archived_vintage' | 'company_pipeline' | 'batch_pipeline';
+  as_of: string;
+  event_at: string;
+  reports: AssessmentReportSummary[];
+}
+
+export type AssessmentStatus = Record<'opus' | 'astra', 'pending' | 'published' | 'failed'>;
+
+// getRandomValues works on the laptop's HTTP LAN origin as well as localhost.
+export function newRequestId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, v => v.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+export interface AssessmentBody {
+  report_markdown?: string;
+  sources?: string[];
+  web_tool_calls?: number;
+  targets?: { date: string; usd: number }[];
+  parameters?: Record<string, { premise?: string; milestone?: string; falsifier?: string }>;
+  valuation?: { parameters?: AssessmentBody['parameters'] };
+  original_verdict?: { thesis?: string; valuation?: string; revisit?: string };
+  combined_release_markdown?: string;
+  error?: string;
+}
+
+export interface AssessmentRunDetail extends AssessmentRunSummary {
+  evidence: Record<string, unknown>;
+  reports: (AssessmentReportSummary & { body: AssessmentBody })[];
+}
+
 const API_BASE = '/api';
 
 // A single ticker's full analysis can legitimately take several minutes (an Opus run), so this is
@@ -463,7 +512,24 @@ export interface EarningsAlert {
   latest_transcript: string | null;
 }
 
+const assessmentPath = (ticker: string) => `/independent-assessments/${encodeURIComponent(ticker)}/runs`;
+
 export const api = {
+  assessmentHistory: {
+    start: (ticker: string, requestId: string) => request<AssessmentRunSummary>(assessmentPath(ticker), {
+      method: 'POST', body: JSON.stringify({ request_id: requestId }),
+    }),
+    failHouse: (ticker: string, id: string, error: string, limited: boolean) =>
+      request<{recorded:boolean}>(`${assessmentPath(ticker)}/${id}/house-failure`, {
+        method: 'POST', body: JSON.stringify({error: error.slice(0,700), limited}),
+      }),
+    status: (ticker: string, id: string) => request<AssessmentStatus>(`${assessmentPath(ticker)}/${id}/status`),
+    list: (ticker: string, offset: number, limit: number) =>
+      request<AssessmentRunSummary[]>(`${assessmentPath(ticker)}?offset=${offset}&limit=${limit}`),
+    run: (ticker: string, id: string) => request<AssessmentRunDetail>(`${assessmentPath(ticker)}/${id}`),
+    evidenceUrl: (ticker: string, id: string, report: string) =>
+      `${API_BASE}${assessmentPath(ticker)}/${id}/reports/${report}/evidence`,
+  },
   stocks: {
     list: () => request<Stock[]>('/stocks/'),
     get: (ticker: string) => request<Stock>(`/stocks/${ticker}`),
@@ -544,10 +610,10 @@ export const api = {
       ),
   },
   decision: {
-    run: (ticker: string) =>
+    run: (ticker: string, run_id?: string) =>
       request<Decision>('/decision/run', {
         method: 'POST',
-        body: JSON.stringify({ ticker }),
+        body: JSON.stringify({ ticker, run_id }),
       }),
     latest: (ticker: string) => request<Decision | null>(`/decision/${ticker}/latest`),
   },
@@ -613,7 +679,7 @@ export const api = {
     runAll: (concurrency?: number) =>
       request<RunAllStatus>('/pipeline/run-all', {
         method: 'POST',
-        body: JSON.stringify(concurrency ? { concurrency } : {}),
+        body: JSON.stringify({concurrency,request_id:newRequestId()}),
       }),
     runAllStatus: () => request<RunAllStatus>('/pipeline/run-all/status'),
   },

@@ -4,7 +4,9 @@ Read-only registered event scores, frozen legacy grades and separate dated marke
 Only explicitly registered events accrue new fundamental grades under accountability-v2.
 """
 
-from fastapi import APIRouter, Depends
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -135,3 +137,22 @@ async def event_scores(db: AsyncSession = Depends(get_db)):
     """Registered primary probabilities, coverage and resolving evidence lineage."""
     from app.accountability.store import probability_report
     return await probability_report(db)
+
+
+@router.get("/performance")
+async def scorecard(months: int = Query(3), scope: Literal["all", "book"] = "all",
+                    ticker: str = Query("", max_length=10), vintage: Literal["all", "linked", "current"] = "all",
+                    db: AsyncSession = Depends(get_db)):
+    from fastapi import HTTPException
+    from app.assessments.performance import performance
+    if months not in (3, 6, 12, 36):
+        raise HTTPException(422, "Choose a 3, 6, 12 or 36 month checkpoint")
+    return await performance(db, months, scope, ticker, vintage)
+
+
+@router.get("/paper")
+def paper_ledger():
+    import json
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "config/research/paper/dashboard.json"
+    return json.loads(path.read_text()) if path.is_file() else {"verified": None}

@@ -42,8 +42,11 @@ def recent_disclosures(recent, cutoff):
 
 
 def release_period(text):
+    # An earnings table may put both quarter and year headers before the dates.
+    text = " ".join(text.split())
     match = re.search(r"(?:quarter|three months)\s+(?:of\s+[^.]{0,25}?\s+)?ended\s+"
-                      r"([A-Z][a-z]+\s+\d{1,2},\s+\d{4})", text[:5000], re.I)
+                      r"(?:(?:six|nine|twelve) months ended\s+)?(?:\(in (?:millions|thousands)[^)]{0,80}\)\s+)?"
+                      r"([A-Z][a-z]+\s+\d{1,2},\s+\d{4})", text[:40000], re.I)
     if match:
         for fmt in ("%B %d, %Y", "%b %d, %Y"):
             try:
@@ -150,14 +153,30 @@ async def earnings_evidence(db, ticker, as_of=None):
                                    (Financial.filed_date <= as_of) | Financial.filed_date.is_(None))
     filed = await db.scalar(stmt.order_by(Financial.period_end_date.desc()).limit(1))
     evidence = []
-    for doc in await latest_disclosures(db, ticker, as_of):
+    docs = list(await latest_disclosures(db, ticker, as_of))
+    # Joint filers can list EX-99.1 under a different CIK. The same issuer's own
+    # linked current exhibit is already captured from its primary accession.
+    extra = await db.scalars(select(Document).where(
+        Document.ticker == ticker, Document.doc_type == "current_exhibit",
+        Document.date.between(as_of - timedelta(days=140), as_of)).order_by(Document.date.desc()))
+    latest = max((d.date for d in docs if d.doc_type == "earnings_release"), default=date.min)
+    for candidate in extra:
+        if candidate.date <= latest:
+            break
+        if (re.search(r"\b(?:reports|announces)\b.{0,75}\bquarter\b.{0,45}\bresults\b",
+                      " ".join(candidate.content.split())[:900], re.I) and release_period(candidate.content)):
+            docs.append(candidate)
+            break
+    for doc in docs:
         if not as_of - timedelta(days=140) <= doc.date <= as_of:
             continue
-        period = release_period(doc.content) if doc.doc_type == "earnings_release" else None
+        period = release_period(doc.content) if doc.doc_type in {"earnings_release", "current_exhibit"} else None
+        if period and (period > doc.date or (doc.date - period).days > 140):
+            period = None
         if filed and ((period and period <= filed.period_end_date) or
                       (not period and filed.filed_date and doc.date <= filed.filed_date)):
             continue
-        evidence.append({"kind": doc.doc_type, "date": str(doc.date), "source_url": doc.source_url,
+        evidence.append({"kind": "earnings_release" if period else doc.doc_type, "date": str(doc.date), "source_url": doc.source_url,
                          "period_end": str(period) if period else None, "excerpt": doc.content[:4800]})
     return evidence
 
@@ -174,7 +193,8 @@ async def house_disclosures(db, ticker, as_of=None):
     exhibits = await db.scalars(select(Document).where(Document.ticker == ticker,
         Document.doc_type == "current_exhibit", Document.date.between(as_of - timedelta(days=140), as_of)))
     for exhibit in exhibits:
-        if exhibit.source_url and exhibit.source_url.rsplit("/", 1)[0] in accessions:
+        if (exhibit.source_url and exhibit.source_url.rsplit("/", 1)[0] in accessions
+                and not any(e["source_url"] == exhibit.source_url for e in evidence)):
             evidence.append({"kind": exhibit.doc_type, "date": str(exhibit.date), "source_url": exhibit.source_url,
                              "excerpt": exhibit.content[:4600]})
     for doc in reports:

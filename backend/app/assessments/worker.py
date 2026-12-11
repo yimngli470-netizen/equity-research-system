@@ -1,0 +1,166 @@
+"""Drain explicit assessment runs. A provider's receipt survives API and browser restarts."""
+import asyncio
+import logging
+import fcntl
+import subprocess
+import sys
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+
+from sqlalchemy import select
+
+from app.assessments.opus import inference_lock
+from app.assessments.history import record_report
+from app.assessments.research import decode_answer, make_request
+from app.config import settings
+from app.database import async_session
+from app.llm.astra_host import digest, load, now, publish
+from app.models.accountability import ResearchEvidence
+from app.models.assessment import AssessmentReport, AssessmentRun
+from contextlib import contextmanager
+
+
+@contextmanager
+def exclusive(root):
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / "writer.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+logger = logging.getLogger(__name__)
+AUTHORS = ("opus", "astra")
+
+
+def queue_root():
+    value = os.environ.get("ALPHABET_ASTRA_QUEUE")
+    return Path(value) if value else None
+
+
+def frozen_request(directory, proposed):
+    path = directory / "request.json"
+    if not path.exists():
+        publish(path, proposed)
+    job = load(path)
+    if (job["run_id"], job["author"]) != (proposed["run_id"], proposed["author"]):
+        raise ValueError("Research receipt belongs to a different request")
+    return job
+
+
+def opus_result(directory, job):
+    finished = directory / "outcome.json"
+    if finished.exists():
+        return load(finished)
+    # Use container-local Linux locks. The macOS bind mount stores the durable receipts
+    # but its file locks do not survive a handoff from the API process to its child.
+    with inference_lock(job["run_id"]) as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return None
+        if not finished.exists():
+            subprocess.Popen([sys.executable, "-m", "app.assessments.opus", str(directory)],
+                             start_new_session=True, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return None
+
+
+def astra_result(root, job):
+    if root is None or not (root / "independent-web-v1.enabled").is_file():
+        raise RuntimeError("The live-web ChatGPT subscription worker is unavailable on this installation.")
+    key = digest(job)
+    dest = root / "jobs" / key
+    with exclusive(root):
+        dest.mkdir(parents=True, exist_ok=True)
+        if not (dest / "request.json").exists():
+            publish(dest / "request.json", job)
+        if load(dest / "request.json") != job:
+            raise ValueError("Astra request changed")
+        for filename in ("response.json", "failure.json"):
+            if (dest / filename).exists():
+                receipt = load(dest / filename)
+                if receipt["job_id"] != key:
+                    raise ValueError("Mismatched Astra response")
+                if filename == "failure.json":
+                    return receipt
+                if receipt["auth"] != "ChatGPT" or receipt["model"] != job["model"] or receipt["run_id"] != job["run_id"]:
+                    raise ValueError("Mismatched Astra model, login or run")
+                return {"at": receipt["received_at"], "job_id": key, "response": receipt}
+        signal = root / "inbox" / (key + ".job")
+        if not signal.exists():
+            signal.touch()
+    return None
+
+
+def collect(proposed):
+    root = queue_root()
+    receipts = root / "independent" if root else Path("/app/config/research/independent/receipts")
+    directory = receipts / proposed["run_id"] / proposed["author"]
+    if proposed.get("attempt", 1) > 1:
+        directory /= f"attempt-{proposed['attempt']}"
+    with exclusive(directory):
+        job = frozen_request(directory, proposed)
+        try:
+            result = opus_result(directory, job) if job["author"] == "opus" else astra_result(root, job)
+        except Exception as exc:
+            result = {"job_id": digest(job), "at": now(), "error": str(exc)[:700]}
+        if result is None:
+            return None
+        if result["job_id"] != digest(job):
+            raise ValueError("Outcome does not match saved research request")
+        evidence = {"request": job, "receipt": result}
+        fields = {"model": job["model"], "event_at": datetime.fromisoformat(result["at"]), "evidence": evidence}
+        try:
+            if "error" in result:
+                raise ValueError(result["error"])
+            response = result["response"]
+            answer = decode_answer(response["answer"])
+        except (ValueError, TypeError, KeyError) as exc:
+            return {**fields, "status": "failed", "verdict": None, "body": {"error": str(exc)[:700]}}
+        body = {"report_markdown": answer["report_markdown"], "sources": answer["sources"],
+                "web_tool_calls": len(response.get("web_calls", [])), "targets": []}
+        for field in ("quote_usd", "quote_date", "required_return_pct"):
+            if field in answer:
+                body[field] = answer[field]
+        if answer["target_usd"] is not None:
+            body["targets"].append({"date": job["prompt"]["target_date"], "usd": answer["target_usd"]})
+        return {**fields, "status": "published", "verdict": answer["stance"], "body": body}
+
+
+async def collect_and_save(job):
+    try:
+        report = await asyncio.to_thread(collect, job)
+    except (OSError, ValueError, KeyError) as exc:
+        # A bad receipt or storage failure belongs to this analyst and company.
+        # Preserve the diagnostic and allow the next queued company to proceed.
+        report = {"model": job["model"], "status": "failed", "verdict": None,
+                  "event_at": datetime.now(timezone.utc), "body": {"error": str(exc)[:700]},
+                  "evidence": {"request": job, "collection_error": str(exc)[:700]}}
+    if report is None:
+        return False
+    async with async_session.begin() as db:
+        await record_report(db, job["run_id"], job["author"], attempt=job.get("attempt", 1), **report)
+    return True
+
+
+async def process_next(author, limit=1):
+    async with async_session() as db:
+        recorded = select(AssessmentReport.id).where(
+            AssessmentReport.run_id == AssessmentRun.id, AssessmentReport.author == author).exists()
+        rows = (await db.execute(select(AssessmentRun, ResearchEvidence.payload)
+            .join(ResearchEvidence, ResearchEvidence.id == AssessmentRun.evidence_id)
+            .where(AssessmentRun.origin.in_(("company_pipeline", "batch_pipeline")), ~recorded)
+            .order_by(AssessmentRun.recorded_at, AssessmentRun.id).limit(limit))).all()
+        jobs = [make_request(run, author, facts, settings.opus_model) for run, facts in rows]
+    return any(await asyncio.gather(*(collect_and_save(job) for job in jobs)))
+
+
+async def drain(author):
+    while True:
+        try:
+            if await process_next(author, limit=2 if author == "opus" else 1):
+                continue
+        except Exception:
+            logger.exception("Could not record pending independent %s assessment", author)
+        await asyncio.sleep(4)

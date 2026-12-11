@@ -1,0 +1,7 @@
+# Local laptop subscription worker. Production's explicit compose files omit this mount.
+services:
+  backend:
+    environment:
+      ALPHABET_ASTRA_QUEUE: /var/lib/equity-astra
+    volumes:
+      - "${HOME}/Library/Application Support/EquityResearch/Astra/queue:/var/lib/equity-astra"

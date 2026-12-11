@@ -101,6 +101,22 @@ async def run_daily_data_refresh() -> dict:
 _scheduler = None
 
 
+async def refresh_checkpoint_prices():
+    """Refresh the full scoring window so later dividends/splits adjust both endpoints."""
+    from app.ingestion.prices import ingest_prices
+    from app.models.assessment import AssessmentRun
+    from app.models.decision import StockDecision
+    async with async_session() as db:
+        names = set(await db.scalars(select(AssessmentRun.ticker).union(select(StockDecision.ticker))))
+    for ticker in ["SPY", *sorted(names - {"SPY"})]:
+        try:
+            async with async_session() as db:
+                await ingest_prices(db, ticker, lookback_days=1200)
+        except Exception:
+            logger.exception("No new checkpoint prices for %s", ticker)
+        await asyncio.sleep(_PAUSE_BETWEEN_TICKERS)
+
+
 def start_scheduler() -> None:
     """Start the daily data job if enabled. Called from the FastAPI lifespan."""
     global _scheduler
@@ -116,7 +132,7 @@ def start_scheduler() -> None:
     _scheduler = AsyncIOScheduler(timezone=settings.daily_data_job_timezone)
     _scheduler.add_job(
         run_daily_data_refresh,
-        CronTrigger(hour=settings.daily_data_job_hour, minute=0),
+        CronTrigger(hour=settings.daily_data_job_hour, minute=0, timezone=settings.daily_data_job_timezone),
         id="daily_data_refresh",
         # If the container was down at the trigger time, run once on the next opportunity rather
         # than firing a backlog of missed runs.
@@ -124,6 +140,10 @@ def start_scheduler() -> None:
         coalesce=True,
         max_instances=1,
     )
+    _scheduler.add_job(
+        refresh_checkpoint_prices, CronTrigger(day_of_week="mon-fri", hour=17, minute=30,
+                                              timezone="America/New_York"),
+        id="checkpoint_prices", misfire_grace_time=21600, coalesce=True, max_instances=1)
     _scheduler.start()
     logger.info(
         "[daily] data-only refresh scheduled for %02d:00 %s (no LLM calls; analysis stays pull-model)",

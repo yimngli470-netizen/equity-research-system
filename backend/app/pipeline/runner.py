@@ -14,9 +14,11 @@ import asyncio
 import logging
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy import select
 
+from app.assessments.history import author_statuses, begin_run
 from app.agents.orchestrator import run_all_agents
 from app.database import async_session
 from app.decision.engine import run_decision
@@ -40,6 +42,8 @@ class TickerOutcome:
 
 @dataclass
 class RunAllState:
+    request_id: str | None = None
+    assessments_finished: int = 0
     running: bool = False
     total: int = 0
     started_at: str | None = None
@@ -50,6 +54,8 @@ class RunAllState:
 
     def snapshot(self) -> dict:
         return {
+            "request_id": self.request_id,
+            "assessments_finished": self.assessments_finished,
             "running": self.running,
             "total": self.total,
             "started_at": self.started_at,
@@ -66,7 +72,7 @@ _task: asyncio.Task | None = None
 _lock = asyncio.Lock()
 
 
-async def _run_one(ticker: str) -> TickerOutcome:
+async def _run_one(ticker: str, run_id: str | None = None) -> TickerOutcome:
     """Full chain for one ticker: ingest → agents (smart) → score → decision. Mirrors the
     per-ticker `runPipeline` the frontend used to drive. Never raises — one bad ticker must not
     kill the pool."""
@@ -82,19 +88,19 @@ async def _run_one(ticker: str) -> TickerOutcome:
             return TickerOutcome(
                 ticker=ticker,
                 ok=False,
-                error="subscription usage limit hit — re-run later to resume" if usage_limited else detail,
+                error=detail,
                 usage_limited=usage_limited,
             )
         async with async_session() as db:
             await calculate_score(db, ticker)
-            await run_decision(db, ticker)
+            await run_decision(db, ticker, run_id=run_id)
         return TickerOutcome(ticker=ticker, ok=True)
     except Exception as e:  # noqa: BLE001 — isolate the pool from any single-ticker failure
         logger.exception("[run-all] %s failed", ticker)
         return TickerOutcome(ticker=ticker, ok=False, error=str(e))
 
 
-async def _run_all(tickers: list[str], concurrency: int) -> None:
+async def _run_all(tickers: list[str], concurrency: int, assessment_ids: dict[str, str]) -> None:
     next_idx = 0
     stop = False
 
@@ -107,10 +113,13 @@ async def _run_all(tickers: list[str], concurrency: int) -> None:
                 return
             ticker = tickers[i]
             _state.in_flight.append(ticker)
-            outcome = await _run_one(ticker)
+            outcome = await _run_one(ticker, assessment_ids.get(ticker))
             if ticker in _state.in_flight:
                 _state.in_flight.remove(ticker)
             _state.done.append(outcome)
+            if not outcome.ok and assessment_ids.get(ticker):
+                from app.assessments.house import record_failure
+                await record_failure(async_session, assessment_ids[ticker], outcome.error, outcome.usage_limited)
             if outcome.usage_limited:
                 # No point launching more — they'd all fail the same way. Smart-cache resumes cheaply.
                 stop = True
@@ -118,6 +127,35 @@ async def _run_all(tickers: list[str], concurrency: int) -> None:
 
     try:
         await asyncio.gather(*[worker() for _ in range(min(concurrency, len(tickers)))])
+        # The house usage limit may stop its worker pool. Every accepted company still has
+        # two independent assessments, including companies left off the house completion list.
+        by_ticker = {outcome.ticker: outcome for outcome in _state.done}
+        for ticker in tickers:
+            if ticker not in by_ticker:
+                outcome = TickerOutcome(ticker, False, "House pipeline skipped after subscription limit", True)
+                _state.done.append(outcome)
+                by_ticker[ticker] = outcome
+                if assessment_ids.get(ticker):
+                    from app.assessments.house import record_failure
+                    await record_failure(async_session, assessment_ids[ticker], outcome.error, True)
+        while assessment_ids:
+            try:
+                async with async_session() as db:
+                    status = await author_statuses(db, assessment_ids.values())
+            except Exception:
+                logger.exception("Cannot read assessment progress for Run All")
+                await asyncio.sleep(4)
+                continue
+            _state.assessments_finished = sum(v != "pending" for pair in status.values() for v in pair.values())
+            if _state.assessments_finished == 2 * len(assessment_ids):
+                break
+            await asyncio.sleep(4)
+        for ticker, key in assessment_ids.items():
+            failed = [author for author, state in status[key].items() if state == "failed"]
+            if failed:
+                outcome = by_ticker[ticker]
+                outcome.ok = False
+                outcome.error = " · ".join(filter(None, [outcome.error, "Independent assessment failed: " + ", ".join(failed)]))
     finally:
         _state.running = False
         _state.in_flight = []
@@ -130,27 +168,32 @@ async def _run_all(tickers: list[str], concurrency: int) -> None:
         )
 
 
-async def start_run_all(concurrency: int = DEFAULT_CONCURRENCY) -> dict:
+async def start_run_all(concurrency: int = DEFAULT_CONCURRENCY, request_id: UUID | None = None) -> dict:
     """Kick off a background Run All over all active tickers. If one is already running, this is a
     no-op that just returns the live state (so a double-click / reopened tab attaches instead of
     starting a second run)."""
     global _task, _state
     async with _lock:
-        if _state.running:
+        if _state.running or (request_id is not None and str(request_id) == _state.request_id):
             return _state.snapshot()
-        async with async_session() as db:
+        request_id = request_id or uuid4()
+        async with async_session.begin() as db:
             tickers = (
                 await db.execute(
                     select(Stock.ticker).where(Stock.active.is_(True)).order_by(Stock.ticker)
                 )
             ).scalars().all()
+            assessment_ids = {}
+            for ticker in tickers:
+                row = await begin_run(db, ticker, uuid5(request_id, ticker), "batch_pipeline")
+                assessment_ids[ticker] = row.id
         _state = RunAllState(
-            running=True,
+            request_id=str(request_id), running=True,
             total=len(tickers),
             started_at=datetime.now(timezone.utc).isoformat(),
         )
         concurrency = max(1, min(concurrency, MAX_CONCURRENCY))
-        _task = asyncio.create_task(_run_all(list(tickers), concurrency))
+        _task = asyncio.create_task(_run_all(list(tickers), concurrency, assessment_ids))
         logger.info("[run-all] started: %d tickers, concurrency=%d", len(tickers), concurrency)
         return _state.snapshot()
 

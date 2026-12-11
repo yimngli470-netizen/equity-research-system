@@ -1,9 +1,11 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.assessments import router as assessments_router
 from app.api.analysis import router as analysis_router
 from app.api.decision import router as decision_router
 from app.api.ingestion import router as ingestion_router
@@ -35,10 +37,17 @@ async def lifespan(app: FastAPI):
     # stays pull-model; this only keeps filings current so staleness can be detected.
     from app.ingestion.daily_job import start_scheduler, stop_scheduler
 
+    from app.assessments.worker import AUTHORS, drain
+
     start_scheduler()
-    yield
-    # Shutdown
-    stop_scheduler()
+    workers = [asyncio.create_task(drain(author)) for author in AUTHORS]
+    try:
+        yield
+    finally:
+        for task in workers:
+            task.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
+        stop_scheduler()
 
 
 app = FastAPI(
@@ -56,6 +65,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(assessments_router)
 app.include_router(stocks_router)
 app.include_router(ingestion_router)
 app.include_router(analysis_router)

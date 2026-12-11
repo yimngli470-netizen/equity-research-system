@@ -209,7 +209,8 @@ def supported_rule(rule, facts):
     return not historical_eps_rule(text) or _quote_supports_claim(text, rule.get("eps_basis_quote"), facts)
 
 
-def unsupported_claims(lines, quotes, facts):
+def unsupported_claims(lines, quotes, facts, *, table_matches=None):
+    from app.measurement.eps_table import verified_comparison
     unverified = []
     for line in lines:
         if not isinstance(line, str):
@@ -238,5 +239,10 @@ def unsupported_claims(lines, quotes, facts):
                     periods = re.findall(r"\b(?:Q[1-4]|FY\s*\d{2,4}|(?:full[- ]year|annual))\b", before, re.I)
                     claim = " ".join([*periods, after.strip()])
             if not any(_quote_supports_claim(claim, q, facts) for q in quotes):
-                unverified.append(clause.strip())
+                matched = verified_comparison(clause.strip(), facts)
+                if matched and table_matches is not None:
+                    table_matches.append({"claim": clause.strip(), "issuer_quote": matched,
+                                          "source": facts.url, "filed": facts.filed})
+                if not matched:
+                    unverified.append(clause.strip())
     return unverified

@@ -1,0 +1,232 @@
+"""Read-only scorecard. Never rewrite a forecast when the market or a later opinion changes."""
+from bisect import bisect_left, bisect_right
+from calendar import monthrange
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from math import isfinite
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+
+from app.models.accountability import ResearchEvidence
+from app.models.assessment import AssessmentRun, AssessmentReport
+from app.models.decision import StockDecision
+from app.models.financial import Financial
+from app.models.portfolio import PortfolioPosition
+from app.models.price import DailyPrice
+from app.models.price_target import PriceTarget
+
+NY = ZoneInfo("America/New_York")
+AUTHORS = ("house", "opus", "astra")
+BAND = 0.05
+TOLERANCE = 0.10
+DIRECTION = {"STRONG BUY": 1, "BUY": 1, "HOLD": 0, "REDUCE": -1, "SELL": -1, "STRONG SELL": -1}
+
+
+def after(day, months):
+    year, offset = divmod(day.year * 12 + day.month - 1 + months, 12)
+    return date(year, offset + 1, min(day.day, monthrange(year, offset + 1)[1]))
+
+
+def day_of(s):
+    try:
+        return date.fromisoformat(str(s)[:10])
+    except ValueError:
+        return None
+
+
+def positive(v):
+    return type(v) in (float, int) and isfinite(v) and v > 0
+
+
+def grade(row, bars, benchmark, sessions, months):
+    """Both legs must have the exact same entry/exit sessions. bars[date] = (close, adjusted)."""
+    day = row["day"]
+    i = bisect_right(sessions, day)
+    due = after(day, months)
+    j = bisect_left(sessions, due)
+    target = row.get("target")
+    maturity = row.get("target_day")
+    out = {"due": due, "correct": None, "target_hit": None, "direction_hit": None,
+           "entry": None, "mark": None, "excess": None, "reason": "Waiting for next close"}
+    if i == len(sessions):
+        return out
+    start = sessions[i]
+    if start - day > timedelta(days=7) or start not in bars:
+        return {**out, "reason": "Missing entry close"}
+    out.update(entry=start, entry_price=bars[start][0])
+    stance = DIRECTION.get((row.get("rating") or "").upper().replace("_", " "))
+    out["reason"] = "Checkpoint pending" if stance is not None else "No directional call"
+    end = sessions[min(j, len(sessions) - 1)]
+    if end in bars and end > start and end <= due + timedelta(days=7):
+        stock = bars[end][1] / bars[start][1] - 1
+        spy = benchmark[end][1] / benchmark[start][1] - 1
+        excess = stock - spy
+        out.update(mark=end, mark_price=bars[end][0], stock=stock, spy=spy, excess=excess)
+        if end >= due and stance is not None:
+            actual = 1 if excess > BAND + 1e-10 else -1 if excess < -BAND - 1e-10 else 0
+            out.update(correct=actual == stance, reason="Checkpoint complete")
+    elif end > start:
+        out["reason"] = "Missing matching close"
+    ref = row.get("reference")
+    prior = row.get("reference_day")
+    # Historical nominal targets cannot simply be compared to split-restated closes.
+    if target and maturity and maturity > day:
+        k = bisect_left(sessions, maturity)
+        if k < len(sessions):
+            when = sessions[k]
+            if when - maturity > timedelta(days=7) or when not in bars:
+                out["target_issue"] = "Missing price on the target date"
+            elif not positive(ref) or prior not in bars or abs(bars[prior][0] / ref - 1) > 0.005:
+                out["target_issue"] = "Check share basis or original reference close"
+            else:
+                close = bars[when][0]
+                error = (target - close) / close
+                out.update(target_mark=when, actual_price=close, target_error=error,
+                           target_hit=abs(error) <= TOLERANCE + 1e-10)
+                if target != ref:
+                    out["direction_hit"] = (target - ref) * (close - ref) > 0
+    return out
+
+
+def summarize(rows):
+    summary = {}
+    matched = defaultdict(set)
+    for row in rows:
+        if row.get("correct") is not None and not row["legacy"]:
+            matched[(row["key"], row["entry"], row["mark"])].add(row["author"])
+    for author in AUTHORS:
+        all_rows = [r for r in rows if r["author"] == author]
+        selected = [r for r in all_rows if r["status"] == "published"]
+        graded = [r for r in selected if r.get("correct") is not None]
+        pairs = [r for r in graded if len(matched[(r["key"], r["entry"], r["mark"])]) == len(AUTHORS)]
+        priced = [r for r in selected if r.get("target_hit") is not None]
+        directions = [r for r in priced if r["direction_hit"] is not None]
+        summary[author] = dict(published=len(selected), total=len(all_rows), graded=len(graded),
+            hits=sum(r["correct"] for r in graded), paired=len(pairs), paired_hits=sum(r["correct"] for r in pairs),
+            priced=len(priced), target_hits=sum(r["target_hit"] for r in priced),
+            direction_count=len(directions), direction_hits=sum(r["direction_hit"] for r in directions),
+            tickers=len({r["ticker"] for r in graded}),
+            hold_hits=sum(abs(r["excess"]) <= BAND + 1e-10 for r in graded),
+            buy_hits=sum(r["excess"] > BAND + 1e-10 for r in graded),
+            mean_error=sum(abs(r["target_error"]) for r in priced) / len(priced) if priced else None)
+    return summary
+
+
+def row_for(run, p, author, facts, now):
+    body = p.body if p else {}
+    quote = facts.get("prior_daily_close") or {}
+    target = next(iter(body.get("targets") or []), {})
+    event = p.event_at if p else run.event_at
+    published = event.astimezone(NY).date()
+    status = p.status if p else ("incomplete" if now - event > timedelta(hours=2) else "pending")
+    first = next(iter(facts.get("financials") or []), {})
+    use_house = author == "house" and body.get("price_date") and body.get("price_at")
+    return dict(key=run.id, ticker=run.ticker, legacy=False, author=author, day=published,
+        issued=event, status=status, rating=p.verdict if p else None, model=p.model if p else None,
+        target=target.get("usd") if positive(target.get("usd")) else None, target_day=day_of(target.get("date")),
+        reference=body["price_at"] if use_house else quote.get("price"),
+        analyst_quote=body.get("quote_usd"), analyst_quote_day=day_of(body.get("quote_date")),
+        hurdle=body.get("required_return_pct"),
+        reference_day=day_of(body["price_date"] if use_house else quote.get("date")),
+        risk_flags=body.get("risk_flags", []), judge_leaning=body.get("judge_leaning"),
+        rationale=body.get("report_markdown") or body.get("error") or "", issues=body.get("issues", []),
+        attempts=p.attempt if p else 0, original_quarter=first.get("period_end_date"),
+        original_revenue=first.get("revenue"), original_eps=first.get("eps"))
+
+
+async def performance(db, months=3, scope="all", ticker="", vintage="all"):
+    now = datetime.now(timezone.utc)
+    local = now.astimezone(NY)
+    cutoff = local.date() if local.hour >= 16 else local.date() - timedelta(days=1)
+    held = set(await db.scalars(select(PortfolioPosition.ticker)))
+    def include(name):
+        return (not ticker or name == ticker.upper()) and (scope == "all" or name in held)
+    rows, captured = [], set()
+    results = await db.execute(select(AssessmentRun, ResearchEvidence.payload, AssessmentReport)
+        .join(ResearchEvidence, ResearchEvidence.id == AssessmentRun.evidence_id)
+        .outerjoin(AssessmentReport, AssessmentRun.id == AssessmentReport.run_id)
+        .where(AssessmentRun.origin != "archived_vintage", AssessmentRun.event_at <= now)
+        .order_by(AssessmentReport.attempt))
+    groups = {}
+    for run, facts, p in results:
+        if not include(run.ticker):
+            continue
+        reports = groups.setdefault(run.id, (run, facts, {}))[2]
+        if p and p.event_at <= now:
+            reports[p.author] = p
+            if p.author == "house" and p.status == "published":
+                captured.add((run.ticker, day_of(p.body.get("valuation_day")) or p.event_at.astimezone(timezone.utc).date()))
+    for run, facts, reports in groups.values():
+        for author in AUTHORS:
+            p = reports.get(author)
+            # Old independent-only releases never requested a linked house publication.
+            if not p and author == "house" and run.as_of < date(2026, 12, 11):
+                continue
+            rows.append(row_for(run, p, author, facts, now))
+    if vintage == "all":
+        old = await db.execute(select(StockDecision, PriceTarget).outerjoin(PriceTarget,
+            (StockDecision.ticker == PriceTarget.ticker) & (StockDecision.date == PriceTarget.as_of))
+            .where(StockDecision.created_at <= now))
+        for d, pt in old:
+            if not include(d.ticker) or (d.ticker, d.date) in captured:
+                continue
+            method = (pt.method or {}) if pt else {}
+            usable = pt and method.get("status") in (None, "ready") and positive(pt.price_target)
+            rows.append(dict(key=f"daily-{d.id}", ticker=d.ticker, legacy=True, author="house",
+                status="published", issued=d.created_at, day=d.created_at.astimezone(NY).date(),
+                rating=d.final_signal, model="House · daily archive", rationale=d.reasoning,
+                risk_flags=d.risk_flags or [], judge_leaning=d.judge_leaning,
+                target=pt.price_target if usable else None, target_day=day_of(method.get("target_date")),
+                reference=pt.price_at if pt else None, reference_day=day_of(method.get("price_date")),
+                attempts=1, issues=method.get("issues") or []))
+    if vintage == "current":
+        keys = {r["key"] for r in rows if r["author"] == "astra" and (
+            r["model"] == "gpt-6.3-astra" or not r["model"] and r["day"] >= date(2026, 12, 11))}
+        rows = [r for r in rows if r["key"] in keys]
+    names = {r["ticker"] for r in rows}
+    bars = defaultdict(dict)
+    prices = await db.execute(select(DailyPrice.ticker, DailyPrice.date, DailyPrice.close, DailyPrice.adj_close)
+        .where(DailyPrice.ticker.in_(names | {"SPY"}), DailyPrice.date <= cutoff,
+               DailyPrice.volume > 0, DailyPrice.date >= min((r["day"] for r in rows), default=cutoff) - timedelta(days=45)))
+    for name, day, close, adjusted in prices:
+        if positive(close) and positive(adjusted):
+            bars[name][day] = (close, adjusted)
+    sessions = sorted(bars["SPY"])
+    quarters = defaultdict(list)
+    for f in await db.scalars(select(Financial).where(
+            Financial.ticker.in_(names), Financial.filed_date <= local.date(), Financial.period_end_date <= local.date())
+            .order_by(Financial.period_end_date.desc())):
+        quarters[f.ticker].append(dict(day=f.period_end_date, filed=f.filed_date, revenue=f.revenue,
+                                        eps=f.eps, operating=f.operating_income))
+    latest = {}
+    rows.sort(key=lambda r: r["issued"], reverse=True)
+    for r in rows:
+        if r["status"] != "published":
+            continue
+        bars_for = bars[r["ticker"]]
+        r.update(grade(r, bars_for, bars["SPY"], sessions, months))
+        financials = quarters[r["ticker"]]
+        r["latest_quarter"] = next(iter(financials), None)
+        # Mutable financial rows are a reconstruction. Never use them to grade forecasts.
+        r["before"] = next((f for f in financials if f["filed"] < r["day"]), None)
+        r["during"] = next((f for f in financials if r["mark"] and r["day"] < f["filed"] <= r["mark"]), None)
+        if sessions and sessions[-1] in bars_for:
+            r["latest_close"] = bars_for[sessions[-1]][0]
+        key = r["ticker"], r["author"]
+        if key in latest:
+            r["revision"] = latest[key]
+        else:
+            latest[key] = {k: r[k] for k in ("rating", "target", "day", "model", "target_day")}
+        ref, target = r.get("reference"), r.get("target")
+        if positive(ref) and target:
+            move = target / ref - 1
+            r["implied"] = move
+            if positive(r.get("analyst_quote")):
+                r["analyst_move"] = target / r["analyst_quote"] - 1
+            side = DIRECTION.get((r["rating"] or "").upper().replace("_", " "))
+            move = r.get("analyst_move", move)
+            if (side and move * side < -BAND) or (side == 0 and abs(move) > 0.30):
+                r["tension"] = True
+    return dict(rows=rows, summary=summarize(rows), months=months, as_of=sessions[-1] if sessions else None,
+                built_at=now, portfolio=sorted(held), band=BAND, tolerance=TOLERANCE)

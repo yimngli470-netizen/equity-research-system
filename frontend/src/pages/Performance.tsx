@@ -1,0 +1,228 @@
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import Markdown from '../components/primitives/Markdown';
+import './performance.css';
+
+const desks = {house: 'House', opus: 'Independent Opus', astra: 'Independent Astra'};
+type Desk = keyof typeof desks;
+type Score = {
+  buy_hits:number; hold_hits:number; published: number; total: number; hits: number; graded: number; paired: number; paired_hits: number;
+  target_hits: number; priced: number; tickers: number; mean_error: number|null; direction_hits: number; direction_count: number;
+};
+type Quarter = {day:string; filed:string; revenue?:number; eps?:number; operating?: number};
+type Call = {
+  key: string; ticker: string; day: string; issued: string; status: string; rating?: string; author: Desk;
+  model?: string; rationale?: string; target?: number; target_day?: string; implied?: number; tension?: boolean;
+  legacy: boolean; due?: string; entry?: string; entry_price?: number; mark?: string; mark_price?: number;
+  correct?: boolean; target_hit?: boolean; reference?: number; reference_day?: string; attempts: number;
+  stock?: number; spy?: number; excess?: number; reason?: string; issues?: string[]; latest_close?: number;
+  analyst_quote?:number; analyst_quote_day?:string; analyst_move?:number; hurdle?:number;
+  original_quarter?: string; original_eps?: number; original_revenue?: number;
+  latest_quarter?: Quarter; before?:Quarter; during?:Quarter; risk_flags?:{message:string; level:string}[]; judge_leaning?:string;
+  revision?: {day:string; rating:string; target?:number; target_day?:string; model?:string};
+  target_mark?: string; actual_price?: number; target_error?: number; target_issue?: string;
+};
+type PerformanceData = {months:number; rows:Call[]; summary:Record<Desk,Score>; as_of:string; portfolio:string[]};
+type Account = {
+  equity:number; return_fraction:number; max_drawdown:number; mean_close_exposure:number; closed_trades:number;
+  curve:[string,number][]; holdings:string[]; pending:{symbol:string; action:string; quantity:number}[];
+  trades:{symbol:string; entry_session:string; exit_session:string; reason:string; net_pnl:number; quantity:number}[];
+};
+const arms = {ai:'Technical AI',core:'Rules only',random:'Random entry',spy:'Passive SPY'};
+type Arm = keyof typeof arms;
+type Book = Record<Arm,Account>;
+type Paper = {verified:string|null; first:string; through:string|null; model:string; controls:{n:number; median:number; ahead:number};
+  prior:Book; forward:Book; reviews:{review:string; session:string; status:string; picks:string[]; decisions?:{symbol:string;action:string;thesis:string}[]}[]};
+const keys = <T extends object,>(o:T) => Object.keys(o) as (keyof T)[];
+const price = (n?:number) => n == null ? '—' : n.toLocaleString('en-US',{style:'currency',currency:'USD'});
+const pct = (n?:number|null, unit='%') => n == null ? '—' : (n*100).toFixed(1)+unit;
+const pp = (n?:number) => pct(n,' pp');
+const money = (n?:number) => n == null ? '—' : '$'+(n/1e9).toFixed(2)+'B';
+const tone = (n?:number) => n == null ? '' : n < 0 ? 'perf-red' : n > 0 ? 'perf-green' : '';
+const grade = (hit?:boolean) => hit == null ? 'Open' : hit ? 'Hit' : 'Miss';
+const ratio = (hits:number,n:number) => n ? hits+' / '+n : 'None due';
+const clean = (s?:string) => s?.replaceAll('_',' ').toLowerCase() || '—';
+
+function useLive<T>(path:string) {
+  const [saved,set] = useState<{path:string;data:T}>();
+  const [error,fail] = useState('');
+  useEffect(()=>{
+    const ctrl = new AbortController();
+    let busy=false;
+    async function load(){
+      if (busy || document.hidden) return;
+      busy=true;
+      try {
+        const r = await fetch('/api/track-record/'+path,{signal:ctrl.signal,cache:'no-store'});
+        if (!r.ok) throw Error(String(r.status));
+        const data = await r.json() as T;
+        if (!ctrl.signal.aborted) {set({path,data});fail('');}
+      } catch { if(!ctrl.signal.aborted) fail('Could not refresh the ledger. Retrying in one minute.'); }
+      finally {busy=false;}
+    }
+    void load();
+    const timer = setInterval(load,60000);
+    document.addEventListener('visibilitychange',load);
+    return ()=>{ctrl.abort();clearInterval(timer);document.removeEventListener('visibilitychange',load);};
+  },[path]);
+  return {data:saved?.path===path?saved.data:null,error};
+}
+
+function Scores({summary}:{summary:Record<Desk,Score>}) {
+  return <div className="perf-scores">{keys(desks).map(key=>{
+    const s = summary[key];
+    return <article key={key}>
+      <h3>{desks[key]}</h3>
+      <div className="perf-rate"><strong>{s.graded?pct(s.hits/s.graded):'—'}</strong>
+        <span>{s.graded?ratio(s.hits,s.graded)+' rating hits · '+s.tickers+(s.tickers===1?' ticker':' tickers'):'No mature ratings'}</span></div>
+      <div className="perf-bar"><i style={{width:pct(s.graded?s.hits/s.graded:0)}}/></div>
+      <dl>
+        {s.graded>0 && <><dt>Always Buy / Hold</dt><dd>{pct(s.buy_hits/s.graded)} / {pct(s.hold_hits/s.graded)}</dd></>}
+        <dt>Matched rating hits</dt><dd>{ratio(s.paired_hits,s.paired)}</dd>
+        <dt>Targets within 10%</dt><dd>{ratio(s.target_hits,s.priced)}</dd>
+        <dt>Target direction hits</dt><dd>{ratio(s.direction_hits,s.direction_count)}</dd>
+        <dt>Mean absolute error</dt><dd>{pct(s.mean_error)}</dd>
+        <dt>Published / requested</dt><dd>{s.published} / {s.total}</dd>
+      </dl>
+    </article>;
+  })}</div>;
+}
+
+function Explanation({r}:{r:Call}) {
+  const latest = r.latest_quarter;
+  return <div className="perf-detail">
+    <div><strong>{r.model || desks[r.author]}</strong> · {new Date(r.issued).toLocaleString('en-US',{timeZone:'America/New_York'})} ET · {r.legacy?'Daily archive':r.key} · {r.attempts} recorded {r.attempts===1?'attempt':'attempts'}</div>
+    {r.status==='published' && <>
+      <div className="perf-review">
+        <div><h4>Rating check</h4>
+          <p>{r.entry?price(r.entry_price)+' on '+r.entry:'Awaiting entry'} {r.mark?' → '+price(r.mark_price)+' on '+r.mark:''}</p>
+          <p>Stock {pct(r.stock)} · SPY {pct(r.spy)} · Gap {pp(r.excess)}</p>
+          <p>{r.reason} · Due {r.due}</p></div>
+        <div><h4>Original target</h4>
+          <p>Reference {price(r.reference)} {r.reference_day && 'on '+r.reference_day}</p>
+          <p>{r.target?price(r.target)+' ('+pct(r.implied)+') · '+(r.target_day || 'Undated, excluded from grading'):'No published target'}</p>
+          {r.analyst_quote!=null && <p>Analyst quote {price(r.analyst_quote)} {r.analyst_quote_day} · {pct(r.analyst_move)} to target</p>}
+          {r.hurdle!=null && <p>Required annual return {r.hurdle}%</p>}
+          <p>{r.target_issue || (r.target_mark?'Actual '+price(r.actual_price)+' on '+r.target_mark+' · error '+pct(r.target_error):'Latest close '+price(r.latest_close))}</p>
+        </div>
+        <div><h4>Since this call</h4>
+          <p>{r.revision?'Latest view on '+r.revision.day+' · '+clean(r.revision.rating)+' · '+price(r.revision.target)+(r.revision.target_day?' for '+r.revision.target_day:''):'No later view from this analyst'}</p>
+          {r.original_quarter && <p>At registration · {r.original_quarter} · revenue {money(r.original_revenue)} · EPS {price(r.original_eps)}</p>}
+          {latest && latest.filed>r.day && <p>Later filing · {latest.day} · revenue {money(latest.revenue)} · EPS {price(latest.eps)}</p>}
+          {!r.original_quarter && <p>No matched starting financial snapshot.</p>}
+        </div>
+      </div>
+      {r.before && r.during && <p><b>Filings during the measured period</b> · {r.before.day} → {r.during.day} · Revenue {money(r.before.revenue)} → {money(r.during.revenue)} · Operating income {money(r.before.operating)} → {money(r.during.operating)} · EPS {price(r.before.eps)} → {price(r.during.eps)}. Reconstructed using current filing data. Later revisions and seasonal differences may affect this comparison.</p>}
+      {(r.judge_leaning || !!r.risk_flags?.length) && <p><b>Original decision inputs</b> · {r.judge_leaning && 'Judge leaned '+clean(r.judge_leaning)+'. '}{r.risk_flags?.map(f=>f.message).join(' · ')}</p>}
+      {r.tension && <p className="perf-red">Check the stance against the implied price move. Timing, risk, dividends or a different quote may explain the gap.</p>}
+      {r.issues?.map((v,i)=><p key={i}>{v}</p>)}
+    </>}
+    {r.rationale && <details open={r.status==='failed'}><summary>{r.status==='failed'?'Failure receipt':'Read the original reasoning'}</summary>
+      <div className="perf-prose"><Markdown source={r.rationale}/></div></details>}
+  </div>;
+}
+
+function Fundamentals(){
+  const [months,setMonths] = useState(3);
+  const [scope,setScope] = useState('all');
+  const [vintage,setVintage] = useState('all');
+  const [ticker,setTicker] = useState(()=>new URLSearchParams(location.search).get('ticker')?.toUpperCase()||'');
+  const [filter,setFilter] = useState('all');
+  const [open,show] = useState('');
+  const {data,error} = useLive<PerformanceData>('performance?'+new URLSearchParams({months:String(months),scope,vintage,ticker}));
+  const filtered = data?.rows.filter(r=>filter==='all'||(filter==='miss'&&r.correct===false)||
+       (filter==='review'&&r.tension)||(filter==='failed'&&r.status!=='published')||(filter==='graded'&&r.correct!=null));
+  return <>
+    <div className="perf-tools">
+      <div className="perf-range">{[3,6,12,36].map(m=><button key={m} aria-pressed={m===months} onClick={()=>setMonths(m)}>{m}m</button>)}</div>
+      <select aria-label="Universe" value={scope} onChange={e=>setScope(e.target.value)}><option value="all">All coverage</option><option value="book">My portfolio</option></select>
+      <select aria-label="History" value={vintage} onChange={e=>setVintage(e.target.value)}><option value="all">All history</option><option value="linked">Run records only</option><option value="current">Astra 6.3 cohort</option></select>
+      <input aria-label="Ticker" placeholder="Ticker" maxLength={10} value={ticker} onChange={e=>setTicker(e.target.value.trim().toUpperCase())}/>
+      <span className="perf-note">{data?'Settled through '+(data.as_of||'—'):'Loading…'}</span>
+    </div>
+    {error && <p role="alert">{error}</p>}
+    {data && <>
+      <Scores summary={data.summary}/>
+      <details className="perf-guide"><summary>How we score a {months}-month checkpoint</summary>
+        <p>Buy needs to beat SPY by more than 5 percentage points. Reduce and Sell need to trail by more than 5. Hold covers the middle. Strong calls share their direction. Ratings use adjusted returns from the next session’s close through the first close on or after the checkpoint. An open row shows progress only.</p>
+        <p>Targets use the nominal closing price at their own due date or next session. The direction test uses the frozen reference. Error divides the distance from the target by the actual price. A missing price, uncertain split basis or undated target leaves that test ungraded.</p>
+        <p>Always Buy and Always Hold show the hit rates from giving every graded row the same rating. Matched scores require all three analysts on one run with identical entry and exit dates. Daily archives can contain only the last house decision that day. All history includes earlier Astra versions. Repeat calls overlap, and the 5-point band is a review convention. A miss alone cannot establish its cause.</p>
+      </details>
+      <div className="perf-tools"><h2>Decision history <small>{filtered?.length} · Expand a date to review the call</small></h2>
+        <select aria-label="Decision history filter" value={filter} onChange={e=>setFilter(e.target.value)}>
+          <option value="all">All rows</option><option value="graded">Graded ratings</option><option value="miss">Rating misses</option>
+          <option value="review">Check rating vs target</option><option value="failed">Failed or waiting</option>
+        </select></div>
+      <div className="perf-table" role="region" aria-label="Decision history" tabIndex={0}>
+      <table><thead><tr>{['Issued · ET','Ticker','Analyst','Rating','Target','Target date','vs SPY','Rating check','Target check'].map(k=><th key={k}>{k}</th>)}</tr></thead>
+      <tbody>{filtered?.map(r=>{
+        const k = r.key+r.author;
+        return <Fragment key={k}><tr className={open===k?'perf-open':''}>
+          <td><button aria-expanded={open===k} onClick={()=>show(k===open?'':k)}>{open===k?'−':'+'} {r.day}</button></td>
+          <td><Link to={'/stock/'+r.ticker}>{r.ticker}</Link></td>
+          <td>{r.legacy?'House · archive':r.author==='house'?'House':r.model?.replace('gpt-','').replace('-astra',' Astra').replace('claude-opus-','Opus ') || desks[r.author]}</td>
+          <td title={r.tension?"Check the rating against the target move":undefined} className={r.tension?'perf-red perf-label':'perf-label'}>{clean(r.rating)}{r.tension?' ⚑':''}</td>
+          <td>{price(r.target)}</td><td>{r.target_day || '—'}</td>
+          <td className={tone(r.excess)}>{pp(r.excess)}</td>
+          <td className={'perf-label '+(r.correct===true?'perf-green':r.correct===false||r.status==='failed'?'perf-red':'')}>
+            {r.status==='published'?(r.correct==null?r.reason:grade(r.correct)):r.status}</td>
+          <td>{r.target_day?(r.target_issue?'Check data':grade(r.target_hit)):'—'}</td>
+        </tr>{k===open && <tr><td colSpan={9}><Explanation r={r}/></td></tr>}</Fragment>;
+      })}</tbody></table>
+      {!filtered?.length && <p className="perf-empty">No calls match this selection.</p>}
+      </div>
+    </>}
+  </>;
+}
+
+function PaperBook({book}:{book:Book}){
+  const paths = keys(arms);
+  const values = paths.flatMap(k=>book[k].curve.map(x=>x[1]));
+  const hi=Math.max(100001,...values),lo=Math.min(99999,...values);
+  const y=(v:number)=>14+146*(hi-v)/(hi-lo);
+  return <>
+    {values.length>4 && <div className="perf-curve">
+      <svg aria-label="Account equity through time" viewBox="0 0 640 188" role="img">
+        {[hi,100000,lo].map(n=><g key={n}><line x1={74} y1={y(n)} x2={632} y2={y(n)} stroke="var(--color-rule)" />
+          <text x={1} y={y(n)+3} fill="currentColor" fontSize={10}>{price(n).split('.')[0]}</text></g>)}
+        {paths.map(k=><polyline key={k} fill="none" className={'line-'+k} strokeWidth={2.3} points={book[k].curve.map((p,i,a)=>
+          (74+i*558/Math.max(1,a.length-1))+','+y(p[1])).join(' ')}/>)}
+        <text x={74} y={183} fontSize={10} fill="currentColor">{book.ai.curve[0]?.[0]}</text>
+        <text x={632} y={183} textAnchor="end" fontSize={10} fill="currentColor">{book.ai.curve.at(-1)?.[0]}</text>
+      </svg>
+    </div>}
+    <div className="perf-table"><table><thead><tr>{['Portfolio','Equity','Return','Drawdown','Avg. exposure','Closed trades','Holdings','Pending'].map(t=><th key={t}>{t}</th>)}</tr></thead>
+    <tbody>{paths.map(k=>{const a=book[k];return <tr key={k}><td><i className={'perf-dot line-'+k}/>{arms[k]}</td>
+      <td>{price(a.equity)}</td><td className={tone(a.return_fraction)}>{pct(a.return_fraction)}</td><td>{pct(-Math.abs(a.max_drawdown))}</td>
+      <td>{pct(a.mean_close_exposure)}</td><td>{a.closed_trades}</td><td>{a.holdings.join(', ')||'—'}</td>
+      <td>{a.pending.map(o=>o.action+' '+o.symbol+' × '+o.quantity).join(', ')||'—'}</td></tr>;})}</tbody></table></div>
+    {book.ai.trades.length>0 && <details className="perf-guide"><summary>Closed AI trades</summary>
+      {book.ai.trades.slice().reverse().map(t=><p key={t.symbol+t.entry_session}><strong>{t.symbol} × {t.quantity}</strong> · {t.entry_session} → {t.exit_session} · {clean(t.reason)} · <b className={tone(t.net_pnl)}>{price(t.net_pnl)}</b></p>)}</details>}
+  </>;
+}
+
+function Technical(){
+  const {data:p,error} = useLive<Paper>('paper');
+  if(error||!p?.verified) return <p>{error || (p?'Paper ledger unavailable.':'Loading paper records…')}</p>;
+  return <>
+    <h2>Forward paper trading <small>010 · {p.through?'Accounted through '+p.through:'First review '+p.first}</small></h2>
+    <p>{p.model} reviews the five strongest eligible stocks and open positions before the bell. Simulated orders use the following opening price with gap limits, fees and slippage. Close data arrive the next morning.</p>
+    <PaperBook book={p.forward}/>
+    <p>{p.through?p.controls.ahead+' of '+p.controls.n+' random portfolios matched or beat AI. Median return '+pct(p.controls.median)+'.':'Waiting for the first eligible session. All simulated accounts start at $100,000.'} Last verified {new Date(p.verified).toLocaleString()}.</p>
+    {p.reviews.slice().reverse().map(r=><details className="perf-guide" key={r.review}><summary>{r.review} · {clean(r.status)} · {r.picks.join(', ')||'No eligible entries'}</summary>
+      <p>Signals through {r.session}</p>{r.decisions?.map(d=><p key={d.symbol}><strong>{d.symbol} · {d.action}</strong> {d.thesis}</p>)}</details>)}
+    <h2>Closed pilot <small>008 · Sep 25 – Nov 20, 2026</small></h2>
+    <p>Five reviews covered 20 stocks. Fourteen subsequent reviews covered 23 with positions carried forward. The analyst completed 15 of 19 recorded reviews. One more was missed. Compare exposure before interpreting returns.</p>
+    <PaperBook book={p.prior}/>
+    <p>In both studies the SPY account starts with an 80% allocation cap. The rules portfolio ranks momentum above a 200-day trend filter. Random selections use the same eligibility, sizing and exits. Four closed AI trades cannot establish an edge.</p>
+  </>;
+}
+
+export default function Performance({archive}:{archive:ReactNode}){
+  const [tab,select] = useState(location.hash==='#technical'?'Technical':'Fundamentals');
+  return <section className="performance">
+    <h1>Track record</h1>
+    <nav aria-label="Results">{['Fundamentals','Technical','Theses & forecasts'].map(k=><button key={k} aria-pressed={tab===k} onClick={()=>select(k)}>{k}</button>)}</nav>
+    {tab==='Fundamentals'?<Fundamentals/>:tab==='Technical'?<Technical/>:archive}
+  </section>;
+}

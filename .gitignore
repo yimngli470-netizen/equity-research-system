@@ -37,3 +37,8 @@ __pycache__/
 
 # Generated backtest/ML charts & reports (not source)
 reports/
+
+# Paper receipts and private research
+/backend/config/research/paper/
+/backend/config/research/independent/receipts/
+/backend/config/research/portfolio-audit/

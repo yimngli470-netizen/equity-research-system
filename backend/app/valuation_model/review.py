@@ -28,7 +28,13 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                            earnings_multiple_basis=method.get("multiple_basis") if weight < 1 else None,
                            dcf_cost_of_equity=dcf.get("discount_rate"),
                            dcf_earnings_to_cash=dcf.get("fcf_conversion"),
-                           dcf_terminal_growth=dcf.get("terminal_growth"))
+                           dcf_conversion_window=method.get("cash_conversion") if dcf else None,
+                           dcf_terminal_growth=dcf.get("terminal_growth"),
+                           dcf_terminal_conversion=dcf.get("terminal_conversion"),
+                           dcf_maturity_year=dcf.get("maturity_year"),
+                           dcf_cash_basis=dcf.get("cash_flow_basis"),
+                           dcf_conversion_path=[f.get("cash_conversion") for f in dcf.get("cash_flows", [])
+                                                if f.get("phase") == "cash_settled_tail"])
     return dict(forecast_id=forecast_id, price=price_at, price_date=method.get("price_date"),
                 target_date=method.get("target_date"), earnings_end=method.get("earnings_end"),
                 pe_definition="Implied forward P/E is an output: scenario target divided by its own forward GAAP EPS.",

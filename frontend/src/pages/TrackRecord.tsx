@@ -7,6 +7,7 @@ import type {
   ThesisRow,
   TrackRecordSummary,
 } from '../api/client';
+import Performance from './Performance';
 import Card from '../components/primitives/Card';
 
 /** The Analyst Track Record (5.2): the accountability loop made visible — the thesis ledger with
@@ -14,6 +15,10 @@ import Card from '../components/primitives/Card';
  * curve. Reads mostly "pending" early by design; fills in as kill-criteria dates pass and
  * forecast quarters file. */
 export default function TrackRecord() {
+  return <Performance archive={<Archive/>}/>;
+}
+
+function Archive() {
   const [summary, setSummary] = useState<TrackRecordSummary | null>(null);
   const [theses, setTheses] = useState<ThesisRow[]>([]);
   const [forecasts, setForecasts] = useState<ForecastRow[]>([]);

@@ -1,5 +1,7 @@
 """Decision API — run decision engine and view results."""
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -15,6 +17,7 @@ router = APIRouter(prefix="/api/decision", tags=["decision"])
 
 class DecisionRequest(BaseModel):
     ticker: str
+    run_id: UUID | None = None
 
 
 class RiskFlagResponse(BaseModel):
@@ -51,7 +54,7 @@ async def run_decision_endpoint(
     evaluates risk flags, adjusts the signal, and returns the final decision.
     """
     try:
-        result = await run_decision(db, request.ticker.upper())
+        result = await run_decision(db, request.ticker.upper(), run_id=str(request.run_id) if request.run_id else None)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

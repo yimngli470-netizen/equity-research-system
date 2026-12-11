@@ -196,12 +196,16 @@ class DecisionResult:
 async def run_decision(
     db: AsyncSession,
     ticker: str,
+    *, run_id: str | None = None,
 ) -> DecisionResult:
     """Run the decision engine for a ticker.
 
     Requires scoring to have been run first (reads from stock_scores + quant_features).
     """
     today = date.today()
+    if run_id:
+        from app.assessments.house import check_run
+        await check_run(db, ticker, run_id)
 
     # Fetch latest score
     score_result = await db.execute(
@@ -369,6 +373,9 @@ async def run_decision(
         )
         db.add(row)
 
+    if run_id:
+        from app.assessments.house import publish_decision
+        await publish_decision(db, run_id, row, price_target, judge_report)
     await db.commit()
     await db.refresh(row)  # resolve the server-side created_at...
     created_at = row.created_at  # ...and capture it now, before journaling commits expire the row

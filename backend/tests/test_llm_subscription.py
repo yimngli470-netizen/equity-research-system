@@ -81,3 +81,13 @@ def test_subscription_exhaustion_stops_without_api_fallback(subscription, monkey
         llm.make_llm_client().messages.create(
             model="claude-opus-5", messages=[{"role": "user", "content": "hello"}],
         )
+
+
+def test_session_limit_in_long_json_is_reported_before_truncation(subscription, monkeypatch):
+    output = {"diagnostics": "x" * 900, "is_error": True, "result": "You've hit your session limit · resets 8:10am (UTC)"}
+    monkeypatch.setattr(llm.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(
+        returncode=1, stdout=json.dumps(output), stderr="CLI diagnostics"))
+    with pytest.raises(llm.LLMUsageLimitError, match="resets 8:10am"):
+        llm.make_llm_client().messages.create(
+            model="claude-opus-5", messages=[{"role": "user", "content": "hello"}],
+        )

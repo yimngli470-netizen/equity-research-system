@@ -1,0 +1,63 @@
+.performance{min-width:0;max-width:100%;font-size:13px;color:var(--color-ink);font-variant-numeric:tabular-nums;padding-bottom:36px}
+.performance>h1{font-size:24px;font-weight:680;letter-spacing:-.5px}
+.performance>nav,.perf-range,.perf-tools,.perf-rate{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.performance>nav{border-bottom:1px solid var(--color-rule);gap:22px;margin:8px 0 20px}
+.performance button{cursor:pointer}
+.performance>nav button{padding:10px 0;color:var(--color-ink-2);font-weight:550;border-bottom:2px solid transparent}
+.performance>nav [aria-pressed=true]{border-color:var(--color-ink);color:var(--color-ink)}
+.perf-tools{margin:16px 0;gap:8px}
+.perf-tools select,.perf-tools input,.perf-range{color:var(--color-ink);background:var(--color-surface);border:1px solid var(--color-rule);border-radius:7px;padding:6px 10px;font-size:12px;height:34px}
+.perf-tools input{width:88px}
+.perf-range{padding:3px;gap:3px}
+.perf-range button{padding:3px 9px;border-radius:5px}
+.perf-range [aria-pressed=true]{background:var(--color-ink);color:var(--color-surface)}
+.perf-note,.performance small,.perf-rate span{font-size:12px;font-weight:400;color:var(--color-ink-2)}
+.perf-note{margin-left:auto}
+.perf-scores,.perf-review{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.perf-scores article,.perf-curve,.perf-table{border-radius:11px;background:var(--color-surface);border:1px solid var(--color-rule);min-width:0}
+.perf-scores article{padding:17px}
+.perf-scores h3,.perf-review h4{font-weight:650;font-size:14px}
+.perf-rate{margin-top:10px;gap:8px;align-items:baseline}
+.perf-rate strong{font-size:28px;line-height:1.35;font-weight:600;letter-spacing:-.6px}
+.perf-bar{height:4px;border-radius:4px;background:var(--color-rule);overflow:hidden;margin:9px 0 15px}
+.perf-bar i{display:block;height:100%;background:var(--color-ink-2)}
+.perf-scores dl{display:grid;grid-template-columns:1fr auto;gap:6px;font-size:12px}
+.perf-scores dt,.performance>p,.perf-guide p,.perf-review p{color:var(--color-ink-2)}
+.perf-scores dd{text-align:right}
+.perf-guide{padding:12px 0;border-bottom:1px solid var(--color-rule);margin:5px 0}
+.performance summary{cursor:pointer;font-weight:550}
+.performance>p,.perf-guide p,.perf-review p{max-width:100ch;margin:8px 0 12px;line-height:1.62}
+.performance h2{font-size:17px;font-weight:640;margin:24px 0 10px}
+.performance h2 small{margin-left:8px;display:inline-block}
+.perf-tools h2{margin:0 auto 0 0}
+.perf-table,.perf-prose{overflow:auto;max-width:100%;overscroll-behavior-x:contain}
+.perf-table>table{font-size:12px;width:100%;text-align:left;white-space:nowrap;border-collapse:collapse}
+.perf-table>table>thead{background:var(--color-surface-2);color:var(--color-ink-2)}
+.perf-table>table>thead th,.perf-table>table>tbody>tr>td{padding:12px 10px;border-bottom:1px solid var(--color-rule-soft)}
+.perf-table>table>thead th,.perf-table button,.perf-table a{font-weight:600}
+.perf-table a:hover,.perf-table button:hover{text-decoration:underline}
+.perf-table .perf-open,.perf-table>table>tbody>tr:hover{background:var(--color-bg)}
+.perf-label{text-transform:capitalize}
+.perf-red{color:var(--color-neg-fg)}
+.perf-green{color:var(--color-pos-fg)}
+.perf-detail{white-space:normal;overflow-wrap:anywhere;width:0;min-width:100%;padding:6px 12px 12px}
+.perf-review{margin:16px 0 4px}
+.perf-prose{max-height:460px;margin:12px 0;font-size:13px}
+.perf-empty{text-align:center;padding:25px}
+.perf-curve{padding:12px 16px;margin:14px 0 10px}
+.perf-curve svg{max-height:275px;width:100%;color:var(--color-ink-2)}
+.perf-dot{display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:100%}
+.line-ai{stroke:#447bbb;background:#447bbb}
+.line-core{stroke:#229a83;background:#229a83}
+.line-random{stroke:#cc8b35;background:#cc8b35}
+.line-spy{stroke:#9696a4;background:#9696a4}
+@media(max-width:920px){.perf-scores article{padding:12px}.perf-scores,.perf-review{gap:8px}.perf-note{margin-left:0}}
+@media(max-width:730px){
+ .perf-scores,.perf-review{grid-template-columns:1fr}
+ .perf-scores article{display:grid;grid-template-columns:40% 1fr;gap:3px 12px}
+ .perf-scores dl{grid-row:1/4;grid-column:2;font-size:11px;gap:4px}
+ .perf-scores h3{font-size:12px}.perf-rate{margin:0;display:block}.perf-rate span{display:block;font-size:11px}
+ .perf-rate strong{font-size:24px}.performance>nav{gap:13px;font-size:12px}
+ .perf-bar{margin:4px 0}.perf-review{width:min(77vw,380px)}.perf-detail{min-width:0;width:82vw;max-width:82vw}
+ .perf-curve{padding:7px}.performance h2 small{margin:0;display:block}
+}

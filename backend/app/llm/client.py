@@ -49,6 +49,7 @@ class LLMUsageLimitError(RuntimeError):
 # Markers in the CLI's error output that mean "subscription limit", not a generic failure.
 _LIMIT_MARKERS = (
     "usage limit",
+    "session limit",
     "rate limit",
     "limit reached",
     "limit will reset",
@@ -239,10 +240,16 @@ class ClaudeCodeClient:
             raise RuntimeError(f"claude CLI timed out after {_CLI_TIMEOUT_S}s") from e
 
         if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout)[:500]
-            if _is_usage_limit(detail):
-                raise LLMUsageLimitError(detail)
-            raise RuntimeError(f"claude CLI exited {proc.returncode}: {detail}")
+            # Claude can emit a long usage envelope before the human-readable error.
+            try:
+                body = json.loads(proc.stdout)
+            except (ValueError, TypeError):
+                body = None
+            message = str(body.get("result") or "") if isinstance(body, dict) else proc.stdout
+            for detail in (message, proc.stderr):
+                if _is_usage_limit(detail):
+                    raise LLMUsageLimitError(detail[:500])
+            raise RuntimeError(f"claude CLI exited {proc.returncode}: {(message or proc.stderr)[:500]}")
 
         try:
             envelope = json.loads(proc.stdout)

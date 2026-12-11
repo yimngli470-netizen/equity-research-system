@@ -1,0 +1,52 @@
+"""Publish the house conclusion alongside the independent reports for the same request."""
+from fastapi.encoders import jsonable_encoder
+from sqlalchemy import select
+
+from app.accountability.store import utcnow
+from app.assessments.history import record_report
+from app.models.assessment import AssessmentRun, AssessmentReport
+
+
+async def check_run(db, ticker, run_id):
+    run = await db.get(AssessmentRun, run_id)
+    if not run or run.ticker != ticker or run.origin == "archived_vintage":
+        raise ValueError("Unknown pipeline run for this ticker")
+    return run
+
+
+async def publish_decision(db, run_id, decision, target, judge):
+    run = await check_run(db, decision.ticker, run_id)
+    target = target or {}
+    method = target.get("method") or {}
+    dated = []
+    if method.get("status") == "ready" and target.get("price_target") is not None and method.get("target_date"):
+        dated.append({"date": method["target_date"], "usd": target["price_target"]})
+    body = {"targets": dated, "risk_flags": decision.risk_flags,
+            "judge_leaning": (judge or {}).get("leaning"), "valuation_day": str(decision.date), "report_markdown": decision.reasoning, "confidence": decision.confidence,
+            "price_at": target.get("price_at"), "price_date": method.get("price_date"),
+            "status": method.get("status", "unavailable"), "issues": method.get("issues", []),
+            "forecast_id": (method.get("scenario_packet") or {}).get("forecast_id"),
+            "probabilities": target.get("probabilities"), "scenarios": target.get("scenarios")}
+    previous = await db.scalar(select(AssessmentReport.attempt).where(
+        AssessmentReport.run_id == run_id, AssessmentReport.author == "house")
+        .order_by(AssessmentReport.attempt.desc()).limit(1))
+    return await record_report(db, run_id, "house", attempt=(previous or 0) + 1,
+        status="published", model="House", event_at=utcnow(), verdict=decision.final_signal,
+        body=jsonable_encoder(body), evidence=jsonable_encoder({"starting_evidence": run.evidence_id, "valuation": target,
+                            "judge": judge, "risk_flags": decision.risk_flags, "decision": body}))
+
+
+async def record_failure(session, key, error, limited=False):
+    """A failed substage after a successful publication must never erase that call."""
+    from app.accountability.store import lock
+    async with session.begin() as db:
+        await lock(db, f"assessment-report:{key}:house")
+        last = await db.scalar(select(AssessmentReport).where(
+            AssessmentReport.run_id == key, AssessmentReport.author == "house")
+            .order_by(AssessmentReport.attempt.desc()).limit(1))
+        if last and last.status == "published":
+            return
+        info = {"error": str(error or "House decision unavailable")[:700], "usage_limited": limited}
+        await record_report(db, key, "house", status="failed", model="House", verdict=None,
+                            attempt=last.attempt + 1 if last else 1, event_at=utcnow(),
+                            body=info, evidence=info)

@@ -2,6 +2,7 @@ from app.models.stock import Stock
 from app.models.price import DailyPrice
 from app.models.financial import Financial, Segment
 from app.models.document import Document
+from app.models.assessment import AssessmentReport, AssessmentRun
 from app.models.analysis import AnalysisReport
 from app.models.score import QuantFeature, StockScore
 from app.models.earnings import EarningsEvent
@@ -30,6 +31,8 @@ __all__ = [
     "Segment",
     "Document",
     "AnalysisReport",
+    "AssessmentReport",
+    "AssessmentRun",
     "QuantFeature",
     "StockScore",
     "EarningsEvent",

@@ -96,8 +96,10 @@ class JudgeAgent(BaseAgent):
             case = report.get("investment_action") or {}
             if isinstance(case, dict):
                 material.append(case.get("mechanism"))
+            report["adjusted_eps_table_matches"] = []
             report["unsupported_adjusted_eps_claims"] = unsupported_claims(
-                material, [c["issuer_quote"] for c in verified], facts)
+                material, [c["issuer_quote"] for c in verified], facts,
+                table_matches=report["adjusted_eps_table_matches"])
             report["adjusted_eps_review_required"] = bool(report["unsupported_adjusted_eps_claims"])
             for key in ("tracked_kill_signals", "kill_criteria"):
                 if isinstance(report.get(key), list):
@@ -206,6 +208,10 @@ HOW TO SET CONVICTION — do this in ORDER, do not skip steps:
      entirely an output of discounted cash flows. Explain disagreement using cash generation,
      discounting, growth or dilution. Never describe that ratio as an input, terminal P/E or
      applied peer multiple. Label any alternative multiple as your own sensitivity.
+     Distinguish the historical earnings-to-cash window from the annual conversion path and
+     terminal conversion at maturity. Check the actual fade before critiquing reinvestment.
+     This is a per-share equity distribution model. Use the cost of equity for those cash flows.
+     A debt issuance by itself does not establish permanent net borrowing or justify a WACC.
      Explain what must be true for each price AND multiple to be plausible. Consider
      structural bias shared by all three. Resolve any mismatch with your independent business
      judgment explicitly in the synthesis. A longer horizon alone does not resolve a contradiction.

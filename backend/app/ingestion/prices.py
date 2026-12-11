@@ -3,7 +3,8 @@
 import asyncio
 import logging
 import math
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import yfinance as yf
 from sqlalchemy import select
@@ -49,8 +50,11 @@ async def ingest_prices(
 
     rows = []
     skipped = 0
+    now = datetime.now(ZoneInfo("America/New_York"))
     for idx, row in df.iterrows():
         trade_date = idx.date() if hasattr(idx, "date") else idx
+        if trade_date > now.date() or (trade_date == now.date() and now.hour < 16):
+            continue
         o, h, lo, c, ac = (float(row[k]) for k in ("Open", "High", "Low", "Close", "Adj Close"))
         # yfinance sometimes returns an incomplete bar (e.g. today's, intraday) with NaN fields.
         # A persisted NaN poisons everything downstream (JSON null → frontend crash, NaN momentum),
