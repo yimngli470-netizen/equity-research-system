@@ -6,7 +6,7 @@ import './performance.css';
 const desks = {house: 'House', opus: 'Independent Opus', astra: 'Independent Astra'};
 type Desk = keyof typeof desks;
 type Score = {
-  buy_hits:number; hold_hits:number; published: number; total: number; hits: number; graded: number; paired: number; paired_hits: number;
+  spaced:number; spaced_hits:number; reduce_hits:number; buy_hits:number; hold_hits:number; published: number; total: number; hits: number; graded: number; paired: number; paired_hits: number;
   target_hits: number; priced: number; tickers: number; mean_error: number|null; direction_hits: number; direction_count: number;
 };
 type Quarter = {day:string; filed:string; revenue?:number; eps?:number; operating?: number};
@@ -14,7 +14,7 @@ type Call = {
   key: string; ticker: string; day: string; issued: string; status: string; rating?: string; author: Desk;
   model?: string; rationale?: string; target?: number; target_day?: string; implied?: number; tension?: boolean;
   legacy: boolean; due?: string; entry?: string; entry_price?: number; mark?: string; mark_price?: number;
-  correct?: boolean; target_hit?: boolean; reference?: number; reference_day?: string; attempts: number;
+  outcome?:string; expected?:string; spaced?:boolean; correct?: boolean; target_hit?: boolean; reference?: number; reference_day?: string; attempts: number;
   stock?: number; spy?: number; excess?: number; reason?: string; issues?: string[]; latest_close?: number;
   analyst_quote?:number; analyst_quote_day?:string; analyst_move?:number; hurdle?:number;
   original_quarter?: string; original_eps?: number; original_revenue?: number;
@@ -37,7 +37,9 @@ const keys = <T extends object,>(o:T) => Object.keys(o) as (keyof T)[];
 const price = (n?:number) => n == null ? '—' : n.toLocaleString('en-US',{style:'currency',currency:'USD'});
 const pct = (n?:number|null, unit='%') => n == null ? '—' : (n*100).toFixed(1)+unit;
 const pp = (n?:number) => pct(n,' pp');
-const money = (n?:number) => n == null ? '—' : '$'+(n/1e9).toFixed(2)+'B';
+// Historical statements do not consistently store currency. Avoid silently labeling EUR as USD.
+const money = (n?:number) => n == null ? '—' : (n/1e9).toFixed(2)+'B';
+const eps = (n?:number) => n == null ? '—' : n.toFixed(2);
 const tone = (n?:number) => n == null ? '' : n < 0 ? 'perf-red' : n > 0 ? 'perf-green' : '';
 const grade = (hit?:boolean) => hit == null ? 'Open' : hit ? 'Hit' : 'Miss';
 const ratio = (hits:number,n:number) => n ? hits+' / '+n : 'None due';
@@ -77,7 +79,10 @@ function Scores({summary}:{summary:Record<Desk,Score>}) {
         <span>{s.graded?ratio(s.hits,s.graded)+' rating hits · '+s.tickers+(s.tickers===1?' ticker':' tickers'):'No mature ratings'}</span></div>
       <div className="perf-bar"><i style={{width:pct(s.graded?s.hits/s.graded:0)}}/></div>
       <dl>
-        {s.graded>0 && <><dt>Always Buy / Hold</dt><dd>{pct(s.buy_hits/s.graded)} / {pct(s.hold_hits/s.graded)}</dd></>}
+        {s.graded>0 && <>
+          <dt>Non-overlapping hits</dt><dd>{ratio(s.spaced_hits,s.spaced)} · {pct(s.spaced_hits/s.spaced)}</dd>
+          <dt>Always Buy / Hold / Reduce</dt><dd>{pct(s.buy_hits/s.graded)} / {pct(s.hold_hits/s.graded)} / {pct(s.reduce_hits/s.graded)}</dd>
+        </>}
         <dt>Matched rating hits</dt><dd>{ratio(s.paired_hits,s.paired)}</dd>
         <dt>Targets within 10%</dt><dd>{ratio(s.target_hits,s.priced)}</dd>
         <dt>Target direction hits</dt><dd>{ratio(s.direction_hits,s.direction_count)}</dd>
@@ -107,12 +112,15 @@ function Explanation({r}:{r:Call}) {
         </div>
         <div><h4>Since this call</h4>
           <p>{r.revision?'Latest view on '+r.revision.day+' · '+clean(r.revision.rating)+' · '+price(r.revision.target)+(r.revision.target_day?' for '+r.revision.target_day:''):'No later view from this analyst'}</p>
-          {r.original_quarter && <p>At registration · {r.original_quarter} · revenue {money(r.original_revenue)} · EPS {price(r.original_eps)}</p>}
-          {latest && latest.filed>r.day && <p>Later filing · {latest.day} · revenue {money(latest.revenue)} · EPS {price(latest.eps)}</p>}
+          {r.original_quarter && <p>At registration · {r.original_quarter} · revenue {money(r.original_revenue)} · EPS {eps(r.original_eps)}</p>}
+          {latest && latest.filed>r.day && <p>Later filing · {latest.day} · revenue {money(latest.revenue)} · EPS {eps(latest.eps)}</p>}
           {!r.original_quarter && <p>No matched starting financial snapshot.</p>}
         </div>
       </div>
-      {r.before && r.during && <p><b>Filings during the measured period</b> · {r.before.day} → {r.during.day} · Revenue {money(r.before.revenue)} → {money(r.during.revenue)} · Operating income {money(r.before.operating)} → {money(r.during.operating)} · EPS {price(r.before.eps)} → {price(r.during.eps)}. Reconstructed using current filing data. Later revisions and seasonal differences may affect this comparison.</p>}
+      {r.correct===false && r.expected && <p><b>Why it missed</b> · The rating called for {r.expected}. {r.ticker} {r.outcome} over this window ({pp(r.excess)}).
+        {r.target_day && r.mark && r.target_day>r.mark && ' Its target has a later deadline and gets a separate grade.'}
+        {r.spaced ? ' This call counts in the non-overlapping sample.' : ' An earlier call already covers part of this period.'}</p>}
+      {r.before && r.during && <p><b>Filings during the measured period</b> · {r.before.day} → {r.during.day} · Revenue {money(r.before.revenue)} → {money(r.during.revenue)} · Operating income {money(r.before.operating)} → {money(r.during.operating)} · EPS {eps(r.before.eps)} → {eps(r.during.eps)}. Amounts in reported units, reconstructed using current filing data. Later revisions and seasonal differences may affect this comparison.</p>}
       {(r.judge_leaning || !!r.risk_flags?.length) && <p><b>Original decision inputs</b> · {r.judge_leaning && 'Judge leaned '+clean(r.judge_leaning)+'. '}{r.risk_flags?.map(f=>f.message).join(' · ')}</p>}
       {r.tension && <p className="perf-red">Check the stance against the implied price move. Timing, risk, dividends or a different quote may explain the gap.</p>}
       {r.issues?.map((v,i)=><p key={i}>{v}</p>)}
@@ -131,7 +139,7 @@ function Fundamentals(){
   const [open,show] = useState('');
   const {data,error} = useLive<PerformanceData>('performance?'+new URLSearchParams({months:String(months),scope,vintage,ticker}));
   const filtered = data?.rows.filter(r=>filter==='all'||(filter==='miss'&&r.correct===false)||
-       (filter==='review'&&r.tension)||(filter==='failed'&&r.status!=='published')||(filter==='graded'&&r.correct!=null));
+       (filter==='spaced'&&r.spaced)||(filter==='review'&&r.tension)||(filter==='failed'&&r.status!=='published')||(filter==='graded'&&r.correct!=null));
   return <>
     <div className="perf-tools">
       <div className="perf-range">{[3,6,12,36].map(m=><button key={m} aria-pressed={m===months} onClick={()=>setMonths(m)}>{m}m</button>)}</div>
@@ -146,11 +154,11 @@ function Fundamentals(){
       <details className="perf-guide"><summary>How we score a {months}-month checkpoint</summary>
         <p>Buy needs to beat SPY by more than 5 percentage points. Reduce and Sell need to trail by more than 5. Hold covers the middle. Strong calls share their direction. Ratings use adjusted returns from the next session’s close through the first close on or after the checkpoint. An open row shows progress only.</p>
         <p>Targets use the nominal closing price at their own due date or next session. The direction test uses the frozen reference. Error divides the distance from the target by the actual price. A missing price, uncertain split basis or undated target leaves that test ungraded.</p>
-        <p>Always Buy and Always Hold show the hit rates from giving every graded row the same rating. Matched scores require all three analysts on one run with identical entry and exit dates. Daily archives can contain only the last house decision that day. All history includes earlier Astra versions. Repeat calls overlap, and the 5-point band is a review convention. A miss alone cannot establish its cause.</p>
+        <p>Non-overlapping hits count the earliest graded call per analyst and ticker, then skip entries through its final close and repeat. Stocks can still move together. The three constant ratings show what happens if every graded row gets the same rating. Matched scores require all three analysts on one run with identical entry and exit dates. Daily archives can contain only the last house decision that day. All history includes earlier Astra versions. Repeat calls overlap, and the 5-point band is a review convention. A miss alone cannot establish its cause.</p>
       </details>
       <div className="perf-tools"><h2>Decision history <small>{filtered?.length} · Expand a date to review the call</small></h2>
         <select aria-label="Decision history filter" value={filter} onChange={e=>setFilter(e.target.value)}>
-          <option value="all">All rows</option><option value="graded">Graded ratings</option><option value="miss">Rating misses</option>
+          <option value="all">All rows</option><option value="graded">Graded ratings</option><option value="spaced">Non-overlapping ratings</option><option value="miss">Rating misses</option>
           <option value="review">Check rating vs target</option><option value="failed">Failed or waiting</option>
         </select></div>
       <div className="perf-table" role="region" aria-label="Decision history" tabIndex={0}>

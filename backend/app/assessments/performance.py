@@ -65,7 +65,9 @@ def grade(row, bars, benchmark, sessions, months):
         out.update(mark=end, mark_price=bars[end][0], stock=stock, spy=spy, excess=excess)
         if end >= due and stance is not None:
             actual = 1 if excess > BAND + 1e-10 else -1 if excess < -BAND - 1e-10 else 0
-            out.update(correct=actual == stance, reason="Checkpoint complete")
+            out.update(correct=actual == stance, reason="Checkpoint complete",
+                       outcome={-1: "lagged SPY", 0: "finished within the SPY band", 1: "beat SPY"}[actual],
+                       expected={-1: "underperformance", 0: "a result near SPY", 1: "outperformance"}[stance])
     elif end > start:
         out["reason"] = "Missing matching close"
     ref = row.get("reference")
@@ -89,6 +91,17 @@ def grade(row, bars, benchmark, sessions, months):
     return out
 
 
+def nonoverlapping(graded):
+    """First eligible call, then the next one after that ticker's return window closes."""
+    through = {}
+    for item in sorted(graded, key=lambda r: (r["entry"], str(r.get("issued", "")), r["key"])):
+        name = item["ticker"]
+        if name in through and item["entry"] <= through[name]:
+            continue
+        through[name] = item["mark"]
+        yield item
+
+
 def summarize(rows):
     summary = {}
     matched = defaultdict(set)
@@ -99,15 +112,20 @@ def summarize(rows):
         all_rows = [r for r in rows if r["author"] == author]
         selected = [r for r in all_rows if r["status"] == "published"]
         graded = [r for r in selected if r.get("correct") is not None]
+        spaced = list(nonoverlapping(graded))
+        for r in spaced:
+            r["spaced"] = True
         pairs = [r for r in graded if len(matched[(r["key"], r["entry"], r["mark"])]) == len(AUTHORS)]
         priced = [r for r in selected if r.get("target_hit") is not None]
         directions = [r for r in priced if r["direction_hit"] is not None]
         summary[author] = dict(published=len(selected), total=len(all_rows), graded=len(graded),
+            spaced=len(spaced), spaced_hits=sum(r["correct"] for r in spaced),
             hits=sum(r["correct"] for r in graded), paired=len(pairs), paired_hits=sum(r["correct"] for r in pairs),
             priced=len(priced), target_hits=sum(r["target_hit"] for r in priced),
             direction_count=len(directions), direction_hits=sum(r["direction_hit"] for r in directions),
             tickers=len({r["ticker"] for r in graded}),
             hold_hits=sum(abs(r["excess"]) <= BAND + 1e-10 for r in graded),
+            reduce_hits=sum(r["excess"] < -BAND - 1e-10 for r in graded),
             buy_hits=sum(r["excess"] > BAND + 1e-10 for r in graded),
             mean_error=sum(abs(r["target_error"]) for r in priced) / len(priced) if priced else None)
     return summary

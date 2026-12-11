@@ -41,6 +41,19 @@ def test_same_window_required_for_matched_rates():
     assert summarize(rows)["house"]["paired"] == 0
 
 
+def test_overlap_sensitivity_uses_first_call_per_ticker_and_analyst():
+    def row(key, enter, leave, hit, author="house", ticker="A"):
+        return dict(key=key, author=author, correct=hit, legacy=False, entry=enter, mark=leave,
+                    status="published", ticker=ticker, excess=.12 if hit else -.09)
+    rows = [row("d",5,7,True), row("c",4,6,True), row("b",2,5,True), row("a",1,4,False),
+            row("x",2,5,True,ticker="B"), row("b",2,5,False,author="opus")]
+    scores = summarize(rows)
+    assert (scores["house"]["spaced_hits"], scores["house"]["spaced"]) == (2, 3)
+    assert (scores["house"]["hits"], scores["house"]["reduce_hits"]) == (4, 1)
+    assert scores["opus"]["spaced"] == 1
+    assert [r["key"] for r in rows if r.get("spaced")] == ["d", "a", "x", "b"]
+
+
 def test_quota_resumes_after_reset():
     t = datetime(2026, 12, 11, 21, 1, tzinfo=timezone.utc)
     assert reset_at(t, "You've hit your session limit · resets 1:30am (UTC)") == datetime(
