@@ -105,3 +105,31 @@ def test_corning_cash_capex_tag_and_diluted_not_treasury_issued_shares(monkeypat
     data["us-gaap"].pop("CommonStockSharesOutstanding")
     q2 = next(q for q in extract(monkeypatch, data) if q.fp == "Q2")
     assert q2.shares_outstanding is None
+
+
+def test_consolidated_sales_take_priority_over_customer_contract_subset(monkeypatch):
+    data = facts(Revenues=("USD", [record(7504)]),
+                 RevenueFromContractWithCustomerExcludingAssessedTax=("USD", [record(5843)]))
+    assert extract(monkeypatch, data)[0].revenue == 7504
+
+
+def test_lender_net_revenue_excludes_fee_only_and_industrial_ratios(monkeypatch):
+    q = record(1385099, start="2026-01-01", end="2026-03-31", fp="Q1")
+    data = facts(
+        RevenuesNetOfInterestExpense=("USD", [q]),
+        RevenueFromContractWithCustomerExcludingAssessedTax=("USD", [dict(q, val=163396)]),
+        CostOfRevenue=("USD", [dict(q, val=209740)]),
+        NetCashProvidedByUsedInOperatingActivities=("USD", [dict(q, val=-3000)]),
+        PaymentsToAcquirePropertyPlantAndEquipment=("USD", [dict(q, val=100)]),
+    )
+    row = extract(monkeypatch, data)[0]
+    assert row.revenue == 1385099 and row.gross_profit is None
+    assert row.operating_cash_flow == -3000 and row.free_cash_flow is None
+
+
+def test_lender_missing_quarter_cannot_be_filled_with_contract_fees(monkeypatch):
+    annual = record(6000, start="2026-01-01", end="2026-12-31", fp="FY")
+    data = facts(RevenuesNetOfInterestExpense=("USD", [annual]),
+                 RevenueFromContractWithCustomerExcludingAssessedTax=("USD", [record(90)]),
+                 NetIncomeLoss=("USD", [record(42)]))
+    assert extract(monkeypatch, data)[0].revenue is None

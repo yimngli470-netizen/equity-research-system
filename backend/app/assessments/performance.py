@@ -254,6 +254,14 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all"):
         r.update(grade(r, bars_for, bars["SPY"], sessions, months))
         financials = quarters[r["ticker"]]
         r["latest_quarter"] = next(iter(financials), None)
+        original = day_of(r.get("original_quarter"))
+        updated = next((q for q in financials if original and q["day"] == original), None)
+        if (updated and positive(updated["revenue"]) and positive(r.get("original_revenue"))
+                and abs(updated["revenue"] / r["original_revenue"] - 1) > 0.01):
+            r["issues"].append(f"Revenue for {original} has changed since registration "
+                               f"({r['original_revenue']:,.0f} to {updated['revenue']:,.0f}). "
+                               "Check the accounting basis before using this report.")
+            r["basis_changed"] = True
         # Mutable financial rows are a reconstruction. Never use them to grade forecasts.
         r["before"] = next((f for f in financials if f["filed"] < r["day"]), None)
         r["during"] = next((f for f in financials if r["mark"] and r["day"] < f["filed"] <= r["mark"]), None)

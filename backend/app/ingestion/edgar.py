@@ -44,9 +44,12 @@ FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 
 # Canonical concept -> ordered candidate us-gaap tags (first match per period wins).
 CONCEPT_TAGS: dict[str, list[str]] = {
+    # Customer contracts may exclude other businesses. Prefer the consolidated
+    # top line over the component on the same filing.
+    "net_revenue": ["RevenuesNetOfInterestExpense"],
     "revenue": [
-        "RevenueFromContractWithCustomerExcludingAssessedTax",
         "Revenues",
+        "RevenueFromContractWithCustomerExcludingAssessedTax",
         "SalesRevenueNet",
     ],
     "cost_of_revenue": ["CostOfGoodsAndServicesSold", "CostOfRevenue"],
@@ -243,7 +246,7 @@ def _earliest_filed_map(facts: dict) -> dict[tuple[int, str], date]:
         if key not in out or d < out[key]:
             out[key] = d
 
-    for concept, unit in (("revenue", "USD"), ("operating_income", "USD"),
+    for concept, unit in (("net_revenue", "USD"), ("revenue", "USD"), ("operating_income", "USD"),
                           ("net_income", "USD"), ("eps", "USD/shares")):
         for r in _concept_facts(facts, concept, unit):
             dur = _dur_days(r)
@@ -350,7 +353,13 @@ def extract_quarters(ticker: str, limit: int | None = None) -> list[EdgarQuarter
         raise ValueError(f"No CIK for ticker {ticker}")
     facts = fetch_companyfacts(cik)["facts"]
 
-    rev = _flow_quarterly(facts, "revenue")
+    # Banks can report fee revenue under the customer-contracts tag. Use
+    # filed total net revenue on its own basis for the entire fiscal year.
+    # Never infer Q4 by subtracting fees from a full-year consolidated total.
+    net_recs = _concept_facts(facts, "net_revenue", "USD")
+    bank_years = {r["fy"] for r in net_recs if r.get("fy") is not None and _dur_days(r) is not None}
+    rev = {key: rec for key, rec in _flow_quarterly(facts, "revenue").items() if key[0] not in bank_years}
+    rev.update(_quarterly_from_records(net_recs))
     cor = _flow_quarterly(facts, "cost_of_revenue")
     gp = _flow_quarterly(facts, "gross_profit")
     oi = _flow_quarterly(facts, "operating_income")
@@ -401,13 +410,15 @@ def extract_quarters(ticker: str, limit: int | None = None) -> list[EdgarQuarter
         gpr = gp.get((fy, fp))
         if gpr is not None:
             eq.gross_profit = gpr["val"]
-        elif eq.revenue is not None and (c := cor.get((fy, fp))) is not None:
+        elif fy not in bank_years and eq.revenue is not None and (c := cor.get((fy, fp))) is not None:
             eq.gross_profit = eq.revenue - c["val"]
             eq.derived.append("gross_profit")
 
         # FCF = OCF - capex
         cx = capex.get((fy, fp))
-        if eq.operating_cash_flow is not None and cx is not None:
+        # Loan origination and funding are operations for lenders. Preserve
+        # the reported cash flows but do not create an industrial FCF multiple.
+        if fy not in bank_years and eq.operating_cash_flow is not None and cx is not None:
             eq.free_cash_flow = eq.operating_cash_flow - cx["val"]
             eq.derived.append("free_cash_flow")
 
