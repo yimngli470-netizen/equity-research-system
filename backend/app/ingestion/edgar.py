@@ -24,7 +24,8 @@ import logging
 import math
 import time
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 from functools import lru_cache
 
 import httpx
@@ -477,6 +478,13 @@ _EDGAR_FIELDS = (
 )
 
 
+def capture_day(at: datetime) -> date:
+    """Match the business date used by assessment registration, including after UTC midnight."""
+    if at.utcoffset() is None:
+        raise ValueError("Expected a timezone-aware capture time")
+    return at.astimezone(ZoneInfo("America/New_York")).date()
+
+
 async def ingest_financials_edgar(db: AsyncSession, ticker: str) -> int:
     """Upsert the full EDGAR quarterly history into `financials` with provenance,
     then remove any stale non-EDGAR (yfinance) rows for the ticker so the ~2-day
@@ -489,7 +497,7 @@ async def ingest_financials_edgar(db: AsyncSession, ticker: str) -> int:
         raise ValueError(f"EDGAR returned no quarters for {ticker}")
 
     url = FACTS_URL.format(cik=cik)
-    today = date.today()
+    today = capture_day(datetime.now(timezone.utc))
     rows = [
         {
             "ticker": ticker,

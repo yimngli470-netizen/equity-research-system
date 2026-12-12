@@ -50,23 +50,30 @@ def make_request(run, author, facts, opus_model):
 
 
 def decode_answer(raw):
+    appendix = ""
     if isinstance(raw, str):
         raw = raw.strip()
         blocks = list(re.finditer(r"^```(?:json)?[ \t]*\r?\n(.*?)^```[ \t]*\r?$", raw, re.M | re.S))
         if len(blocks) == 1:
             block = blocks[0]
             parsed = json.loads(block[1])
-            # Some Claude CLI versions append cited Markdown links below their JSON object.
-            # Only accept sources actually present in a labeled source section of that same answer.
-            if isinstance(parsed, dict) and set(parsed) - set(MEASURES) == set(FIELDS) - {"sources"}:
-                appendix = raw[block.end():].strip()
-                if re.match(r"^(?:\*\*|#+\s*)?Sources\b", appendix, re.I):
-                    links = re.findall(r"\[[^\]\n]+\]\((https?://[^\s()]+)\)", appendix)
-                    if links:
-                        parsed["sources"] = list(dict.fromkeys(links))
+            appendix = raw[block.end():].strip()
             raw = parsed
         else:
             raw = json.loads(raw)
+    # The subscription CLI can attach the source list after the fenced JSON
+    # or within report_markdown. Never infer citations from ordinary prose.
+    if (isinstance(raw, dict) and set(raw) - set(MEASURES) == set(FIELDS) - {"sources"}
+            and isinstance(raw.get("report_markdown"), str)):
+        section = re.compile(r"(?im)^(?:\*\*|#{1,6}\s*)?Sources\b[^\n]*")
+        for part in (appendix, raw["report_markdown"]):
+            title = section.search(part)
+            if title:
+                cited = re.split(r"\n#{1,6}\s", part[title.start():], maxsplit=1)[0]
+                links = re.findall(r"\[[^\]\n]+\]\((https?://[^\s()]+)\)", cited)
+                if links:
+                    raw = {**raw, "sources": list(dict.fromkeys(links))}
+                    break
     if not isinstance(raw, dict) or set(raw) - set(MEASURES) != set(FIELDS) or raw["stance"] not in STANCES:
         raise ValueError("Missing investment report fields or unknown stance")
     if not isinstance(raw["report_markdown"], str) or not raw["report_markdown"].strip():

@@ -54,6 +54,28 @@ def test_overlap_sensitivity_uses_first_call_per_ticker_and_analyst():
     assert [r["key"] for r in rows if r.get("spaced")] == ["d", "a", "x", "b"]
 
 
+def test_evening_captures_are_available_at_registration():
+    from app.ingestion.edgar import capture_day
+    assert capture_day(datetime(2026, 12, 12, 1, 45, tzinfo=timezone.utc)) == date(2026, 12, 11)
+    assert capture_day(datetime(2026, 12, 12, 5, tzinfo=timezone.utc)) == date(2026, 12, 12)
+    assert capture_day(datetime(2026, 7, 5, 4, tzinfo=timezone.utc)) == date(2026, 7, 5)
+    with pytest.raises(ValueError):
+        capture_day(datetime(2026, 12, 12))
+
+
+def test_source_section_can_be_inside_the_original_report_only():
+    from app.assessments.research import decode_answer
+    import json
+    item = dict(stance="Buy", target_usd=123., report_markdown="Report\n## Sources\n- [Filing](https://issuer.test/doc)")
+    for body in (item, "Answer\n" + chr(96)*3+"json\n"+json.dumps(item)+"\n"+chr(96)*3):
+        assert decode_answer(body) == dict(item, sources=["https://issuer.test/doc"])
+    for bad in [dict(item, report_markdown="[A link](https://issuer.test)"),
+                dict(item, report_markdown="## Sources\n## Other\n[Unrelated](https://issuer.test)"),
+                dict(item, stance="unknown")]:
+        with pytest.raises(ValueError):
+            decode_answer(bad)
+
+
 def test_quota_resumes_after_reset():
     t = datetime(2026, 12, 11, 21, 1, tzinfo=timezone.utc)
     assert reset_at(t, "You've hit your session limit · resets 1:30am (UTC)") == datetime(
@@ -94,6 +116,35 @@ def test_judge_sees_terminal_conversion_separately():
     item = scenario_packet({"cash_conversion":{"quarters":8}},{"base":case},90,5)["cases"]["base"]
     assert item["dcf_earnings_to_cash"] == .55 and item["dcf_terminal_conversion"] == .8
     assert item["dcf_conversion_path"] == [.8] and item["dcf_conversion_window"]["quarters"] == 8
+
+
+def test_explicit_adjusted_eps_abstention_with_other_reported_numbers():
+    facts = extract_issuer_eps("", "issuer", "2026-10-01")
+    prefix = "GAAP pre-tax income of $100B includes 46% from investments and Q3 EPS fell 3%, and "
+    denial = "no issuer-defined adjusted EPS was supplied, so adjusted growth is formally unknown"
+    line = prefix + denial + " and the FY2027 consensus step-down is excluded."
+    assert not unsupported_claims([line], [], facts)
+    for bad in ("Adjusted EPS rose 9%, but " + denial,
+                prefix + denial + " although we use a 3% increase",
+                prefix + denial + ", but it fell 4%",
+                prefix + denial + ", and adjusted EPS was $3.24"):
+        assert unsupported_claims([bad], [], facts) == [bad]
+
+
+def test_quarter_eps_verification_isolated_from_ytd_and_other_metrics():
+    dates = "September 30, 2026 September 30, 2025 "
+    release = ("Three Months Ended Nine Months Ended " + dates*2 + "Revenue $100 "
+               "Non-GAAP net income per share - basic (2) $1.00 $0.96 $2.88 $2.59 "
+               "Non-GAAP net income per share - diluted (2)(3) $1.00 $0.95 $2.87 $2.57")
+    facts = extract_issuer_eps(release, "issuer", "2026-10-28")
+    claim = "Non-GAAP diluted EPS was $1.00 vs $0.95 (+5.3%)"
+    assert not unsupported_claims([claim + " while subscription revenue grew ~21%"], [], facts)
+    for bad in (claim.replace("5.3%", "21%"), claim.replace("0.95", "0.96"), "Nine months " + claim,
+                claim.replace("5.3%", "-5.3%"), "FY2026 " + claim,
+                "Non-GAAP diluted EPS was $2.87 vs $2.57", claim + " versus the prior quarter"):
+        assert unsupported_claims([bad], [], facts) == [bad]
+    mismatched = extract_issuer_eps(release.replace("2025", "2024", 1),"issuer","2026-10-28")
+    assert unsupported_claims([claim], [], mismatched)
 
 
 def test_income_statement_quarter_header():

@@ -1,6 +1,6 @@
 """Bind a historical adjusted EPS comparison to columns in a flattened filing.
 
-Only two fully labelled quarterly layouts are recognized. A random combination
+Only fully labelled quarterly layouts are recognized. A random combination
 of amounts in an exhibit is never evidence. Return the matched excerpt so the
 review remains inspectable even if the judge did not quote the table verbatim.
 """
@@ -23,6 +23,57 @@ _BRIDGE = re.compile(
     r"\s+".join([_MONEY, r"\$\(?[\d.]+\)?", _MONEY]*2 + [_RATE]*2 +
                 [r"\$\(?[\d.]+\)?", _RATE, _RATE]), re.I)
 _GAAP = re.compile(_ROW + r"\s+".join([_MONEY]*3 + [_RATE]*2), re.I)
+
+
+# In a four-column reconciliation the first two amounts are the quarter.
+# Require the repeated end dates, in order, and keep the full heading and
+# footnotes with the row. Never search the whole exhibit for the amounts.
+_Q_AND_YTD = re.compile(
+    r"\bThree Months Ended (?:Six|Nine|Twelve) Months Ended "
+    r"([A-Za-z]+ \d{1,2}, )(\d{4}) \1(\d{4}) \1\2 \1\3 "
+    r"(?:(?!Months Ended|Years Ended|Non-GAAP net income per share - diluted).){0,5000}?"
+    r"Non-GAAP net income per share - diluted\s*(?:\(\d+\)\s*)*" +
+    r"\s+".join([_MONEY]*4), re.I)
+
+
+def quarterly_tables(text):
+    for m in _Q_AND_YTD.finditer(text):
+        if int(m[2]) - int(m[3]) == 1:
+            yield m
+
+
+def _quarterly_claim(claim, facts):
+    """Verify a single isolated adjusted EPS comparison, including a stated rate if present."""
+    if not facts.url or not facts.filed:
+        return None
+    labels = list(re.finditer(r"\b(?:non[- ]GAAP|adjusted) diluted EPS\b", claim, re.I))
+    if len(labels) != 1:
+        return None
+    label = labels[0]
+    before = re.split(r"[,;—]|(?:\s(?:and|while)\s)", claim[:label.start()], flags=re.I)[-1]
+    if re.search(r"quarter.over.quarter|qoq|sequential|months?|annual|year.ended|forecast|FY\d|"
+                 r"guidance|(?:19|20)\d{2}|\bQ[1-4]\b|constant currency|declin|fell|down|loss", before, re.I):
+        return None
+    match = re.fullmatch(
+        r"\s+(?:was\s+|of\s+)?" + _MONEY + r"\s+(?:vs\.?|versus)\s+" + _MONEY +
+        r"(?:\s+\(\+?" + _RATE + r"\))?[.,]?",
+        re.split(r"\s+(?:against|while)\s+(?:~?\d+(?:\.\d+)?%\s+)?(?:subscription )?revenue\b",
+                 claim[label.end():].rstrip(), maxsplit=1, flags=re.I)[0],
+        re.I)
+    if not match:
+        return None
+    a, b, growth = match.groups()
+    if Decimal(b) <= 0 or Decimal(a) <= Decimal(b):
+        return None
+    if growth:
+        stated = Decimal(growth)
+        if ((Decimal(a) / Decimal(b) - 1) * 100).quantize(stated) != stated:
+            return None
+    for ex in facts.excerpts:
+        for m in quarterly_tables(ex):
+            if (Decimal(m[4]), Decimal(m[5])) == (Decimal(a), Decimal(b)):
+                return m[0]
+    return None
 
 
 def comparisons(facts):
@@ -48,6 +99,9 @@ def comparisons(facts):
 
 def verified_comparison(claim, facts):
     """Narrow fallback for explicit year-over-year diluted EPS growth in USD."""
+    quarterly = _quarterly_claim(claim, facts)
+    if quarterly:
+        return quarterly
     if re.search(r"quarter.over.quarter|sequential|q/q|qoq|constant currency|(?<!capex )guidance|forecast|"
                  r"year.ended|annual|full.year|FY\s*\d|\bQ[1-4]\b|\b20\d\d\b|"
                  r"declin|decreas|fell|down|negative|loss|from\s+\$|[-−]\s*(?:\$|\d)|[€£¥]", claim, re.I):

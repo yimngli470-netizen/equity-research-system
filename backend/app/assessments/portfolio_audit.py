@@ -22,8 +22,10 @@ def checks(facts, evidence, reports):
     company = facts.get("company") or {}
     financials = facts.get("financials") or []
     latest = next(iter(financials), {})
-    if not financials or " ETF" in (company.get("name") or "").upper():
-        notes.append("No corporate financial series or a pooled fund. Exclude an operating-company valuation until instrument coverage is verified.")
+    if " ETF" in (company.get("name") or "").upper():
+        notes.append("This is a pooled investment. Verify fund-specific coverage before applying a company model.")
+    elif not financials:
+        notes.append("The independent starting packet contained no quarterly statements. Check each analyst’s external sources separately from house data.")
     elif not latest.get("source") or latest.get("revenue") is None:
         notes.append("The most recent financials lack provenance or revenue. Check reporting currency and units before comparing the target to the US quote.")
     elif latest.get("eps") is None:
@@ -110,7 +112,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 system-ui}a{color:
             parts.extend("<p>"+escape(n)+"</p>" for n in notes[t])
         if t in facts:
             ref = facts[t].get("prior_daily_close") or {}
-            parts.append(f"<small>Shared reference {ref.get('price',0):,.2f} USD · {ref.get('date','unavailable')} · Each report may use a later quote.</small>")
+            spot = f"{ref['price']:,.2f} USD" if positive(ref.get("price")) else "unavailable"
+            parts.append(f"<small>Initial reference {spot} · {ref.get('date','unavailable')} · Each report may use a later quote.</small>")
             issues = checks(facts[t],evidence.get(t,{}),reports)
             if issues:
                 parts.append("<details open><summary>Checks to review</summary><ul>"+"".join(

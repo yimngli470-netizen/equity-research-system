@@ -139,6 +139,9 @@ def row_for(run, p, author, facts, now):
     published = event.astimezone(NY).date()
     status = p.status if p else ("incomplete" if now - event > timedelta(hours=2) else "pending")
     first = next(iter(facts.get("financials") or []), {})
+    issues = list(body.get("issues") or [])
+    if author != "house" and not first:
+        issues.append("The independent starting packet contained no quarterly statements. Check the analyst’s own sources.")
     use_house = author == "house" and body.get("price_date") and body.get("price_at")
     return dict(key=run.id, ticker=run.ticker, legacy=False, author=author, day=published,
         issued=event, status=status, rating=p.verdict if p else None, model=p.model if p else None,
@@ -148,7 +151,7 @@ def row_for(run, p, author, facts, now):
         hurdle=body.get("required_return_pct"),
         reference_day=day_of(body["price_date"] if use_house else quote.get("date")),
         risk_flags=body.get("risk_flags", []), judge_leaning=body.get("judge_leaning"),
-        rationale=body.get("report_markdown") or body.get("error") or "", issues=body.get("issues", []),
+        rationale=body.get("report_markdown") or body.get("error") or "", issues=issues,
         attempts=p.attempt if p else 0, original_quarter=first.get("period_end_date"),
         original_revenue=first.get("revenue"), original_eps=first.get("eps"))
 

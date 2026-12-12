@@ -45,6 +45,15 @@ _CONTEXT_FIGURE = re.compile(
     r"\b\d+(?:\.\d+)?\s*%\s+(?:(?:prior[- ]year|current[- ]year)\s+)?(?:effective\s+)?tax rate\b",
     re.I,
 )
+# A sentence can compare reported results and explicitly decline to compare
+# adjusted EPS. Only isolate that denial if it is the sole adjusted reference
+# and the tail contains no additional figures (apart from period labels).
+_NO_ISSUER_COMPARISON = re.compile(
+    rf"\bno\s+(?:(?:company|issuer)[- ]defined\s+)?(?:{EPS.pattern})\s+"
+    r"(?:is|was)\s+(?:supplied|provided|reported|disclosed)\b\s*[,–—]?\s*"
+    r"(?:(?:so|and|therefore)\s+)?adjusted growth (?:is|was|remains) "
+    r"(?:formally\s+)?(?:unknown|unavailable|unverified)\b", re.I)
+_YEAR_LABEL = re.compile(r"\bFY\s*(?:19|20)\d{2}\b", re.I)
 _COLUMNS = re.compile(r"(?<!non-)\bGAAP\s+Non[- ]GAAP\b", re.I)
 _RANGE = r"\s*(?:to|[-–—])\s*"
 _PERCENT_RANGE = re.compile(r"(\d+(?:\.\d+)?)" + _RANGE + r"(\d+(?:\.\d+)?)\s*(?:%|percent)", re.I)
@@ -122,7 +131,8 @@ class IssuerEps:
 
 def extract_issuer_eps(content, url, filed):
     text = " ".join(content.split())
-    spans = []
+    from app.measurement.eps_table import quarterly_tables
+    spans = [m.span() for m in quarterly_tables(text)]
     for pattern, before, after, limit in [(_BASIS, 120, 450, 5), (EPS, 110, 200, 10), (_TABLE, 650, 125, 7)]:
         for i, m in enumerate(pattern.finditer(text)):
             if i >= limit:
@@ -218,6 +228,13 @@ def unsupported_claims(lines, quotes, facts, *, table_matches=None):
         for clause in _CLAUSE_BREAK.split(line):
             if not historical_eps_rule(clause) or not re.search(r"\d", clause):
                 continue
+            denial = _NO_ISSUER_COMPARISON.search(clause)
+            if denial:
+                before, tail = clause[:denial.start()], clause[denial.end():]
+                if (not EPS.search(before) and not EPS.search(tail)
+                        and not re.search(r"\d", _YEAR_LABEL.sub("", tail))
+                        and not re.search(r"\b(?:but|yet|nevertheless|despite|however)\b", tail, re.I)):
+                    continue
             remainder, disclaimers = _UNKNOWN_EPS_GROWTH.subn("", clause)
             if disclaimers and not EPS.search(remainder) and not re.search(r"\d", _CONTEXT_FIGURE.sub("", remainder)):
                 continue

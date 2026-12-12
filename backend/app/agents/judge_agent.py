@@ -59,6 +59,7 @@ class JudgeAgent(BaseAgent):
         self._prepared_packet = (db, ticker, packet)
         return {
             "scenario_packet": packet,
+            "eps_evidence_policy": "same-period-table-and-explicit-abstention-v2",
             "historical_margins": await historical_margins(db, ticker),
             "valuation": await fp.report_marker(db, ticker, "valuation"),
             "numeric_disagreements": await numeric_disagreements(db, ticker),
