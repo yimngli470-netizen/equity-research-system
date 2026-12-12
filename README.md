@@ -11,15 +11,22 @@ peer group and its scoring weights — so a memory cyclical and an ad platform a
 same ruler.
 
 - **Stack:** Python 3.12 · FastAPI · SQLAlchemy 2 (async) · PostgreSQL 16 + pgvector · React/TS ·
-  Docker Compose · Claude API (Opus/Sonnet).
+  Docker Compose · subscription-backed Claude and independent Astra research in local development.
 - **Run:** `docker compose up -d` → UI at http://localhost:3000, API at http://localhost:8000.
 - **Docs:** [`CLAUDE.md`](./CLAUDE.md) (architecture) · [`ANALYST_ROADMAP.md`](./ANALYST_ROADMAP.md)
   (direction + progress log).
 
-## Latest deployment
+## Investment review
+
+Use [Track Record](http://localhost:3000/track-record) to compare the house, independent Opus and
+GPT-6.3 Astra, investigate past misses and inspect paper accounts. The
+[review guide](docs/investment-review.md) covers score definitions, local subscriptions,
+portfolio batches, technical study prerequisites and how to interpret missing data.
+
+## Previous deployment
 
 Phase 2/3 code and schema were deployed to the existing local app on November 23, 2026.
-See [deployment verification](docs/deployment-2026-11-23.md). Phase 4 remains paused.
+See [deployment verification](docs/deployment-2026-11-23.md) for the original release checks.
 
 ## Tests
 

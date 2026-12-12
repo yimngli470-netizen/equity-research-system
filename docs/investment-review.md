@@ -1,0 +1,106 @@
+# Reviewing research and paper results
+
+Open [Track Record](http://localhost:3000/track-record) to inspect published opinions and
+[Technical](http://localhost:3000/track-record#technical) to inspect simulated accounts.
+Opening either view reads saved data and makes no analyst calls.
+
+## Read an investment call
+
+1. Choose the portfolio or all coverage, a checkpoint and the history to examine. The
+   portfolio filter uses today's membership, including when reviewing older calls. It
+   cannot reconstruct a portfolio held at the time.
+2. Expand a row to see the original rationale, dated target, quoted price and required
+   return where supplied. An analyst may use a newer price than the shared reference.
+   Check the target date before comparing models. The standard house valuation is a
+   one-year estimate, while the independent research question spans three years.
+3. Check **Evidence or share basis** first. A missing price estimate is different from
+   zero upside. Some issued Holds reflect a verification failure. Check whether the
+   business thesis, entry timing or a data check drove the decision.
+4. Use **Rating misses** to compare stock and SPY returns over the same window. Read
+   the original reasoning before viewing subsequent disclosures and any later opinion.
+   The filing comparison uses the current database, which can include corrections. A
+   change in reported EPS alone cannot identify the cause of a price move.
+
+## Interpret the rates
+
+| Measure | Calculation |
+| --- | --- |
+| 3, 6, 12 or 36 month rating | Adjusted stock return minus adjusted SPY return from the first session close strictly after publication to the first close on or after the checkpoint. Buy requires over +5 percentage points, Reduce or Sell below −5, Hold the band in between. Strong ratings share their direction. |
+| Target hit | Absolute difference between the forecast and the actual nominal close divided by the actual close, at most 10%. Use the target’s own due date or the next session. |
+| Direction | Do the target and subsequent price imply the same direction relative to the saved reference? A flat target provides no direction. |
+| Matched calls | Only complete three-way ratings on the same run with the same market entry and exit. |
+| Non-overlapping calls | Keep the first graded call per analyst and ticker. Skip later calls that enter before or on its exit date, then repeat. |
+
+The thresholds are evaluation conventions. They are independent of the analysts’ own
+return requirements. A profitable holding can lag SPY. A correct three-month rating can
+coexist with a missed long-term price target. Check the sample size and the three
+constant-rating comparisons alongside the hit rate. Repeated dates, shared market
+conditions and common inputs limit independence even after removing overlap.
+
+Only matured calls with usable prices count. Missing observations, uncertain share
+basis, undated targets and possible distributions can leave grades open. A rating and
+its target can have different denominators. Earlier daily records retain at most one
+house call per day. The Astra 6.3 filter isolates runs with the current independent model.
+The separate older filings-only assessments keep their own model identity.
+
+The visible page refreshes approximately once per minute. With the daily data job
+enabled, a weekday price refresh at 17:30 New York time updates SPY and evaluated names.
+Use the displayed settled date and actual matched observation dates to check freshness.
+This is end-of-day measurement. Provider revisions can change reconstructed returns.
+
+## Record a review
+
+Full pipeline requests on an individual company or in a batch link the house conclusion,
+Opus and GPT-6.3 Astra to a run ID. The independent analysts start fresh and may use the
+public web. The house uses its own specialist cache and still includes a news stage.
+A quiet data refresh does not issue a fresh opinion. Attempts, source snapshots and
+publications live in the research database. Read them through
+`/api/independent-assessments/{ticker}/runs` and `/api/track-record/performance`.
+
+For the subscription workflow, run the development backend with its Claude subscription
+and the assessment migration applied. On the signed-in Mac, install the on-demand
+worker using `python3 scripts/install_astra_worker.py` when its queue is idle. Mount
+`~/Library/Application Support/EquityResearch/Astra/queue` into the backend and set
+`ALPHABET_ASTRA_QUEUE` to the container path of that mount. The historical variable
+name also applies to company-wide research. Keep credentials and raw receipts local.
+
+For an audit in pairs, supply the portfolio symbols in order on the first line and
+save the printed ID and symbol order privately before starting the coordinator.
+
+```sh
+tickers=( FIRST_SYMBOL SECOND_SYMBOL )
+REVIEW_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
+printf '%s\n' "$REVIEW_ID"
+docker compose exec -T backend python -m app.pipeline.portfolio_review --id "$REVIEW_ID" "${tickers[@]}"
+```
+
+Replace the sample symbols before running these commands in zsh or Bash. The coordinator
+can wait through quota resets.
+Resume an interrupted coordinator with the same ID and list only after checking that
+the original process has stopped. For a corrected input set use a fresh ID. Preserve
+the original to distinguish data repair from a changed thesis. Rebuild the local
+HTML audit from stored reports without any inference using
+`docker compose exec -T backend python -m app.assessments.portfolio_audit "$REVIEW_ID" "${tickers[@]}"`.
+Keep the database, queue and private files under `backend/config/research` out of Git.
+
+## Read the technical experiment
+
+The closed paper study and the forward study have separate accounts. The forward
+analyst sees completed bars and technical features. Compare the AI with rules-only
+selection, 32 random rankings and capped passive SPY. Inspect exposure, trade count,
+drawdown and fees together. The displayed random account is a single path. The median
+and the number of paths matching or beating AI summarize the whole group.
+
+The forward runner depends on the separate historical lab, its sealed prior result,
+reviewed source files and the pinned collection runtime. Set `STOCK_KNOWLEDGE_PIPELINE`
+to that lab if it is outside the default sibling directory. The public checkout alone
+cannot reproduce the private experiment. The host needs to be awake before market open.
+
+- Run `python3 scripts/paper_forward.py verify` to verify the recorded chain and refresh
+  the local dashboard served by `/api/track-record/paper`.
+- The scheduled pre-open task invokes `tick` and then `verify`. A paper order becomes a
+  fill only after an eligible subsequent session is accounted for. The runner has no
+  real order path.
+- Review changed inputs, incomplete decisions and revised booked data before resuming.
+  Preserve failed attempts and avoid backfilling an analyst decision. Keep the
+  completed study sealed. Review the exchange calendar before 2029.
