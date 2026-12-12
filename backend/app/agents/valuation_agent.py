@@ -92,6 +92,7 @@ class ValuationAgent(BaseAgent):
             "valuation_model": MODEL_VERSION,
             "peer_forecasts": peer_marker,
             "financials": await fp.financial_marker(db, ticker),
+            "statement_values": await fp.statement_values(db, ticker),
             "transcript": await fp.transcript_marker(db, ticker),
             "estimates": await fp.estimates_marker(db, ticker),
             "targets": await fp.price_targets_marker(db, ticker),

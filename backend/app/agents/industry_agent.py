@@ -25,6 +25,7 @@ class IndustryAgent(BaseAgent):
         # re-classified archetype — not on daily price noise.
         return {
             "financials": await fp.financial_marker(db, ticker),
+            "statement_values": await fp.statement_values(db, ticker),
             "transcript": await fp.transcript_marker(db, ticker),
             "archetype": await fp.archetype_marker(db, ticker),
             "external_evidence": (await self._external_packet(db, ticker))[1],

@@ -7,6 +7,7 @@ No LLM, no heavy queries — a fingerprint costs a few indexed lookups.
 """
 
 import hashlib
+import json
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +33,19 @@ async def financial_marker(db: AsyncSession, ticker: str) -> str | None:
         )
     ).scalar_one_or_none()
     return v.isoformat() if v else None
+
+
+async def statement_values(db: AsyncSession, ticker: str) -> str | None:
+    """Invalidate a reused report if its input numbers change for an existing quarter."""
+    # The date-only financial_marker remains the earnings watch's public period.
+    # An unchanged routine capture can move as_of without changing economic data.
+    fields = [c for c in Financial.__table__.columns if c.name not in {"id", "ticker", "as_of"}]
+    rows = (await db.execute(select(*fields).where(Financial.ticker == ticker)
+                             .order_by(Financial.period_end_date))).all()
+    if not rows:
+        return None
+    payload = json.dumps([dict(row._mapping) for row in rows], default=str, sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 async def transcript_marker(db: AsyncSession, ticker: str) -> str | None:

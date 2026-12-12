@@ -221,3 +221,24 @@ async def test_earnings_exhibit_blocks_stale_financials(db):
     await db.commit()
     with pytest.raises(ForecastAwaitingActuals):
         await check_forecast_period(db, "BETA")
+
+
+@pytest.mark.asyncio
+async def test_revised_financials_invalidate_cache_without_a_new_period(db):
+    from app.agents.fingerprints import statement_values, financial_marker
+    from app.models.financial import Financial
+    db.add(Stock(ticker="FIN",name="Financial"))
+    await db.flush()
+    q = Financial(ticker="FIN",period_end_date=date(2026,9,30),period="Q3",
+                  as_of=date(2026,11,1),revenue=163.)
+    db.add(q)
+    await db.flush()
+    before = await statement_values(db,"FIN")
+    assert before
+    q.as_of = date(2026,12,1)
+    await db.flush()
+    assert await statement_values(db,"FIN") == before
+    q.revenue = 1385.
+    await db.flush()
+    assert await financial_marker(db,"FIN") == "2026-09-30"
+    assert await statement_values(db,"FIN") != before

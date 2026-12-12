@@ -28,6 +28,7 @@ class EarningsAgent(BaseAgent):
         # extraction, or consensus revision re-runs the deep-dive; otherwise the analysis stands.
         return {
             "financials": await fp.financial_marker(db, ticker),
+            "statement_values": await fp.statement_values(db, ticker),
             "transcript": await fp.transcript_marker(db, ticker),
             "surprises": await fp.surprise_marker(db, ticker),
             "kpis": await fp.kpi_marker(db, ticker),

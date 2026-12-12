@@ -35,6 +35,7 @@ async def _fingerprint(db: AsyncSession, ticker: str) -> dict:
         "adjusted_eps": (await latest_issuer_eps(db, ticker)).marker(),
         "archetype": stock.archetype if stock else None,
         "financials": await fp.financial_marker(db, ticker),
+        "statement_values": await fp.statement_values(db, ticker),
         "transcript": await fp.transcript_marker(db, ticker),
         "estimates": await fp.estimates_marker(db, ticker),
         "prompt": hashlib.sha256(assumptions_mod.SYSTEM_PROMPT.encode()).hexdigest()[:12],
