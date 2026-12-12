@@ -229,6 +229,21 @@ async def test_earnings_exhibit_blocks_stale_financials(db):
     await db.commit()
     with pytest.raises(ForecastAwaitingActuals):
         await check_forecast_period(db, "BETA")
+    from app.valuation_model.target import compute_price_target
+    row = await compute_price_target(db, "BETA", None, persist=False)
+    assert row.price_target is None
+    assert str(period) in row.method["issues"][0]
+
+
+@pytest.mark.asyncio
+async def test_missing_history_explains_coverage_instead_of_requesting_a_rerun(db):
+    from app.valuation_model.target import compute_price_target
+    db.add(Stock(ticker="THIN", name="No revenues"))
+    await db.commit()
+    row = await compute_price_target(db, "THIN", None, persist=False)
+    assert row.price_target is None
+    assert "quarters with revenue" in row.method["issues"][0]
+    assert "Found 0" in row.method["issues"][0]
 
 
 @pytest.mark.asyncio

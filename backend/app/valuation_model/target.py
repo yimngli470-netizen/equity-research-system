@@ -8,7 +8,7 @@ from datetime import date, timedelta
 import logging
 import statistics
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.forecast.model import COMPILER_VERSION, _add_months
@@ -276,15 +276,24 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         wacc={}, sensitivity={}, forecast_as_of=f.as_of if f else None,
         street_target_mean=val.target_mean_price if val else None)
     try:
-        if not stock or not f:
-            raise ValueError("No company forecast available; run analysis to generate scenarios.")
+        from app.forecast.issuer_guidance import guidance_marker, check_forecast_period
+        if not stock:
+            raise ValueError("No company record available for this ticker.")
+        await check_forecast_period(db, ticker)
+        if not f:
+            # The forecast step can correctly skip an issuer. Explain why before suggesting a rerun.
+            from app.forecast.drivers import MIN_QUARTERS
+            quarters = await db.scalar(select(func.count(Financial.revenue)).where(
+                Financial.ticker == ticker, Financial.period_end_date <= at))
+            if quarters < MIN_QUARTERS:
+                raise ValueError(f"The company model needs {MIN_QUARTERS} quarters with revenue. "
+                                 f"Found {quarters}. Verify instrument type and statement coverage.")
+            raise ValueError("No company forecast available. Check the forecast step in the run history.")
         if stock.archetype not in {"financial", "cyclical-commodity", "deep-value-turnaround", "platform", "secular-grower", "mature-compounder"}:
             raise ValueError("Business-model classification is missing; classify the company before selecting a valuation method.")
         issue = forecast_issue(f, fins[0].period_end_date if fins else None, at)
         if issue:
             raise ValueError(issue)
-        from app.forecast.issuer_guidance import guidance_marker, check_forecast_period
-        await check_forecast_period(db, ticker)
         if (f.input_fingerprint or {}).get("release_guidance") != await guidance_marker(db, ticker):
             raise ValueError("The issuer guidance has changed since this forecast. Refresh the forecast before valuation.")
         if not px or not px.close or px.close <= 0 or (at - px.date).days > 7:
