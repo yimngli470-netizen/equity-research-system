@@ -14,6 +14,14 @@ from app.pipeline.portfolio_review import reset_at
 from app.valuation_model.review import scenario_packet
 
 
+def test_review_note_escapes_text_and_links_only_secure_sources():
+    from app.assessments.portfolio_audit import review_note
+    text = review_note('<img> https://www.sec.gov/doc?a=1&b=2 "x" javascript:alert(1)')
+    assert '<img>' not in text and '&lt;img&gt;' in text
+    assert text.count('<a ') == 1
+    assert 'href="https://www.sec.gov/doc?a=1&amp;b=2"' in text and 'rel="noreferrer"' in text
+
+
 def test_horizons_do_not_move_or_leak():
     assert after(date(2024, 2, 29), 12) == date(2025, 2, 28)
     days = [date.fromisoformat(d) for d in ("2026-01-09", "2026-01-12", "2026-04-08", "2026-04-09", "2027-01-11")]
