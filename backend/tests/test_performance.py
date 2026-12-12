@@ -76,6 +76,18 @@ def test_source_section_can_be_inside_the_original_report_only():
             decode_answer(bad)
 
 
+def test_markdown_report_preceding_exact_summary():
+    from app.assessments.research import decode_answer
+    import json
+    data = dict(stance="Buy", target_usd=101., sources=["https://example.org/"])
+    suffix = "\n" + chr(96)*3 + "json\n" + json.dumps(data) + "\n" + chr(96)*3
+    article = "# Example Company\n**Rating: BUY · target $101**\n## Cash flow\nCapacity has grown."
+    assert decode_answer(article + suffix) == dict(data, report_markdown=article)
+    for invalid in ("Writing my answer.", article.replace("BUY","HOLD"), ""):
+        with pytest.raises(ValueError):
+            decode_answer(invalid + suffix)
+
+
 def test_quota_resumes_after_reset():
     t = datetime(2026, 12, 11, 21, 1, tzinfo=timezone.utc)
     assert reset_at(t, "You've hit your session limit · resets 1:30am (UTC)") == datetime(

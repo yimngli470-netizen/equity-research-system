@@ -58,6 +58,17 @@ def decode_answer(raw):
             block = blocks[0]
             parsed = json.loads(block[1])
             appendix = raw[block.end():].strip()
+            # Sometimes the provider writes the complete Markdown report first
+            # and ends with a JSON summary. Use only its own text. Never build
+            # a report out of status updates or infer a missing stance/target.
+            if (isinstance(parsed, dict) and not appendix
+                    and set(parsed) - set(MEASURES) == set(FIELDS) - {"report_markdown"}):
+                report = raw[:block.start()].strip()
+                if (report.startswith("# ") and "\n## " in report
+                        and isinstance(parsed.get("stance"), str)
+                        and re.search(r"\bRating\s*:\s*\**" + re.escape(parsed["stance"])
+                                      + r"(?=[\s*.,|·]|$)", report, re.I)):
+                    parsed["report_markdown"] = report
             raw = parsed
         else:
             raw = json.loads(raw)
