@@ -14,7 +14,7 @@ type Call = {
   key: string; ticker: string; day: string; issued: string; status: string; rating?: string; author: Desk;
   model?: string; rationale?: string; target?: number; target_day?: string; implied?: number; tension?: boolean;
   legacy: boolean; due?: string; entry?: string; entry_price?: number; mark?: string; mark_price?: number;
-  outcome?:string; expected?:string; spaced?:boolean; correct?: boolean; target_hit?: boolean; reference?: number; reference_day?: string; attempts: number;
+  deferred?:boolean; distribution_review?:boolean; outcome?:string; expected?:string; spaced?:boolean; correct?: boolean; target_hit?: boolean; reference?: number; reference_day?: string; attempts: number;
   stock?: number; spy?: number; excess?: number; reason?: string; issues?: string[]; latest_close?: number;
   analyst_quote?:number; analyst_quote_day?:string; analyst_move?:number; hurdle?:number;
   original_quarter?: string; original_eps?: number; original_revenue?: number;
@@ -139,7 +139,7 @@ function Fundamentals(){
   const [open,show] = useState('');
   const {data,error} = useLive<PerformanceData>('performance?'+new URLSearchParams({months:String(months),scope,vintage,ticker}));
   const filtered = data?.rows.filter(r=>filter==='all'||(filter==='miss'&&r.correct===false)||
-       (filter==='spaced'&&r.spaced)||(filter==='review'&&r.tension)||(filter==='failed'&&r.status!=='published')||(filter==='graded'&&r.correct!=null));
+       (filter==='evidence'&&(r.deferred||r.distribution_review))||(filter==='spaced'&&r.spaced)||(filter==='review'&&r.tension)||(filter==='failed'&&r.status!=='published')||(filter==='graded'&&r.correct!=null));
   return <>
     <div className="perf-tools">
       <div className="perf-range">{[3,6,12,36].map(m=><button key={m} aria-pressed={m===months} onClick={()=>setMonths(m)}>{m}m</button>)}</div>
@@ -152,14 +152,14 @@ function Fundamentals(){
     {data && <>
       <Scores summary={data.summary}/>
       <details className="perf-guide"><summary>How we score a {months}-month checkpoint</summary>
-        <p>Buy needs to beat SPY by more than 5 percentage points. Reduce and Sell need to trail by more than 5. Hold covers the middle. Strong calls share their direction. Ratings use adjusted returns from the next session’s close through the first close on or after the checkpoint. An open row shows progress only.</p>
+        <p>Buy needs to beat SPY by more than 5 percentage points. Reduce and Sell need to trail by more than 5. Hold covers the middle. Strong calls share their direction. Ratings use adjusted returns from the next session’s close through the first close on or after the checkpoint. An open row shows progress only. Hold still counts when an evidence check forced it. Runs flagged for a possible distribution remain ungraded until share entitlements are reconciled.</p>
         <p>Targets use the nominal closing price at their own due date or next session. The direction test uses the frozen reference. Error divides the distance from the target by the actual price. A missing price, uncertain split basis or undated target leaves that test ungraded.</p>
         <p>Non-overlapping hits count the earliest graded call per analyst and ticker, then skip entries through its final close and repeat. Stocks can still move together. The three constant ratings show what happens if every graded row gets the same rating. Matched scores require all three analysts on one run with identical entry and exit dates. Daily archives can contain only the last house decision that day. All history includes earlier Astra versions. Repeat calls overlap, and the 5-point band is a review convention. A miss alone cannot establish its cause.</p>
       </details>
       <div className="perf-tools"><h2>Decision history <small>{filtered?.length} · Expand a date to review the call</small></h2>
         <select aria-label="Decision history filter" value={filter} onChange={e=>setFilter(e.target.value)}>
           <option value="all">All rows</option><option value="graded">Graded ratings</option><option value="spaced">Non-overlapping ratings</option><option value="miss">Rating misses</option>
-          <option value="review">Check rating vs target</option><option value="failed">Failed or waiting</option>
+          <option value="evidence">Evidence or share basis</option><option value="review">Check rating vs target</option><option value="failed">Failed or waiting</option>
         </select></div>
       <div className="perf-table" role="region" aria-label="Decision history" tabIndex={0}>
       <table><thead><tr>{['Issued · ET','Ticker','Analyst','Rating','Target','Target date','vs SPY','Rating check','Target check'].map(k=><th key={k}>{k}</th>)}</tr></thead>
@@ -169,7 +169,7 @@ function Fundamentals(){
           <td><button aria-expanded={open===k} onClick={()=>show(k===open?'':k)}>{open===k?'−':'+'} {r.day}</button></td>
           <td><Link to={'/stock/'+r.ticker}>{r.ticker}</Link></td>
           <td>{r.legacy?'House · archive':r.author==='house'?'House':r.model?.replace('gpt-','').replace('-astra',' Astra').replace('claude-opus-','Opus ') || desks[r.author]}</td>
-          <td title={r.tension?"Check the rating against the target move":undefined} className={r.tension?'perf-red perf-label':'perf-label'}>{clean(r.rating)}{r.tension?' ⚑':''}</td>
+          <td title={r.tension?"Check the rating against the target move":undefined} className={r.tension?'perf-red perf-label':'perf-label'}>{clean(r.rating)}{r.deferred?' · EPS review':''}{r.tension?' ⚑':''}</td>
           <td>{price(r.target)}</td><td>{r.target_day || '—'}</td>
           <td className={tone(r.excess)}>{pp(r.excess)}</td>
           <td className={'perf-label '+(r.correct===true?'perf-green':r.correct===false||r.status==='failed'?'perf-red':'')}>

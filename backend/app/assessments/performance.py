@@ -1,4 +1,5 @@
 """Read-only scorecard. Never rewrite a forecast when the market or a later opinion changes."""
+import re
 from bisect import bisect_left, bisect_right
 from calendar import monthrange
 from collections import defaultdict
@@ -39,6 +40,19 @@ def positive(v):
     return type(v) in (float, int) and isfinite(v) and v > 0
 
 
+def distribution_review(reports):
+    """A package including a planned distribution cannot be scored as one ticker."""
+    for report in reports.values():
+        if report.status != "published":
+            continue
+        text = report.body.get("report_markdown") or ""
+        if (re.search(r"\bspin[- ]?off\b|\bpost[- ]?spin\b", text, re.I)
+                and re.search(r"\b(?:combined value per (?:current|original) share|distribution date|"
+                              r"shares? for (?:each|every)|one[- ]for[- ]one distribution)\b", text, re.I)):
+            return True
+    return False
+
+
 def grade(row, bars, benchmark, sessions, months):
     """Both legs must have the exact same entry/exit sessions. bars[date] = (close, adjusted)."""
     day = row["day"]
@@ -49,6 +63,9 @@ def grade(row, bars, benchmark, sessions, months):
     maturity = row.get("target_day")
     out = {"due": due, "correct": None, "target_hit": None, "direction_hit": None,
            "entry": None, "mark": None, "excess": None, "reason": "Waiting for next close"}
+    if row.get("distribution_review"):
+        return {**out, "reason": "Verify distribution",
+                "target_issue": "A report describes a spin-off. Check the distribution and both securities before grading."}
     if i == len(sessions):
         return out
     start = sessions[i]
@@ -142,6 +159,10 @@ def row_for(run, p, author, facts, now):
     issues = list(body.get("issues") or [])
     if author != "house" and not first:
         issues.append("The independent starting packet contained no quarterly statements. Check the analyst’s own sources.")
+    deferred = (author == "house" and p is not None and p.verdict == "HOLD"
+                and "adjusted EPS comparison lacks verified" in (body.get("report_markdown") or ""))
+    if deferred:
+        issues.append("The EPS verification gate forced Hold. This is an evidence deferral and still counts as the rating issued.")
     use_house = author == "house" and body.get("price_date") and body.get("price_at")
     return dict(key=run.id, ticker=run.ticker, legacy=False, author=author, day=published,
         issued=event, status=status, rating=p.verdict if p else None, model=p.model if p else None,
@@ -150,7 +171,7 @@ def row_for(run, p, author, facts, now):
         analyst_quote=body.get("quote_usd"), analyst_quote_day=day_of(body.get("quote_date")),
         hurdle=body.get("required_return_pct"),
         reference_day=day_of(body["price_date"] if use_house else quote.get("date")),
-        risk_flags=body.get("risk_flags", []), judge_leaning=body.get("judge_leaning"),
+        deferred=deferred, risk_flags=body.get("risk_flags", []), judge_leaning=body.get("judge_leaning"),
         rationale=body.get("report_markdown") or body.get("error") or "", issues=issues,
         attempts=p.attempt if p else 0, original_quarter=first.get("period_end_date"),
         original_revenue=first.get("revenue"), original_eps=first.get("eps"))
@@ -179,12 +200,16 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all"):
             if p.author == "house" and p.status == "published":
                 captured.add((run.ticker, day_of(p.body.get("valuation_day")) or p.event_at.astimezone(timezone.utc).date()))
     for run, facts, reports in groups.values():
+        needs_review = distribution_review(reports)
         for author in AUTHORS:
             p = reports.get(author)
             # Old independent-only releases never requested a linked house publication.
             if not p and author == "house" and run.as_of < date(2026, 12, 11):
                 continue
-            rows.append(row_for(run, p, author, facts, now))
+            row = row_for(run, p, author, facts, now)
+            if needs_review:
+                row["distribution_review"] = True
+            rows.append(row)
     if vintage == "all":
         old = await db.execute(select(StockDecision, PriceTarget).outerjoin(PriceTarget,
             (StockDecision.ticker == PriceTarget.ticker) & (StockDecision.date == PriceTarget.as_of))

@@ -33,6 +33,19 @@ def test_horizons_do_not_move_or_leak():
     assert grade(row, bars, bench, days, 3)["correct"] is None
 
 
+def test_spinoff_package_cannot_be_scored_against_only_the_parent():
+    from app.assessments.performance import distribution_review
+    report = SimpleNamespace(status="published", body={"report_markdown": "Spin-off, combined value per current share."})
+    assert distribution_review({"opus": report})
+    row = dict(day=date(2026, 1, 1), rating="Buy", target=42, target_day=date(2026,4,1), distribution_review=True)
+    bars = {date(2026,1,2): (44,44), date(2026,4,1): (42,42)}
+    result = grade(row, bars, bars, sorted(bars), 3)
+    assert result["correct"] is None and result["target_hit"] is None
+    assert result["reason"] == "Verify distribution"
+    report.body["report_markdown"] = "The dividend distribution date is next week."
+    assert not distribution_review({"opus": report})
+
+
 def test_same_window_required_for_matched_rates():
     rows = [dict(key="a", author=a, correct=True, legacy=False, entry=1, mark=2, status="published",
                  ticker="X", excess=.12) for a in ("house","opus","astra")]
@@ -83,6 +96,10 @@ def test_markdown_report_preceding_exact_summary():
     suffix = "\n" + chr(96)*3 + "json\n" + json.dumps(data) + "\n" + chr(96)*3
     article = "# Example Company\n**Rating: BUY · target $101**\n## Cash flow\nCapacity has grown."
     assert decode_answer(article + suffix) == dict(data, report_markdown=article)
+    alternate = article.replace("Rating: BUY", "Stance: **Buy**")
+    separate = suffix.replace(json.dumps(data), json.dumps(dict(stance="Buy", target_usd=101.)))
+    assert decode_answer(alternate + separate + "\n**Sources:** [Filing](https://example.org/)") == dict(
+        data, report_markdown=alternate)
     for invalid in ("Writing my answer.", article.replace("BUY","HOLD"), ""):
         with pytest.raises(ValueError):
             decode_answer(invalid + suffix)
