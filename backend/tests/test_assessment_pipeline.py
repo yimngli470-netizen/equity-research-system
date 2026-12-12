@@ -102,6 +102,26 @@ def test_conclusions_and_sources_are_preserved_or_rejected():
             decode_answer({**row,**patch})
 
 
+def test_slow_opus_startup_holds_lock_across_polls(tmp_path, monkeypatch):
+    import os
+    locks = []
+    def pending(argv, *, pass_fds, **_):
+        assert pass_fds == (int(argv[-1]),)
+        locks.append(os.dup(pass_fds[0]))  # model the inherited FD before exec finishes
+
+    monkeypatch.setattr(worker.subprocess, "Popen", pending)
+    job = {"run_id":str(uuid4())}
+    try:
+        for _ in range(5):
+            assert worker.opus_result(tmp_path, job) is None
+        assert len(locks) == 1
+        assert worker.opus_result(tmp_path, {"run_id":str(uuid4())}) is None
+        assert len(locks) == 2
+    finally:
+        for fd in locks:
+            os.close(fd)
+
+
 def test_opus_child_survives_coordinator_exit_and_publishes_once(tmp_path, monkeypatch):
     import os
     import subprocess
@@ -135,7 +155,9 @@ print(json.dumps({'type':'result','subtype':'success','result':json.dumps(answer
            "effort":"high", "prompt":{"target_date":"2029-12-03"}}
     snippet = "import json,sys; from app.assessments.worker import collect; collect(json.loads(sys.argv[1]))"
     subprocess.run([sys.executable,"-c",snippet,json.dumps(job)], check=True)
-    for _ in range(100):
+    deadline = time.monotonic() + 45
+    result = None
+    while time.monotonic() < deadline:
         result = worker.collect(job)
         if result:
             break

@@ -60,8 +60,11 @@ def opus_result(directory, job):
         except BlockingIOError:
             return None
         if not finished.exists():
-            subprocess.Popen([sys.executable, "-m", "app.assessments.opus", str(directory)],
-                             start_new_session=True, stdin=subprocess.DEVNULL,
+            # Pass the locked open file description through exec. Otherwise a slow
+            # Python startup lets every poll launch another waiting interpreter.
+            fd = lock.fileno()
+            subprocess.Popen([sys.executable, "-m", "app.assessments.opus", str(directory), str(fd)],
+                             pass_fds=(fd,), start_new_session=True, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return None
 

@@ -2,6 +2,7 @@
 import fcntl
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 import sys
@@ -76,6 +77,15 @@ def inference_lock(run_id):
 if __name__ == "__main__":
     directory = Path(sys.argv[1])
     job = load(directory / "request.json")
-    with inference_lock(job["run_id"]) as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        opus_result(directory, job)
+    # A coordinator may exit before this import finishes. Keep its inherited
+    # lock alive until the receipt is durable. Standalone invocation locks here.
+    with inference_lock(job["run_id"]) as expected:
+        if len(sys.argv) == 3:
+            with os.fdopen(int(sys.argv[2]), "a") as inherited:
+                if not os.path.samestat(os.fstat(expected.fileno()), os.fstat(inherited.fileno())):
+                    raise RuntimeError("Opus lock belongs to another run")
+                fcntl.flock(inherited, fcntl.LOCK_EX)
+                opus_result(directory, job)
+        else:
+            fcntl.flock(expected, fcntl.LOCK_EX)
+            opus_result(directory, job)
