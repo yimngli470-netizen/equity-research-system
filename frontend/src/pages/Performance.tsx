@@ -106,7 +106,7 @@ function Explanation({r}:{r:Call}) {
     <div><strong>{r.model || desks[r.author]}</strong> · {new Date(r.issued).toLocaleString('en-US',{timeZone:'America/New_York'})} ET · {r.legacy?'Daily archive':r.key} · {r.attempts} recorded {r.attempts===1?'attempt':'attempts'}</div>
     {r.status==='published' && <>
       {r.house_view && <p><b>Ownership thesis</b> · {r.house_view.ownership || 'Unavailable'}{r.deferred && ' (provisional)'} · <b>New entry</b> · {r.house_view.entry}</p>}
-      {r.deferred && <p><b>Needs review</b> · The adjusted EPS comparison lacked verified issuer evidence. The system recorded Hold as a precaution. Only the separate opinion score excludes these deferrals.</p>}
+      {r.deferred && <p><b>Needs review</b> · {r.house_view?.review === 'financial_reconciliation' ? 'The financial calculation could not be reproduced.' : 'The adjusted EPS comparison lacked verified issuer evidence.'} The system recorded Hold as a precaution. Only the separate opinion score excludes these deferrals.</p>}
       <div className="perf-review">
         <div><h4>Rating check</h4>
           <p>{r.entry?price(r.entry_price)+' on '+r.entry:'Awaiting entry'} {r.mark?' → '+price(r.mark_price)+' on '+r.mark:''}</p>
@@ -161,14 +161,14 @@ function Fundamentals(){
     {data && <>
       <Scores summary={data.summary}/>
       <details className="perf-guide"><summary>How we score a {months}-month checkpoint</summary>
-        <p>Buy needs to beat SPY by more than 5 percentage points. Reduce and Sell need to trail by more than 5. Hold covers the middle. Strong calls share their direction. Ratings use adjusted returns from the next session’s close through the first close on or after the checkpoint. An open row shows progress only. The headline counts all issued ratings, including precautionary Holds. The house opinion score separately excludes adjusted EPS deferrals. Ownership shows the judge’s thesis before risk checks. Entry reflects the final decision after those checks. Runs flagged for a possible distribution remain ungraded until share entitlements are reconciled.</p>
+        <p>Buy needs to beat SPY by more than 5 percentage points. Reduce and Sell need to trail by more than 5. Hold covers the middle. Strong calls share their direction. Ratings use adjusted returns from the next session’s close through the first close on or after the checkpoint. An open row shows progress only. The headline counts all issued ratings, including precautionary Holds. The house opinion score separately excludes decisions deferred for missing evidence or conflicting calculations. Ownership shows the judge’s thesis before risk checks. Entry reflects the final decision after those checks. Runs flagged for a possible distribution remain ungraded until share entitlements are reconciled.</p>
         <p>Targets use the nominal closing price at their own due date or next session. The direction test uses the frozen reference. Error divides the distance from the target by the actual price. A missing price, uncertain split basis or undated target leaves that test ungraded.</p>
         <p>Non-overlapping hits count the earliest graded call per analyst and ticker, then skip entries through its final close and repeat. Stocks can still move together. The three constant ratings show what happens if every graded row gets the same rating. Matched scores require all three analysts on one run with identical entry and exit dates. Daily archives can contain only the last house decision that day. All history includes earlier Astra versions. Repeat calls overlap, and the 5-point band is a review convention. A miss alone cannot establish its cause.</p>
       </details>
       <div className="perf-tools"><h2>Decision history <small>{filtered?.length} · Expand a date to review the call</small></h2>
         <select aria-label="Decision history filter" value={filter} onChange={e=>setFilter(e.target.value)}>
           <option value="all">All rows</option><option value="graded">Graded ratings</option><option value="spaced">Non-overlapping ratings</option><option value="miss">Rating misses</option>
-          <option value="deferred">Needs review · EPS</option><option value="evidence">Evidence or share basis</option><option value="review">Check rating vs target</option><option value="failed">Failed or waiting</option>
+          <option value="deferred">Needs review</option><option value="evidence">Evidence or share basis</option><option value="review">Check rating vs target</option><option value="failed">Failed or waiting</option>
         </select></div>
       <div className="perf-table" role="region" aria-label="Decision history" tabIndex={0}>
       <table><thead><tr>{['Issued · ET','Ticker','Analyst','Rating','Target','Target date','vs SPY','Rating check','Target check'].map(k=><th key={k}>{k}</th>)}</tr></thead>

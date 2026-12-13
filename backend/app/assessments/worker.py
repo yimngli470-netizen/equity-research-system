@@ -128,6 +128,8 @@ def collect(proposed):
                 body[field] = answer[field]
         if answer["target_usd"] is not None:
             body["targets"].append({"date": job["prompt"]["target_date"], "usd": answer["target_usd"]})
+        from app.reconciliation.service import analyst_check
+        body["reconciliation"] = analyst_check(body, answer["stance"], job["prompt"], fields["event_at"]).snapshot()
         return {**fields, "status": "published", "verdict": answer["stance"], "body": body}
 
 

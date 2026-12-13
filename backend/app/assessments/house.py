@@ -27,6 +27,11 @@ async def publish_decision(db, run_id, decision, target, judge):
             "status": method.get("status", "unavailable"), "issues": method.get("issues", []),
             "forecast_id": (method.get("scenario_packet") or {}).get("forecast_id"),
             "probabilities": target.get("probabilities"), "scenarios": target.get("scenarios")}
+    from app.models.accountability import ResearchEvidence
+    from app.reconciliation.service import house_checks
+    facts = (await db.get(ResearchEvidence, run.evidence_id)).payload
+    checks = await house_checks(db, run, facts, decision.final_signal, body, judge or {}, target)
+    body["reconciliation"] = checks.snapshot()
     previous = await db.scalar(select(AssessmentReport.attempt).where(
         AssessmentReport.run_id == run_id, AssessmentReport.author == "house")
         .order_by(AssessmentReport.attempt.desc()).limit(1))

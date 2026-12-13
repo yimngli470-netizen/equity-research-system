@@ -161,6 +161,8 @@ def row_for(run, p, author, facts, now):
     status = p.status if p else ("incomplete" if now - event > timedelta(hours=2) else "pending")
     first = next(iter(facts.get("financials") or []), {})
     issues = list(body.get("issues") or [])
+    issues.extend(f["detail"] for f in (body.get("reconciliation") or {}).get("findings", [])
+                  if f["level"] in ("block", "review", "gap") and f["detail"] not in issues)
     if author != "house" and not first:
         issues.append("The independent starting packet contained no quarterly statements. Check the analyst’s own sources.")
     view = (house_view(p.verdict, body.get("judge_leaning"), body.get("report_markdown"))

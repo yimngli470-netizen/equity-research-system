@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.config import settings
 from app.database import async_session
 from app.ingestion.edgar import ingest_financials_edgar
+from app.reconciliation.audit import FinancialConflict
 from app.ingestion.estimates_yf import ingest_estimates_yf
 from app.ingestion.fundamentals import ingest_financials, ingest_valuation
 from app.ingestion.news import ingest_news
@@ -108,6 +109,8 @@ async def ingest_ticker(ticker: str, *, data_only: bool = False) -> IngestionRes
         # network, etc.). Both free. See ANALYST_ROADMAP.md 0.1-0.3.
         try:
             result.financials = await ingest_financials_edgar(db, ticker)
+        except FinancialConflict:
+            raise
         except Exception as e:
             logger.warning("EDGAR financials failed for %s (%s); falling back to yfinance", ticker, e)
             try:

@@ -424,6 +424,9 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             method["issues"].append(issue)
             values.update(price_target=None, fair_value=None, upside=None, modes={},
                           probabilities={"source": "awaiting reconciled scenario review"})
+    if persist:
+        from app.reconciliation.service import before_target
+        await before_target(db, ticker, f.id if f else None, values, judge_report, at)
     if method["status"] == "unavailable" and persist:
         values["probabilities"] = {"source": "scenarios unavailable"}
     row = None

@@ -64,6 +64,16 @@ async def run(ticker: str, run_id: UUID, db: AsyncSession = Depends(get_db)):
     return result
 
 
+@router.get("/{ticker}/runs/{run_id}/reconciliation")
+async def reconciliation(ticker: str, run_id: UUID, db: AsyncSession = Depends(get_db)):
+    """Read-only recalculation using the chosen vintage's own evidence."""
+    from app.reconciliation.service import replay_run
+    item = await db.get(AssessmentRun, str(run_id))
+    if not item or item.ticker != ticker.upper() or item.origin == "archived_vintage":
+        raise HTTPException(404, "Pipeline run not found for this company")
+    return await replay_run(db, item)
+
+
 @router.get("/{ticker}/runs/{run_id}/reports/{report_id}/evidence", response_model=dict)
 async def report_evidence(ticker: str, run_id: UUID, report_id: UUID, db: AsyncSession = Depends(get_db)):
     source = await db.scalar(select(ResearchEvidence.payload).select_from(AssessmentRun)

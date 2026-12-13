@@ -3,7 +3,8 @@
 import asyncio
 import logging
 import math
-from datetime import date, datetime
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
 import yfinance as yf
 from sqlalchemy.dialects.postgresql import insert
@@ -59,6 +60,10 @@ async def ingest_financials(db: AsyncSession, ticker: str) -> int:
         logger.warning("No income statement data for %s", ticker)
         return 0
 
+    currency = (info or {}).get("financialCurrency")
+    if currency != "USD":
+        raise ValueError(f"Quarterly statement currency {currency or 'unknown'} requires a verified USD basis.")
+    captured = datetime.now(timezone.utc).astimezone(ZoneInfo("America/New_York")).date()
     fiscal_year_end_month = _fiscal_year_end_month(info)
     rows = []
     for col in income.columns:
@@ -69,6 +74,9 @@ async def ingest_financials(db: AsyncSession, ticker: str) -> int:
                 "ticker": ticker,
                 "period": _quarter_label(period_end, fiscal_year_end_month),
                 "period_end_date": period_end,
+                "source": "yfinance",
+                "source_url": f"https://finance.yahoo.com/quote/{ticker}/financials/",
+                "as_of": captured,
                 # Income statement
                 "revenue": _get(income, "Total Revenue", col),
                 "gross_profit": _get(income, "Gross Profit", col),
@@ -83,14 +91,20 @@ async def ingest_financials(db: AsyncSession, ticker: str) -> int:
                 "cash_and_equivalents": _get(balance, "Cash And Cash Equivalents", col) if not balance.empty else None,
                 "total_assets": _get(balance, "Total Assets", col) if not balance.empty else None,
                 "total_equity": _get(balance, "Stockholders Equity", col) if not balance.empty else None,
-                "shares_outstanding": _get(balance, "Share Issued", col) if not balance.empty else None,
+                # Issued shares may include treasury shares.
+                "shares_outstanding": _get(income, "Diluted Average Shares", col) or (
+                    _get(balance, "Ordinary Shares Number", col) if not balance.empty else None),
             }
         )
 
     stmt = insert(Financial).values(rows)
     stmt = stmt.on_conflict_do_update(
         constraint="uq_fin_ticker_period",
+        where=Financial.source.is_distinct_from("edgar") & Financial.filed_date.is_(None),
         set_={
+            "source": stmt.excluded.source,
+            "source_url": stmt.excluded.source_url,
+            "as_of": stmt.excluded.as_of,
             "period": stmt.excluded.period,
             "revenue": stmt.excluded.revenue,
             "gross_profit": stmt.excluded.gross_profit,
@@ -106,11 +120,11 @@ async def ingest_financials(db: AsyncSession, ticker: str) -> int:
             "shares_outstanding": stmt.excluded.shares_outstanding,
         },
     )
-    await db.execute(stmt)
+    written = len((await db.scalars(stmt.returning(Financial.id))).all())
     await db.commit()
 
-    logger.info("Upserted %d quarterly financial records for %s", len(rows), ticker)
-    return len(rows)
+    logger.info("Upserted %d quarterly financial records for %s", written, ticker)
+    return written
 
 
 async def ingest_valuation(db: AsyncSession, ticker: str) -> bool:

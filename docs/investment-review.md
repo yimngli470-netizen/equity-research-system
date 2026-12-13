@@ -140,6 +140,38 @@ that command once a week on the host. The backend does not install its own timer
   writes a private `review.html` under the audit folder named for its batch ID.
   A published report can withhold a price or require evidence review.
 
+## Reconcile a portfolio or run
+
+Run `docker compose exec -T backend python -m app.reconciliation.portfolio` from
+the repository root. The command reviews the newest company or batch run for each
+current holding in one read-only database snapshot. It writes a private
+`report.html` and `audit.json` under
+`backend/config/research/portfolio-audit/reconciliation-<timestamp>/`.
+For one saved run use
+`GET /api/independent-assessments/{ticker}/runs/{run_id}/reconciliation`.
+Neither operation requests new research or changes any issued rating.
+
+- **Conflict** means a contradiction in the comparable inputs, dates or arithmetic.
+  On new runs a conflict at ingestion or forecast generation prevents that result
+  from being saved. A conflict at valuation withholds the price and defers action.
+- **Check** means investigate a discrepancy such as EPS outside the captured
+  issuer range or a positive entry call without a valuation. The analyst can
+  intentionally differ from guidance. These flags preserve the original opinion.
+- **Evidence gap** identifies missing information or incompatible coverage.
+  Older runs never borrow a newer statement, opinion or quote. **Prior safeguard**
+  identifies an existing decision deferral or withheld target. Counts may overlap.
+
+The Python checks replay archived assumptions, projected earnings, share counts,
+funded forward EPS, cash flows, valuation blends and judge-reviewed weights. A
+supplemental daily ledger must match the saved scenarios, price and review packet.
+The checks cover identifiable next-quarter guidance in saved passages only.
+Independent reports are checked against saved responses. The weighted-price
+check uses an explicit claim and an unambiguous USD scenario set. Its tolerance
+is the greater of 0.5% and one cent, with a one-dollar minimum for whole-dollar
+scenario prices. A discretionary target can differ from the weighted price.
+Return checks use price growth excluding dividends. Missing comparisons stay
+unscored. These checks cannot establish every source fact or forecast accuracy.
+
 ## Read the technical experiment
 
 The closed paper study and the forward study have separate accounts. The forward

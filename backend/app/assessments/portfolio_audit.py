@@ -129,9 +129,10 @@ section:target{box-shadow:inset 4px 0 #185b61}section{scroll-margin-top:12px}
             spot = f"{ref['price']:,.2f} USD" if positive(ref.get("price")) else "unavailable"
             parts.append(f"<small>Initial reference {spot} · {ref.get('date','unavailable')} · Each report may use a later quote.</small>")
             issues = checks(facts[t],evidence.get(t,{}),reports)
-            for report in reports.values():
-                if report.get("basis_changed"):
-                    issues.extend(i for i in report.get("issues", []) if i.startswith("Revenue for ") and i not in issues)
+            for author, report in reports.items():
+                for message in report.get("issues", []):
+                    if message not in issues:
+                        issues.append(f"{author.title()} · {message}")
             if issues:
                 parts.append("<details open><summary>Checks to review</summary><ul>"+"".join(
                      "<li>"+escape(n)+"</li>" for n in issues)+"</ul></details>")

@@ -1,0 +1,99 @@
+"""Rebuild the arithmetic from the archived driver base and approved paths."""
+from datetime import date
+from app.forecast.model import HORIZON, ScenarioPath, _add_months
+from .audit import CASES, iso, numeric
+from .guidance import compare_guidance
+
+
+def anchors(audit, history, statements, cutoff):
+    recent = history[-4:]
+    if len(recent) < 4:
+        audit.add("gap", "anchors_missing", "Four filed quarters are required to replay year-over-year growth.")
+        return
+    rows = {str(r["period_end_date"]): r for r in statements}
+    last = None
+    for driver in recent:
+        end = iso(driver.get("end"))
+        if not end or end > cutoff or last and not 75 <= (end - last).days <= 105:
+            audit.add("block", "anchor_period", f"Check the quarterly revenue anchors ending {end} against {cutoff}.")
+        last = end
+        if not numeric(driver.get("revenue")):
+            audit.add("block", "anchor_missing", f"Missing revenue anchor for {end}.")
+        # The house can legitimately refresh data after the starting packet.
+        if str(end) in rows:
+            row = rows[str(end)]
+            for field, key, tol in (("revenue", "revenue", 1), ("eps", "eps", .005),
+                                    ("shares", "shares_outstanding", 1)):
+                if row.get(key) is not None and driver.get(field) is not None:
+                    audit.compare("different_inputs", f"{end} starting versus forecast {field}",
+                                  row[key], driver[field], tol, "review")
+    if last:
+        audit.measures["driver_end"] = str(last)
+        if rows and str(last) < max(rows):
+            audit.add("review", "stale_anchors", f"The forecast starts after {last} but statements cover {max(rows)}.")
+
+
+def _case(audit, name, case, raw, inputs, initial_shares):
+    drivers = inputs["drivers"][-4:]
+    end = date.fromisoformat(drivers[-1]["end"])
+    rev = [q["revenue"] for q in drivers]
+    path = ScenarioPath.from_llm(raw, inputs["medians"], actual_revenue=rev,
+                                 recent_growth=[q.get("revenue_yoy") for q in drivers])
+    rows = case["quarters"]
+    if len(rows) != HORIZON:
+        audit.add("block", "projection_length", f"{name} needs {HORIZON} quarterly projections.")
+        return
+    for key in ("share_change_qoq", "net_factor"):
+        audit.compare("assumption", f"{name} {key}", case.get(key), getattr(path, key), 1e-9)
+    for i, row in enumerate(rows):
+        key = f"{name} Q{i+1}"
+        if row.get("q") != i+1 or iso(row.get("end_approx")) != _add_months(end, 3*(i+1)):
+            audit.add("block", "projection_period", f"{key} has the wrong sequence or fiscal date.")
+        growth, margin = path.revenue_yoy[i], path.operating_margin[i]
+        sales = rev[i] * (1 + growth)
+        rev.append(sales)
+        operating = sales * margin
+        net = operating * path.net_factor
+        shares = initial_shares * (1 + path.share_change_qoq) ** (i+1)
+        for field, value, places in (
+            ("revenue_yoy", growth, 4), ("operating_margin", margin, 4),
+            ("revenue", sales, 0), ("operating_income", operating, 0),
+            ("net_income", net, 0), ("shares", shares, 0), ("eps", net / shares, 3)
+        ):
+            audit.compare("projection_math", f"{key} {field}", row.get(field), round(value, places), 1e-7)
+        amount = raw.get("revenue_usd_path") or []
+        if i < len(amount) and numeric(amount[i]):
+            audit.compare("growth_amount", f"{key} analyst USD amount versus growth path",
+                          amount[i], round(sales), max(1, abs(sales) * .015), "review")
+    for offset, period in ((0, "ntm"), (4, "next_year")):
+        for measure in ("eps", "revenue"):
+            field = f"{period}_{measure}"
+            total = round(sum(q[measure] for q in rows[offset:offset+4]), 3)
+            audit.compare("aggregate", f"{name} {field}", case.get(field), total, .0001)
+
+
+def compiled(audit, forecast, inputs, statements=()):
+    if not inputs or not inputs.get("drivers"):
+        audit.add("gap", "drivers", "Original driver inputs unavailable. Cannot replay the forecast.")
+        return
+    history = inputs["drivers"]
+    anchors(audit, history, statements, forecast.as_of)
+    shares = next((q["shares"] for q in reversed(history) if q.get("shares")), None)
+    if not numeric(shares) or shares <= 0:
+        audit.add("block", "share_count", "The forecast needs a positive initial share count.")
+        return
+    try:
+        for name in CASES:
+            _case(audit, name, forecast.projections[name], forecast.assumptions["scenarios"][name],
+                  inputs, shares)
+        base = forecast.projections["base"]
+        first = base["quarters"][0]
+        for key, expected in (("base_next_q_eps", first["eps"]), ("base_ntm_eps", base["ntm_eps"]),
+                              ("base_ntm_revenue", base["ntm_revenue"])):
+            audit.compare("headline", key, getattr(forecast, key), expected, .0001)
+        audit.measures["projection_rows"] = HORIZON * len(CASES)
+        audit.measures["next_quarter"] = {k: first[k] for k in (
+            "end_approx", "revenue", "operating_income", "net_income", "shares", "eps")}
+        compare_guidance(audit, history[-1]["period"], forecast.assumptions.get("guidance_review") or [], first)
+    except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, AttributeError) as exc:
+        audit.add("block", "invalid_projection", f"Cannot reproduce the forecast from its saved inputs ({exc}).")

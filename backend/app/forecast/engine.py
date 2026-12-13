@@ -83,7 +83,13 @@ async def ensure_forecast(db: AsyncSession, ticker: str, mode: str = "smart") ->
     None ⇒ not forecastable (thin history) — callers degrade gracefully."""
     ticker = ticker.upper()
 
+    from types import SimpleNamespace
+    from app.reconciliation.audit import Audit
+    from app.reconciliation.forecast import anchors, compiled
+    from app.reconciliation.service import forecast_check, live_inputs
+
     await check_forecast_period(db, ticker)
+    actuals = await live_inputs(db, ticker)
     fingerprint = await _fingerprint(db, ticker)
     latest = await _latest_forecast(db, ticker)
     previous_fingerprint = dict(latest.input_fingerprint or {}) if latest is not None else {}
@@ -95,6 +101,9 @@ async def ensure_forecast(db: AsyncSession, ticker: str, mode: str = "smart") ->
         if (latest is not None
                 and previous_fingerprint == fingerprint
                 and latest.as_of >= date.today() - timedelta(days=SMART_MAX_AGE_DAYS)):
+            audit = Audit()
+            await forecast_check(db, audit, ticker, latest.id, actuals)
+            audit.require_consistent()
             logger.info("[forecast] %s: inputs unchanged since %s — reusing (no LLM)",
                         ticker, latest.as_of)
             return latest, True
@@ -104,6 +113,11 @@ async def ensure_forecast(db: AsyncSession, ticker: str, mode: str = "smart") ->
         logger.info("[forecast] %s: history too thin to model — skipping", ticker)
         return None, False
 
+    from dataclasses import asdict
+    history = [{**asdict(q), "end": q.end.isoformat()} for q in drivers.quarters]
+    audit = Audit()
+    anchors(audit, history, actuals, date.today())
+    audit.require_consistent()
     previous = dict(previous_fingerprint)
     previous.pop("compiler", None)
     unchanged = {k: v for k, v in fingerprint.items() if k != "compiler"}
@@ -161,10 +175,11 @@ async def ensure_forecast(db: AsyncSession, ticker: str, mode: str = "smart") ->
         eps_vs_street_next_q=vs_street,
         input_fingerprint=fingerprint,
     )
-    from dataclasses import asdict
-    inputs = {"fingerprint": fingerprint, "drivers": [
-        {**asdict(q), "end": q.end.isoformat()} for q in drivers.quarters],
-        "medians": drivers.medians, "street_eps": street}
+    inputs = {"fingerprint": fingerprint, "drivers": history,
+              "medians": drivers.medians, "street_eps": street}
+    compiled(audit, SimpleNamespace(as_of=date.today(), **values), inputs, actuals)
+    audit.require_consistent()
+    inputs["reconciliation"] = audit.snapshot()
     if await guidance_marker(db, ticker) != fingerprint.get("release_guidance"):
         raise ValueError("Issuer guidance changed while generating the forecast. Refresh with the new filing.")
     row = await append_revision(db, Forecast, ticker, values, inputs)

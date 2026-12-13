@@ -7,7 +7,7 @@ from datetime import date, datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.decision.presentation import EPS_DEFERRAL
+from app.decision.presentation import EPS_DEFERRAL, FINANCIAL_DEFERRAL
 from app.decision.risk_flags import RiskFlag, evaluate_risk_flags
 from app.decision.sizing import compute_position_size
 from app.models.analysis import AnalysisReport
@@ -110,6 +110,9 @@ def _apply_judge_gate(signal: str, judge: dict) -> tuple[str, str | None, list[s
 
 def investment_view(raw, flags, judge, confidence, target):
     """One 1–3 year action. Price momentum informs the screen/confidence, not a second veto."""
+    checks = ((target or {}).get("method") or {}).get("reconciliation") or {}
+    if any(f["level"] == "block" for f in checks.get("findings", [])):
+        return "HOLD", "low", FINANCIAL_DEFERRAL
     views = {"strong_bear": "SELL", "bear": "REDUCE", "neutral": "HOLD",
              "bull": "BUY", "strong_bull": "STRONG_BUY"}
     leaning = (judge or {}).get("leaning")
@@ -315,7 +318,7 @@ async def run_decision(
         from app.portfolio.service import book_concentration
         bc = await book_concentration(db, ticker)
 
-        if bc is not None:
+        if bc is not None and reasoning != FINANCIAL_DEFERRAL:
             from app.thesis.calibration import calibration_shrink
             cal_factor, cal_note = await calibration_shrink(db, archetype)
 

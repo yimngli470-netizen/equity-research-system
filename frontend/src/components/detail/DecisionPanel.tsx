@@ -58,7 +58,7 @@ export default function DecisionPanel({ decision }: Props) {
           maxWidth: '70ch',
         }}
       >
-        {view?.review
+        {view?.review === 'adjusted_eps'
           ? 'The judge used an adjusted EPS comparison that could not be verified against comparable issuer figures. The recorded Hold was a precaution. Resolve the comparison before acting on the thesis.'
           : decision.reasoning.startsWith('Investment view') ? decision.reasoning : 'This saved decision used the earlier scoring and risk rules.'}
       </p>

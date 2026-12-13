@@ -346,6 +346,28 @@ def _reconciled_net_income_records(facts: dict) -> list[dict]:
 
 # ── assembly ─────────────────────────────────────────────────────────────────
 
+def _check_net_revenue(facts, selected):
+    """Only cross-foot USD components on the exact same filing and duration."""
+    from app.reconciliation.audit import FinancialConflict
+
+    def values(tag):
+        result = {}
+        for r in facts.get("us-gaap", {}).get(tag, {}).get("units", {}).get("USD", []):
+            if r.get("accn") and r.get("start") and r.get("end") and r.get("val") is not None:
+                key = (r["accn"], r["start"], r["end"])
+                result.setdefault(key, set()).add(r["val"])
+        return result
+
+    interest, other = values("InterestIncomeExpenseNet"), values("NoninterestIncome")
+    for r in selected.values():
+        key = (r.get("accn"), r.get("start"), r.get("end"))
+        if len(interest.get(key, ())) == len(other.get(key, ())) == 1:
+            expected = next(iter(interest[key])) + next(iter(other[key]))
+            if abs(expected - r["val"]) > max(1., .005 * abs(expected)):
+                raise FinancialConflict(f"Net revenue {r['val']} conflicts with same-filing interest and "
+                                        f"noninterest income totaling {expected} on {key[2]} in {key[0]}.")
+
+
 def extract_quarters(ticker: str, limit: int | None = None) -> list[EdgarQuarter]:
     """Build the full quarterly financial history for a ticker from EDGAR."""
     cik = get_cik(ticker)
@@ -359,7 +381,10 @@ def extract_quarters(ticker: str, limit: int | None = None) -> list[EdgarQuarter
     net_recs = _concept_facts(facts, "net_revenue", "USD")
     bank_years = {r["fy"] for r in net_recs if r.get("fy") is not None and _dur_days(r) is not None}
     rev = {key: rec for key, rec in _flow_quarterly(facts, "revenue").items() if key[0] not in bank_years}
-    rev.update(_quarterly_from_records(net_recs))
+    consolidated = _quarterly_from_records(net_recs)
+    if consolidated:
+        _check_net_revenue(facts, consolidated)
+    rev.update(consolidated)
     cor = _flow_quarterly(facts, "cost_of_revenue")
     gp = _flow_quarterly(facts, "gross_profit")
     oi = _flow_quarterly(facts, "operating_income")
