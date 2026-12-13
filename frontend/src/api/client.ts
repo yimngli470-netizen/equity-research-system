@@ -134,7 +134,15 @@ export interface RiskFlag {
   message: string;
 }
 
+export interface HouseView {
+  ownership: 'Positive' | 'Neutral' | 'Negative' | null;
+  entry: 'Eligible' | 'Wait' | 'Deferred' | 'Avoid';
+  review: 'adjusted_eps' | null;
+  label: string;
+}
+
 export interface Decision {
+  house_view?: HouseView | null;
   ticker: string;
   date: string;
   created_at: string | null;  // full run timestamp; `date` is date-only

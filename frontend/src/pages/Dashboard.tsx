@@ -85,7 +85,7 @@ export default function Dashboard() {
             latest_price: s.latest_price,
             price_change_pct: s.price_change_pct,
             composite_score: score ? score.composite_score : null,
-            signal: decision ? decision.final_signal : score ? score.signal : null,
+            signal: decision?.house_view?.review ? 'NEEDS_REVIEW' : decision ? decision.final_signal : score ? score.signal : null,
             flag_count: decision ? decision.risk_flags.length : 0,
             last_run: fmtRelativeTime(decision?.created_at ?? decision?.date ?? score?.date ?? null),
             earnings_alert: (() => {

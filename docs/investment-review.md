@@ -21,6 +21,31 @@ Opening either view reads saved data and makes no analyst calls.
    The filing comparison uses the current database, which can include corrections. A
    change in reported EPS alone cannot identify the cause of a price move.
 
+## Ownership and entry
+
+For the 1–3 year policy, **Ownership thesis** shows the judge’s view before the final
+checks. **New entry** describes the issued decision after those checks. A positive
+thesis can coexist with Wait because of valuation, risk or timing. Eligible means
+the policy issued Buy or Strong Buy. It does not imply a target passed validation.
+
+**Needs review** marks a material adjusted EPS comparison that the system could
+not verify at publication. The judge’s view is provisional and entry is deferred.
+A missing match can reflect incomplete evidence, a parsing problem or an incorrect
+claim. Compare the same share basis and fiscal periods in the issuer’s release.
+Review historical decisions against the evidence available on their publication date.
+
+The history filter isolates those EPS deferrals. The headline and matched results
+retain all originally issued ratings under the existing score rules, including
+precautionary Holds. A separate house score excludes these deferrals and shows
+the remaining number of graded opinions. Price targets are evaluated independently.
+Older decisions without separate ownership and entry records retain their original labels.
+
+The shared API supplies `house_view` on stock decisions, detailed assessment reports
+and Track Record rows. The dashboard and stock page consume it directly. Installations
+that also have the optional Company Research and Assessment History pages can use the
+[page adapters](house-view-optional-pages.patch). These changes are already applied
+on the local research installation. The main checkout works independently of them.
+
 ## Interpret the rates
 
 | Measure | Calculation |

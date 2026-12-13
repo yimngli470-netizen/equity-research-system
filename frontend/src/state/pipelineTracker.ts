@@ -105,7 +105,7 @@ async function runHouse(ticker: string, runId: string | undefined, update: (stat
     const flagCount = decisionResult.risk_flags.length;
     update({
       running: false,
-      message: `${researchSummary}House pipeline complete · ${scoreResult.feature_count} features · score ${scoreResult.composite_score.toFixed(3)} · ${decisionResult.final_signal} (${decisionResult.confidence}, ${flagCount} flag${flagCount !== 1 ? 's' : ''})`,
+      message: `${researchSummary}House pipeline complete · ${scoreResult.feature_count} features · score ${scoreResult.composite_score.toFixed(3)} · ${decisionResult.house_view?.label ?? decisionResult.final_signal} (${decisionResult.confidence}, ${flagCount} flag${flagCount !== 1 ? 's' : ''})`,
       warnings,
     });
     return { ticker, ok: true };

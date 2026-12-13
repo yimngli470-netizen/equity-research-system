@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
+from app.decision.presentation import house_view
 from app.models.accountability import ResearchEvidence
 from app.models.assessment import AssessmentRun, AssessmentReport
 from app.models.decision import StockDecision
@@ -129,6 +130,7 @@ def summarize(rows):
         all_rows = [r for r in rows if r["author"] == author]
         selected = [r for r in all_rows if r["status"] == "published"]
         graded = [r for r in selected if r.get("correct") is not None]
+        opinions = [r for r in graded if not r.get("deferred")]
         spaced = list(nonoverlapping(graded))
         for r in spaced:
             r["spaced"] = True
@@ -136,6 +138,8 @@ def summarize(rows):
         priced = [r for r in selected if r.get("target_hit") is not None]
         directions = [r for r in priced if r["direction_hit"] is not None]
         summary[author] = dict(published=len(selected), total=len(all_rows), graded=len(graded),
+            deferred=sum(bool(r.get("deferred")) for r in selected),
+            opinions=len(opinions), opinion_hits=sum(r["correct"] for r in opinions),
             spaced=len(spaced), spaced_hits=sum(r["correct"] for r in spaced),
             hits=sum(r["correct"] for r in graded), paired=len(pairs), paired_hits=sum(r["correct"] for r in pairs),
             priced=len(priced), target_hits=sum(r["target_hit"] for r in priced),
@@ -159,10 +163,8 @@ def row_for(run, p, author, facts, now):
     issues = list(body.get("issues") or [])
     if author != "house" and not first:
         issues.append("The independent starting packet contained no quarterly statements. Check the analyst’s own sources.")
-    deferred = (author == "house" and p is not None and p.verdict == "HOLD"
-                and "adjusted EPS comparison lacks verified" in (body.get("report_markdown") or ""))
-    if deferred:
-        issues.append("The EPS verification gate forced Hold. This is an evidence deferral and still counts as the rating issued.")
+    view = (house_view(p.verdict, body.get("judge_leaning"), body.get("report_markdown"))
+            if author == "house" and status == "published" else None)
     use_house = author == "house" and body.get("price_date") and body.get("price_at")
     return dict(key=run.id, ticker=run.ticker, legacy=False, author=author, day=published,
         issued=event, status=status, rating=p.verdict if p else None, model=p.model if p else None,
@@ -171,7 +173,7 @@ def row_for(run, p, author, facts, now):
         analyst_quote=body.get("quote_usd"), analyst_quote_day=day_of(body.get("quote_date")),
         hurdle=body.get("required_return_pct"),
         reference_day=day_of(body["price_date"] if use_house else quote.get("date")),
-        deferred=deferred, risk_flags=body.get("risk_flags", []), judge_leaning=body.get("judge_leaning"),
+        house_view=view, deferred=bool(view and view["review"]), risk_flags=body.get("risk_flags", []), judge_leaning=body.get("judge_leaning"),
         rationale=body.get("report_markdown") or body.get("error") or "", issues=issues,
         attempts=p.attempt if p else 0, original_quarter=first.get("period_end_date"),
         original_revenue=first.get("revenue"), original_eps=first.get("eps"))
@@ -219,7 +221,8 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all"):
                 continue
             method = (pt.method or {}) if pt else {}
             usable = pt and method.get("status") in (None, "ready") and positive(pt.price_target)
-            rows.append(dict(key=f"daily-{d.id}", ticker=d.ticker, legacy=True, author="house",
+            view = house_view(d.final_signal, d.judge_leaning, d.reasoning)
+            rows.append(dict(key=f"daily-{d.id}", house_view=view, deferred=bool(view and view["review"]), ticker=d.ticker, legacy=True, author="house",
                 status="published", issued=d.created_at, day=d.created_at.astimezone(NY).date(),
                 rating=d.final_signal, model="House · daily archive", rationale=d.reasoning,
                 risk_flags=d.risk_flags or [], judge_leaning=d.judge_leaning,
@@ -271,7 +274,7 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all"):
         if key in latest:
             r["revision"] = latest[key]
         else:
-            latest[key] = {k: r[k] for k in ("rating", "target", "day", "model", "target_day")}
+            latest[key] = {k: r.get(k) for k in ("rating", "target", "day", "model", "target_day", "deferred")}
         ref, target = r.get("reference"), r.get("target")
         if positive(ref) and target:
             move = target / ref - 1
@@ -280,7 +283,8 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all"):
                 r["analyst_move"] = target / r["analyst_quote"] - 1
             side = DIRECTION.get((r["rating"] or "").upper().replace("_", " "))
             move = r.get("analyst_move", move)
-            if (side and move * side < -BAND) or (side == 0 and abs(move) > 0.30):
+            # A verification fallback expresses no opinion about the implied return.
+            if not r.get("deferred") and ((side and move * side < -BAND) or (side == 0 and abs(move) > 0.30)):
                 r["tension"] = True
     return dict(rows=rows, summary=summarize(rows), months=months, as_of=sessions[-1] if sessions else None,
                 built_at=now, portfolio=sorted(held), band=BAND, tolerance=TOLERANCE)

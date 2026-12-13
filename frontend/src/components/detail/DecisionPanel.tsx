@@ -12,6 +12,7 @@ interface Props {
 }
 
 export default function DecisionPanel({ decision }: Props) {
+  const view = decision.house_view;
   return (
     <Card padding={24} className="decision-panel" style={{ marginBottom: 18 }}>
       <div
@@ -25,7 +26,7 @@ export default function DecisionPanel({ decision }: Props) {
         }}
       >
         <div className="decision-panel-signal" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <SignalBadge signal={decision.final_signal} size="lg" variant="prominent" />
+          <SignalBadge signal={view?.review ? 'NEEDS_REVIEW' : decision.final_signal} size="lg" variant="prominent" />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
             <ConfidencePill confidence={decision.confidence} />
           </div>
@@ -42,6 +43,10 @@ export default function DecisionPanel({ decision }: Props) {
           {decision.reasoning.startsWith('Investment view') ? '1–3 year house rating' : 'Recorded pipeline decision'} · {decision.date}
         </div>
       </div>
+      {view && <div className="house-outlook" style={{display:'flex',flexWrap:'wrap',gap:'4px 22px',marginBottom:10}}>
+        <span>Ownership thesis · <strong>{view.ownership ?? 'Unavailable'}</strong>{view.review && ' (provisional)'}</span>
+        <span>New entry · <strong>{view.entry}</strong></span>
+      </div>}
       <p
         style={{
           fontSize: 'var(--text-reading, 14px)',
@@ -53,10 +58,12 @@ export default function DecisionPanel({ decision }: Props) {
           maxWidth: '70ch',
         }}
       >
-        {decision.reasoning.startsWith('Investment view') ? decision.reasoning : 'This saved decision used the earlier scoring and risk rules.'}
+        {view?.review
+          ? 'The judge used an adjusted EPS comparison that could not be verified against comparable issuer figures. The recorded Hold was a precaution. Resolve the comparison before acting on the thesis.'
+          : decision.reasoning.startsWith('Investment view') ? decision.reasoning : 'This saved decision used the earlier scoring and risk rules.'}
       </p>
       {decision.price_target && <PriceTargetBlock pt={decision.price_target} signal={decision.final_signal} />}
-      {decision.position_sizing && <SizingBlock sizing={decision.position_sizing} />}
+      {!view?.review && decision.position_sizing && <SizingBlock sizing={decision.position_sizing} />}
     </Card>
   );
 }

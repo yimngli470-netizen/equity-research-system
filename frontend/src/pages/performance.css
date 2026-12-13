@@ -38,6 +38,9 @@
 .perf-table a:hover,.perf-table button:hover{text-decoration:underline}
 .perf-table .perf-open,.perf-table>table>tbody>tr:hover{background:var(--color-bg)}
 .perf-label{text-transform:capitalize}
+.perf-view,.perf-pending{text-transform:none}
+.perf-pending{color:var(--color-warn-fg)}
+.perf-view{display:block;font-size:11px;margin-top:3px;color:var(--color-ink-2)}
 .perf-red{color:var(--color-neg-fg)}
 .perf-green{color:var(--color-pos-fg)}
 .perf-detail{white-space:normal;overflow-wrap:anywhere;width:0;min-width:100%;padding:6px 12px 12px}

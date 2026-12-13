@@ -13,6 +13,8 @@ export function signalTone(signal: string): Tone {
       return { fg: 'var(--color-pos-fg)', bg: 'var(--color-pos-bg)', label: 'Strong Buy' };
     case 'BUY':
       return { fg: 'var(--color-pos-fg)', bg: 'var(--color-pos-bg-soft)', label: 'Buy' };
+    case 'NEEDS_REVIEW':
+      return { fg: 'var(--color-warn-fg)', bg: 'var(--color-warn-bg)', label: 'Needs review' };
     case 'HOLD':
       return { fg: 'var(--color-neut-fg)', bg: 'var(--color-neut-bg)', label: 'Hold' };
     case 'REDUCE':

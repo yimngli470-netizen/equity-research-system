@@ -7,6 +7,7 @@ from datetime import date, datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.decision.presentation import EPS_DEFERRAL
 from app.decision.risk_flags import RiskFlag, evaluate_risk_flags
 from app.decision.sizing import compute_position_size
 from app.models.analysis import AnalysisReport
@@ -146,8 +147,7 @@ def investment_view(raw, flags, judge, confidence, target):
             signal = "HOLD"
             reasons.append("The weighted model target is more than 20% below the reference price, capping an otherwise positive view.")
     if (judge or {}).get("adjusted_eps_review_required"):
-        return ("HOLD", "low", "Investment view (1–3 years). Hold existing shares and defer new exposure. "
-                "A material adjusted EPS comparison lacks verified same-basis issuer evidence.")
+        return "HOLD", "low", EPS_DEFERRAL
     action = (judge or {}).get("investment_action") or {}
     if not isinstance(action, dict):
         action = {}

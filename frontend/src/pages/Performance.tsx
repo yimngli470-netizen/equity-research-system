@@ -1,16 +1,19 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import Markdown from '../components/primitives/Markdown';
+import type { HouseView } from '../api/client';
 import './performance.css';
 
 const desks = {house: 'House', opus: 'Independent Opus', astra: 'Independent Astra'};
 type Desk = keyof typeof desks;
 type Score = {
+  deferred:number; opinions:number; opinion_hits:number;
   spaced:number; spaced_hits:number; reduce_hits:number; buy_hits:number; hold_hits:number; published: number; total: number; hits: number; graded: number; paired: number; paired_hits: number;
   target_hits: number; priced: number; tickers: number; mean_error: number|null; direction_hits: number; direction_count: number;
 };
 type Quarter = {day:string; filed:string; revenue?:number; eps?:number; operating?: number};
 type Call = {
+  house_view?:HouseView;
   key: string; ticker: string; day: string; issued: string; status: string; rating?: string; author: Desk;
   model?: string; rationale?: string; target?: number; target_day?: string; implied?: number; tension?: boolean;
   legacy: boolean; due?: string; entry?: string; entry_price?: number; mark?: string; mark_price?: number;
@@ -19,7 +22,7 @@ type Call = {
   analyst_quote?:number; analyst_quote_day?:string; analyst_move?:number; hurdle?:number;
   original_quarter?: string; original_eps?: number; original_revenue?: number;
   latest_quarter?: Quarter; before?:Quarter; during?:Quarter; risk_flags?:{message:string; level:string}[]; judge_leaning?:string;
-  revision?: {day:string; rating:string; target?:number; target_day?:string; model?:string};
+  revision?: {deferred?:boolean; day:string; rating:string; target?:number; target_day?:string; model?:string};
   target_mark?: string; actual_price?: number; target_error?: number; target_issue?: string;
 };
 type PerformanceData = {months:number; rows:Call[]; summary:Record<Desk,Score>; as_of:string; portfolio:string[]};
@@ -83,6 +86,10 @@ function Scores({summary}:{summary:Record<Desk,Score>}) {
           <dt>Non-overlapping hits</dt><dd>{ratio(s.spaced_hits,s.spaced)} · {pct(s.spaced_hits/s.spaced)}</dd>
           <dt>Always Buy / Hold / Reduce</dt><dd>{pct(s.buy_hits/s.graded)} / {pct(s.hold_hits/s.graded)} / {pct(s.reduce_hits/s.graded)}</dd>
         </>}
+        {s.deferred>0 && <>
+          <dt>Needs review / published</dt><dd>{s.deferred} / {s.published}</dd>
+          <dt>Hits excluding deferrals</dt><dd>{ratio(s.opinion_hits,s.opinions)}</dd>
+        </>}
         <dt>Matched rating hits</dt><dd>{ratio(s.paired_hits,s.paired)}</dd>
         <dt>Targets within 10%</dt><dd>{ratio(s.target_hits,s.priced)}</dd>
         <dt>Target direction hits</dt><dd>{ratio(s.direction_hits,s.direction_count)}</dd>
@@ -98,6 +105,8 @@ function Explanation({r}:{r:Call}) {
   return <div className="perf-detail">
     <div><strong>{r.model || desks[r.author]}</strong> · {new Date(r.issued).toLocaleString('en-US',{timeZone:'America/New_York'})} ET · {r.legacy?'Daily archive':r.key} · {r.attempts} recorded {r.attempts===1?'attempt':'attempts'}</div>
     {r.status==='published' && <>
+      {r.house_view && <p><b>Ownership thesis</b> · {r.house_view.ownership || 'Unavailable'}{r.deferred && ' (provisional)'} · <b>New entry</b> · {r.house_view.entry}</p>}
+      {r.deferred && <p><b>Needs review</b> · The adjusted EPS comparison lacked verified issuer evidence. The system recorded Hold as a precaution. Only the separate opinion score excludes these deferrals.</p>}
       <div className="perf-review">
         <div><h4>Rating check</h4>
           <p>{r.entry?price(r.entry_price)+' on '+r.entry:'Awaiting entry'} {r.mark?' → '+price(r.mark_price)+' on '+r.mark:''}</p>
@@ -111,13 +120,13 @@ function Explanation({r}:{r:Call}) {
           <p>{r.target_issue || (r.target_mark?'Actual '+price(r.actual_price)+' on '+r.target_mark+' · error '+pct(r.target_error):'Latest close '+price(r.latest_close))}</p>
         </div>
         <div><h4>Since this call</h4>
-          <p>{r.revision?'Latest view on '+r.revision.day+' · '+clean(r.revision.rating)+' · '+price(r.revision.target)+(r.revision.target_day?' for '+r.revision.target_day:''):'No later view from this analyst'}</p>
+          <p>{r.revision?'Latest view on '+r.revision.day+' · '+(r.revision.deferred?'Needs review':clean(r.revision.rating))+' · '+price(r.revision.target)+(r.revision.target_day?' for '+r.revision.target_day:''):'No later view from this analyst'}</p>
           {r.original_quarter && <p>At registration · {r.original_quarter} · revenue {money(r.original_revenue)} · EPS {eps(r.original_eps)}</p>}
           {latest && latest.filed>r.day && <p>Later filing · {latest.day} · revenue {money(latest.revenue)} · EPS {eps(latest.eps)}</p>}
           {!r.original_quarter && <p>No matched starting financial snapshot.</p>}
         </div>
       </div>
-      {r.correct===false && r.expected && <p><b>Why it missed</b> · The rating called for {r.expected}. {r.ticker} {r.outcome} over this window ({pp(r.excess)}).
+      {r.correct===false && r.expected && <p><b>Why it missed</b> · {r.deferred ? 'The recorded fallback Hold was scored against the SPY band.' : 'The rating called for '+r.expected+'.'} {r.ticker} {r.outcome} over this window ({pp(r.excess)}).
         {r.target_day && r.mark && r.target_day>r.mark && ' Its target has a later deadline and gets a separate grade.'}
         {r.spaced ? ' This call counts in the non-overlapping sample.' : ' An earlier call already covers part of this period.'}</p>}
       {r.before && r.during && <p><b>Filings during the measured period</b> · {r.before.day} → {r.during.day} · Revenue {money(r.before.revenue)} → {money(r.during.revenue)} · Operating income {money(r.before.operating)} → {money(r.during.operating)} · EPS {eps(r.before.eps)} → {eps(r.during.eps)}. Amounts in reported units, reconstructed using current filing data. Later revisions and seasonal differences may affect this comparison.</p>}
@@ -139,7 +148,7 @@ function Fundamentals(){
   const [open,show] = useState('');
   const {data,error} = useLive<PerformanceData>('performance?'+new URLSearchParams({months:String(months),scope,vintage,ticker}));
   const filtered = data?.rows.filter(r=>filter==='all'||(filter==='miss'&&r.correct===false)||
-       (filter==='evidence'&&(r.deferred||r.distribution_review||r.basis_changed))||(filter==='spaced'&&r.spaced)||(filter==='review'&&r.tension)||(filter==='failed'&&r.status!=='published')||(filter==='graded'&&r.correct!=null));
+       (filter==='deferred'&&r.deferred)||(filter==='evidence'&&(r.deferred||r.distribution_review||r.basis_changed))||(filter==='spaced'&&r.spaced)||(filter==='review'&&r.tension)||(filter==='failed'&&r.status!=='published')||(filter==='graded'&&r.correct!=null));
   return <>
     <div className="perf-tools">
       <div className="perf-range">{[3,6,12,36].map(m=><button key={m} aria-pressed={m===months} onClick={()=>setMonths(m)}>{m}m</button>)}</div>
@@ -152,14 +161,14 @@ function Fundamentals(){
     {data && <>
       <Scores summary={data.summary}/>
       <details className="perf-guide"><summary>How we score a {months}-month checkpoint</summary>
-        <p>Buy needs to beat SPY by more than 5 percentage points. Reduce and Sell need to trail by more than 5. Hold covers the middle. Strong calls share their direction. Ratings use adjusted returns from the next session’s close through the first close on or after the checkpoint. An open row shows progress only. Hold still counts when an evidence check forced it. Runs flagged for a possible distribution remain ungraded until share entitlements are reconciled.</p>
+        <p>Buy needs to beat SPY by more than 5 percentage points. Reduce and Sell need to trail by more than 5. Hold covers the middle. Strong calls share their direction. Ratings use adjusted returns from the next session’s close through the first close on or after the checkpoint. An open row shows progress only. The headline counts all issued ratings, including precautionary Holds. The house opinion score separately excludes adjusted EPS deferrals. Ownership shows the judge’s thesis before risk checks. Entry reflects the final decision after those checks. Runs flagged for a possible distribution remain ungraded until share entitlements are reconciled.</p>
         <p>Targets use the nominal closing price at their own due date or next session. The direction test uses the frozen reference. Error divides the distance from the target by the actual price. A missing price, uncertain split basis or undated target leaves that test ungraded.</p>
         <p>Non-overlapping hits count the earliest graded call per analyst and ticker, then skip entries through its final close and repeat. Stocks can still move together. The three constant ratings show what happens if every graded row gets the same rating. Matched scores require all three analysts on one run with identical entry and exit dates. Daily archives can contain only the last house decision that day. All history includes earlier Astra versions. Repeat calls overlap, and the 5-point band is a review convention. A miss alone cannot establish its cause.</p>
       </details>
       <div className="perf-tools"><h2>Decision history <small>{filtered?.length} · Expand a date to review the call</small></h2>
         <select aria-label="Decision history filter" value={filter} onChange={e=>setFilter(e.target.value)}>
           <option value="all">All rows</option><option value="graded">Graded ratings</option><option value="spaced">Non-overlapping ratings</option><option value="miss">Rating misses</option>
-          <option value="evidence">Evidence or share basis</option><option value="review">Check rating vs target</option><option value="failed">Failed or waiting</option>
+          <option value="deferred">Needs review · EPS</option><option value="evidence">Evidence or share basis</option><option value="review">Check rating vs target</option><option value="failed">Failed or waiting</option>
         </select></div>
       <div className="perf-table" role="region" aria-label="Decision history" tabIndex={0}>
       <table><thead><tr>{['Issued · ET','Ticker','Analyst','Rating','Target','Target date','vs SPY','Rating check','Target check'].map(k=><th key={k}>{k}</th>)}</tr></thead>
@@ -169,7 +178,9 @@ function Fundamentals(){
           <td><button aria-expanded={open===k} onClick={()=>show(k===open?'':k)}>{open===k?'−':'+'} {r.day}</button></td>
           <td><Link to={'/stock/'+r.ticker}>{r.ticker}</Link></td>
           <td>{r.legacy?'House · archive':r.author==='house'?'House':r.model?.replace('gpt-','').replace('-astra',' Astra').replace('claude-opus-','Opus ') || desks[r.author]}</td>
-          <td title={r.tension?"Check the rating against the target move":undefined} className={r.tension?'perf-red perf-label':'perf-label'}>{clean(r.rating)}{r.basis_changed?' · Check revenue':''}{r.deferred?' · EPS review':''}{r.tension?' ⚑':''}</td>
+          <td title={r.tension?"Check the rating against the target move":undefined} className={r.tension?'perf-red perf-label':'perf-label'}>{r.deferred ? <strong className="perf-pending">Needs review</strong> : clean(r.rating)}{r.basis_changed?' · Check revenue':''}{r.tension?' ⚑':''}
+            {r.house_view && <small className="perf-view">{r.deferred?'EPS · Recorded Hold':'Thesis '+(r.house_view.ownership?.toLowerCase() || 'unavailable')+' · Entry '+r.house_view.entry.toLowerCase()}</small>}
+          </td>
           <td>{price(r.target)}</td><td>{r.target_day || '—'}</td>
           <td className={tone(r.excess)}>{pp(r.excess)}</td>
           <td className={'perf-label '+(r.correct===true?'perf-green':r.correct===false||r.status==='failed'?'perf-red':'')}>

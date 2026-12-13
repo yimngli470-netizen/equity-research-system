@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.decision.engine import run_decision
+from app.decision.presentation import house_view
 from app.models.decision import StockDecision
 from app.thesis.calibration import compute_calibration
 
@@ -34,6 +35,7 @@ class DecisionResponse(BaseModel):
     raw_signal: str
     raw_composite: float
     final_signal: str
+    house_view: dict[str, str | None] | None = None
     confidence: str
     risk_flags: list[RiskFlagResponse]
     reasoning: str
@@ -65,6 +67,7 @@ async def run_decision_endpoint(
         raw_signal=result.raw_signal,
         raw_composite=result.raw_composite,
         final_signal=result.final_signal,
+        house_view=house_view(result.final_signal, result.judge_leaning, result.reasoning),
         confidence=result.confidence,
         risk_flags=[
             RiskFlagResponse(**f) for f in result.risk_flags
@@ -127,6 +130,7 @@ async def get_latest_decision(ticker: str, db: AsyncSession = Depends(get_db)):
         raw_signal=decision.raw_signal,
         raw_composite=decision.raw_composite,
         final_signal=decision.final_signal,
+        house_view=house_view(decision.final_signal, decision.judge_leaning, decision.reasoning),
         confidence=decision.confidence,
         risk_flags=[RiskFlagResponse(**f) for f in decision.risk_flags],
         reasoning=decision.reasoning,
