@@ -99,6 +99,7 @@ Respond with valid JSON only, this exact schema:
       "next_quarter_net_factor": fraction or null,
       "next_quarter_basis": "basis for this quarter alone",
       "guidance_departures": {"eps": {"source_id": "G1", "passage_id": "P1", "reason": "explain the divergence if any"}},
+      "valuation_inputs": OPTIONAL object only when the House methodology section requests it, using its exact fields,
       "share_change_qoq": fraction,
       "rationale": "string — the 2-3 sentence story of this path"
     },
@@ -118,6 +119,17 @@ async def build_assumptions_context(db: AsyncSession, ticker: str, drivers: Driv
     from app.measurement.adjusted_eps import latest_issuer_eps
     eps = await latest_issuer_eps(db, ticker)
     sections = [format_drivers_for_llm(drivers), eps.context()]
+    from app.valuation_model.routes import directions, route_for
+    route = route_for(ticker)
+    if route:
+        sections.append(directions(route))
+    if route and route["profile"] == "reinvestment":
+        from app.models.financial import Financial
+        rows = (await db.scalars(select(Financial).where(Financial.ticker == ticker)
+                                .order_by(Financial.period_end_date.desc()).limit(8))).all()
+        sections.append("Reported quarters (end, revenue, operating cash, free cash after capex)\n" +
+                        json.dumps([[str(r.period_end_date), r.revenue, r.operating_cash_flow,
+                                     r.free_cash_flow] for r in rows]))
 
     stock = await db.get(Stock, ticker)
     if stock and stock.archetype:

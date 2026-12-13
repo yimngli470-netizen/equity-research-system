@@ -11,6 +11,7 @@ from decimal import Decimal, localcontext
 import math
 
 from app.valuation_model.economics import number
+from app.valuation_model.routes import projected_cash
 
 
 def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: float,
@@ -47,7 +48,7 @@ def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: fl
             raise ValueError("Share funding requires finite earnings/revenue and positive requested shares")
         if "eps" in row and number(row["eps"]) is None:
             raise ValueError("Requested forecast EPS must be finite")
-        fcf, sbc = ni * conversion, revenue * stock_comp_ratio
+        fcf, sbc = projected_cash(row, ni, conversion), revenue * stock_comp_ratio
         if not math.isfinite(fcf) or not math.isfinite(sbc):
             raise ValueError("Projected cash funding amounts must be finite")
         if fcf < 0:

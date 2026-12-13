@@ -47,6 +47,7 @@ class RunSummary(BaseModel):
 
 class RunDetail(RunSummary):
     evidence: dict
+    differences: list[str]
     reports: list[ReportDetail]
 
 

@@ -16,10 +16,13 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
         if weight == 1:
             applied = "Equity DCF only. No P/E is used to set this price."
         elif weight == 0:
-            applied = "Earnings multiple only."
+            applied = method.get("selected", "Earnings multiple only.")
         else:
             applied = "Weighted equity DCF and earnings multiple."
-        cases[name] = dict(target=price, forward_gaap_eps=round(eps, 4),
+        cases[name] = dict(dcf_target=dcf.get("price_at_horizon"), multiple_target=s.get("multiple_value"),
+                           multiple_basis=method.get("multiple_basis"), multiple_window=method.get("multiple_window"),
+                           sales_multiple=s.get("multiple_ps"), valuation_inputs=s.get("valuation_inputs"),
+                           cycle_income=s.get("cycle_income"), target=price, forward_gaap_eps=round(eps, 4),
                            implied_forward_pe=round(price / eps, 2) if eps > 0 else None,
                            upside_pct=round(100 * (price / price_at - 1), 2),
                            operating_margin=s["operating_margin"], revenue_growth=s["revenue_growth"],
@@ -35,7 +38,9 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                            dcf_cash_basis=dcf.get("cash_flow_basis"),
                            dcf_conversion_path=[f.get("cash_conversion") for f in dcf.get("cash_flows", [])
                                                 if f.get("phase") == "cash_settled_tail"])
-    return dict(forecast_id=forecast_id, price=price_at, price_date=method.get("price_date"),
+    return dict(assignment=method.get("assignment"), selected=method.get("selected"),
+                disagreement=method.get("disagreement"), explicit_reinvestment=method.get("explicit_reinvestment"),
+                warnings=method.get("warnings") or [], forecast_id=forecast_id, price=price_at, price_date=method.get("price_date"),
                 next_quarter=method.get("next_quarter"),
                 target_date=method.get("target_date"), earnings_end=method.get("earnings_end"),
                 pe_definition="Implied forward P/E is an output: scenario target divided by its own forward GAAP EPS.",

@@ -7,7 +7,7 @@ from datetime import date, datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.decision.presentation import DEFERRALS, EPS_DEFERRAL, FINANCIAL_DEFERRAL, VALUATION_DEFERRAL
+from app.decision.presentation import DEFERRALS, METHOD_DEFERRAL, EPS_DEFERRAL, FINANCIAL_DEFERRAL, VALUATION_DEFERRAL
 from app.reconciliation.audit import numeric
 from app.decision.risk_flags import RiskFlag, evaluate_risk_flags
 from app.decision.sizing import compute_position_size
@@ -120,7 +120,7 @@ def entry_support(target):
     checks = method.get("reconciliation") or {}
     approved = (checks.get("measures") or {}).get("weighted_target")
     price, quote, upside = (target.get(k) for k in ("price_target", "price_at", "upside"))
-    if (method.get("status") != "ready" or not all(numeric(n) for n in (approved, price, quote, upside))
+    if (method.get("disagreement") or method.get("status") != "ready" or not all(numeric(n) for n in (approved, price, quote, upside))
             or min(quote, price) <= 0 or price != approved
             or any(f["level"] == "block" for f in checks.get("findings", []))
             or abs(price / quote - 1 - upside) > .000051 + .0051 / quote):
@@ -170,6 +170,10 @@ def investment_view(raw, flags, judge, confidence, target):
     if not isinstance(action, dict):
         action = {}
     mechanism = str(action.get("mechanism") or "").strip()
+    if ((target or {}).get("method") or {}).get("disagreement") and not (
+            signal in ("REDUCE", "SELL") and action.get("exit_basis") == "business_impairment"
+            and action.get("verified_source") and mechanism):
+        return "HOLD", "low", METHOD_DEFERRAL
     target_ready = target and (target.get("method") or {}).get("status") == "ready"
     if signal in ("REDUCE", "SELL"):
         impairment = action.get("exit_basis") == "business_impairment" and action.get("verified_source")

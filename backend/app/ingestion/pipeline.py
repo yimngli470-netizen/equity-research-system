@@ -4,6 +4,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 
+import httpx
 from sqlalchemy import select
 
 from app.config import settings
@@ -63,6 +64,20 @@ async def _update_stock_info(ticker: str) -> None:
             logger.exception("Failed to update stock info for %s", ticker)
 
 
+async def filed_statements(db, ticker):
+    """One bounded second read for transitory failures, before the existing guarded fallback."""
+    try:
+        return await ingest_financials_edgar(db, ticker)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code not in (502, 503, 504) or "Retry-After" in exc.response.headers:
+            raise
+    except (httpx.TimeoutException, httpx.NetworkError):
+        pass
+    logger.warning("Temporary SEC connection failure for %s, retrying the statement read once", ticker)
+    await asyncio.sleep(2)
+    return await ingest_financials_edgar(db, ticker)
+
+
 async def ingest_ticker(ticker: str, *, data_only: bool = False) -> IngestionResult:
     """Run all ingestion steps for a single ticker.
 
@@ -108,7 +123,7 @@ async def ingest_ticker(ticker: str, *, data_only: bool = False) -> IngestionRes
         # source of truth; yfinance is the fallback if EDGAR is unavailable (no CIK,
         # network, etc.). Both free. See ANALYST_ROADMAP.md 0.1-0.3.
         try:
-            result.financials = await ingest_financials_edgar(db, ticker)
+            result.financials = await filed_statements(db, ticker)
         except FinancialConflict:
             raise
         except Exception as e:

@@ -1,0 +1,105 @@
+"""House-only model routing. Local ticker assignments carry no portfolio or analyst opinions."""
+from dataclasses import replace
+import json
+from pathlib import Path
+
+from .economics import number
+
+CONFIG = Path(__file__).resolve().parents[2] / "config" / "valuation-routes.private.json"
+# In order: preferred target method, challenge (also the permitted fallback if applicable).
+PROFILES = {
+    "reinvestment": ("Reinvestment DCF", "Own trailing P/E"),
+    "franchise": ("Growth-duration DCF", "Own trailing P/E"),
+    "subscription": ("Dilution-aware DCF", "Margin-matched trailing P/S"),
+    "earnings": ("Comparable forward P/E", "Equity DCF"),
+    "equipment": ("Mid-cycle P/E", "Cycle DCF"),
+    "cycle": ("Mid-cycle P/E", "Cycle DCF"),
+    "bank": ("Residual income", "Common equity and excess ROE"),
+    "fund": ("Holdings look-through", "NAV and distributions"),
+}
+CYCLE = {"cycle", "equipment"}
+
+
+def route_for(ticker):
+    if not CONFIG.exists():
+        return None
+    assignments = json.loads(CONFIG.read_text())
+    name = ticker.upper()
+    if name not in assignments:
+        return None
+    row = assignments[name]
+    if (not isinstance(row, dict) or row.get("profile") not in PROFILES or
+            not isinstance(row.get("driver"), str) or not row["driver"].strip()):
+        raise ValueError(f"Invalid house valuation assignment for {name}")
+    primary, check = PROFILES[row["profile"]]
+    return dict(version=1, profile=row["profile"], driver=row["driver"], primary=primary, check=check)
+
+
+def directions(route):
+    if not route:
+        return ""
+    profile = route["profile"]
+    base = (f"House methodology · {route['primary']}. Check against {route['check']}. "
+            f"{route['driver']} Use only supplied evidence. Never select the most favorable method.")
+    if profile in ("bank", "fund"):
+        return base + " Report missing inputs. Do not issue an industrial cash-flow valuation."
+    extra = ""
+    if profile == "reinvestment":
+        extra = (" Include operating_cash_margin and capex_margin as two arrays of THREE annual fractions "
+                 "of sales (forecast quarters 1–4, 5–8, 9–12). Use cash from operations including SBC, "
+                 "and positive cash capex, with no buyback deduction. Explain replacement vs expansion, "
+                 "the lag to utilization and incremental returns. Omit both if unsupported.")
+    if profile in CYCLE:
+        extra = (" Include sustainable_net_margin as the justified full-cycle net margin fraction on "
+                 "today's sales scale. Explain the transition and structural changes or omit if unsupported.")
+    return (base + " For EACH scenario include a valuation_inputs object with maturity_year "
+            "(integer 5–12 counting from forecast start), basis (specific evidence and rationale "
+            "for the persistence or erosion of excess growth and margins)." + extra +
+            " Omit unsupported estimates instead of guessing. Python calculates all prices.")
+
+
+def validate_inputs(route, assumptions):
+    """No hidden clamping of malformed forecasts. Omission is an explicit fallback."""
+    if not route or route["profile"] in ("bank", "fund"):
+        return
+    for case in ("bear", "base", "bull"):
+        inputs = assumptions.get(case, {}).get("valuation_inputs")
+        if inputs is None:
+            continue
+        if (not isinstance(inputs, dict) or not isinstance(inputs.get("basis"), str)
+                or not inputs["basis"].strip() or type(inputs.get("maturity_year")) is not int
+                or not 5 <= inputs["maturity_year"] <= 12):
+            raise ValueError(f"Unjustified or invalid {case} growth duration")
+        if "sustainable_net_margin" in inputs and (route["profile"] not in CYCLE or
+                not 0 < (number(inputs["sustainable_net_margin"]) or 0) <= 1):
+            raise ValueError(f"Invalid {case} mid-cycle margin")
+        keys = ("operating_cash_margin", "capex_margin")
+        if any(k in inputs for k in keys):
+            for key in keys:
+                row = inputs.get(key)
+                if (route["profile"] != "reinvestment" or not isinstance(row, list) or len(row) != 3 or
+                        not all(number(x) is not None and 0 <= x <= 1 for x in row)):
+                    raise ValueError(f"Invalid {case} cash-flow assumption for {key}")
+
+
+def duration(policy, inputs):
+    if not inputs:
+        return policy
+    return replace(policy, maturity_year=inputs["maturity_year"], rationale=inputs["basis"],
+                   source="Scenario-specific duration from the saved house forecast")
+
+
+def cash_path(quarters, inputs):
+    """Keep dated budgets on the funded ledger so both buybacks and DCF use identical dollars."""
+    if "operating_cash_margin" not in inputs:
+        return quarters
+    if len(quarters) != 12:
+        raise ValueError("The reinvestment path needs exactly 12 quarters")
+    return [dict(q, operating_cash_margin=inputs["operating_cash_margin"][i // 4],
+                 capex_margin=inputs["capex_margin"][i // 4]) for i, q in enumerate(quarters)]
+
+
+def projected_cash(row, income, conversion):
+    if "operating_cash_margin" in row:
+        return row["revenue"] * (row["operating_cash_margin"] - row["capex_margin"])
+    return income * conversion

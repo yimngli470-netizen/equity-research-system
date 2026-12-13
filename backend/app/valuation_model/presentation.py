@@ -40,7 +40,8 @@ def _current_method(method, *, as_of, forecast_as_of=None, today=None, latest_fi
 
 def _cycle_sensitivity(pt, method):
     """Reprice the saved funded paths with each final explicit year's earnings held to maturity."""
-    if not method.get("normalized_net_income"):
+    if not method.get("normalized_net_income") or any(
+            (s.get("valuation_inputs") or {}).get("sustainable_net_margin") for s in (pt.scenarios or {}).values()):
         return None
     scenarios = pt.scenarios or {}
     target_date = _date(method.get("target_date"))
@@ -73,6 +74,9 @@ def _cycle_sensitivity(pt, method):
 def price_target_payload(pt, *, today=None, latest_financial_end=None):
     method = _current_method(pt.method, as_of=pt.as_of, forecast_as_of=pt.forecast_as_of,
                              today=today, latest_financial_end=latest_financial_end)
+    if method.get("status") not in ("ready", "review_required") or any(
+            f["level"] == "block" for f in (method.get("reconciliation") or {}).get("findings", [])):
+        method.pop("disagreement", None)
     ready = method.get("status") == "ready"
     if ready:
         if any(str(adj).startswith("revenue_yoy_path ") and "adjusted to" in adj

@@ -14,6 +14,8 @@ type Score = {
 type Quarter = {day:string; filed:string; revenue?:number; eps?:number; operating?: number};
 type Call = {
   house_view?:HouseView;
+  differences?:string[];
+  outlook_12m?:{date:string; target_usd:number|null; stance:string; driver:string};
   key: string; ticker: string; day: string; issued: string; status: string; rating?: string; author: Desk;
   model?: string; rationale?: string; target?: number; target_day?: string; implied?: number; tension?: boolean;
   legacy: boolean; due?: string; entry?: string; entry_price?: number; mark?: string; mark_price?: number;
@@ -37,7 +39,7 @@ type Book = Record<Arm,Account>;
 type Paper = {verified:string|null; first:string; through:string|null; model:string; controls:{n:number; median:number; ahead:number};
   prior:Book; forward:Book; reviews:{review:string; session:string; status:string; picks:string[]; decisions?:{symbol:string;action:string;thesis:string}[]}[]};
 const keys = <T extends object,>(o:T) => Object.keys(o) as (keyof T)[];
-const price = (n?:number) => n == null ? '—' : n.toLocaleString('en-US',{style:'currency',currency:'USD'});
+const price = (n?:number|null) => n == null ? '—' : n.toLocaleString('en-US',{style:'currency',currency:'USD'});
 const pct = (n?:number|null, unit='%') => n == null ? '—' : (n*100).toFixed(1)+unit;
 const pp = (n?:number) => pct(n,' pp');
 // Historical statements do not consistently store currency. Avoid silently labeling EUR as USD.
@@ -106,7 +108,7 @@ function Explanation({r}:{r:Call}) {
     <div><strong>{r.model || desks[r.author]}</strong> · {new Date(r.issued).toLocaleString('en-US',{timeZone:'America/New_York'})} ET · {r.legacy?'Daily archive':r.key} · {r.attempts} recorded {r.attempts===1?'attempt':'attempts'}</div>
     {r.status==='published' && <>
       {r.house_view && <p><b>Ownership thesis</b> · {r.house_view.ownership || 'Unavailable'}{r.deferred && ' (provisional)'} · <b>New entry</b> · {r.house_view.entry}</p>}
-      {r.deferred && <p><b>Needs review</b> · {r.house_view?.review === 'valuation' ? 'Entry requires an approved house valuation.' : r.house_view?.review === 'financial_reconciliation' ? 'The financial calculation could not be reproduced.' : 'The adjusted EPS comparison lacked verified issuer evidence.'} The system recorded Hold as a precaution. Only the separate opinion score excludes these deferrals.</p>}
+      {r.deferred && <p><b>Needs review</b> · {r.house_view?.review === 'method_disagreement' ? 'Competing methods disagree. The reference price is conditional.' : r.house_view?.review === 'valuation' ? 'Entry requires an approved house valuation.' : r.house_view?.review === 'financial_reconciliation' ? 'The financial calculation could not be reproduced.' : 'The adjusted EPS comparison lacked verified issuer evidence.'} The system recorded Hold as a precaution. Only the separate opinion score excludes these deferrals.</p>}
       <div className="perf-review">
         <div><h4>Rating check</h4>
           <p>{r.entry?price(r.entry_price)+' on '+r.entry:'Awaiting entry'} {r.mark?' → '+price(r.mark_price)+' on '+r.mark:''}</p>
@@ -134,6 +136,8 @@ function Explanation({r}:{r:Call}) {
       {r.tension && <p className="perf-red">Check the stance against the implied price move. Timing, risk, dividends or a different quote may explain the gap.</p>}
       {r.issues?.map((v,i)=><p key={i}>{v}</p>)}
     </>}
+    {r.differences?.map(d=><p key={d} className="perf-pending">{d}</p>)}
+    {r.outlook_12m && <p><b>12-month outlook</b> · {r.outlook_12m.stance} · {price(r.outlook_12m.target_usd)} by {r.outlook_12m.date} · {r.outlook_12m.driver}</p>}
     {r.rationale && <details open={r.status==='failed'}><summary>{r.status==='failed'?'Failure receipt':'Read the original reasoning'}</summary>
       <div className="perf-prose"><Markdown source={r.rationale}/></div></details>}
   </div>;
@@ -141,17 +145,19 @@ function Explanation({r}:{r:Call}) {
 
 function Fundamentals(){
   const [months,setMonths] = useState(3);
+  const [annual,setAnnual] = useState(false);
   const [scope,setScope] = useState('all');
   const [vintage,setVintage] = useState('all');
   const [ticker,setTicker] = useState(()=>new URLSearchParams(location.search).get('ticker')?.toUpperCase()||'');
   const [filter,setFilter] = useState('all');
   const [open,show] = useState('');
-  const {data,error} = useLive<PerformanceData>('performance?'+new URLSearchParams({months:String(months),scope,vintage,ticker}));
+  const {data,error} = useLive<PerformanceData>('performance?'+new URLSearchParams({months:String(months),annual:String(annual),scope,vintage,ticker}));
   const filtered = data?.rows.filter(r=>filter==='all'||(filter==='miss'&&r.correct===false)||
-       (filter==='deferred'&&r.deferred)||(filter==='evidence'&&(r.deferred||r.distribution_review||r.basis_changed))||(filter==='spaced'&&r.spaced)||(filter==='review'&&r.tension)||(filter==='failed'&&r.status!=='published')||(filter==='graded'&&r.correct!=null));
+       (filter==='different'&&r.differences?.length)||(filter==='deferred'&&r.deferred)||(filter==='evidence'&&(r.deferred||r.distribution_review||r.basis_changed))||(filter==='spaced'&&r.spaced)||(filter==='review'&&r.tension)||(filter==='failed'&&r.status!=='published')||(filter==='graded'&&r.correct!=null));
   return <>
     <div className="perf-tools">
-      <div className="perf-range">{[3,6,12,36].map(m=><button key={m} aria-pressed={m===months} onClick={()=>setMonths(m)}>{m}m</button>)}</div>
+      <div className="perf-range">{[3,6,12,36].map(m=><button key={m} aria-pressed={!annual && m===months} onClick={()=>{setAnnual(false); setMonths(m)}}>{m}m</button>)}
+        <button aria-pressed={annual} onClick={()=>{setAnnual(true); setMonths(12)}}>12m outlooks</button></div>
       <select aria-label="Universe" value={scope} onChange={e=>setScope(e.target.value)}><option value="all">All coverage</option><option value="book">My portfolio</option></select>
       <select aria-label="History" value={vintage} onChange={e=>setVintage(e.target.value)}><option value="all">All history</option><option value="linked">Run records only</option><option value="current">Astra 6.3 cohort</option></select>
       <input aria-label="Ticker" placeholder="Ticker" maxLength={10} value={ticker} onChange={e=>setTicker(e.target.value.trim().toUpperCase())}/>
@@ -159,6 +165,7 @@ function Fundamentals(){
     </div>
     {error && <p role="alert">{error}</p>}
     {data && <>
+      {annual && <p>Same-run 12-month calls · House entry rating and 12-month target vs each analyst’s one-year outlook. This view begins with the first recorded request for a one-year outlook. Missing outlooks stay ungraded.</p>}
       <Scores summary={data.summary}/>
       <details className="perf-guide"><summary>How we score a {months}-month checkpoint</summary>
         <p>Buy needs to beat SPY by more than 5 percentage points. Reduce and Sell need to trail by more than 5. Hold covers the middle. Strong calls share their direction. Ratings use adjusted returns from the next session’s close through the first close on or after the checkpoint. An open row shows progress only. The headline counts all issued ratings, including precautionary Holds. The house opinion score separately excludes decisions deferred for missing evidence or conflicting calculations. Ownership shows the judge’s thesis before risk checks. Entry reflects the final decision after those checks. Runs flagged for a possible distribution remain ungraded until share entitlements are reconciled.</p>
@@ -168,7 +175,7 @@ function Fundamentals(){
       <div className="perf-tools"><h2>Decision history <small>{filtered?.length} · Expand a date to review the call</small></h2>
         <select aria-label="Decision history filter" value={filter} onChange={e=>setFilter(e.target.value)}>
           <option value="all">All rows</option><option value="graded">Graded ratings</option><option value="spaced">Non-overlapping ratings</option><option value="miss">Rating misses</option>
-          <option value="deferred">Needs review</option><option value="evidence">Evidence or share basis</option><option value="review">Check rating vs target</option><option value="failed">Failed or waiting</option>
+          <option value="different">Material disagreements</option><option value="deferred">Needs review</option><option value="evidence">Evidence or share basis</option><option value="review">Check rating vs target</option><option value="failed">Failed or waiting</option>
         </select></div>
       <div className="perf-table" role="region" aria-label="Decision history" tabIndex={0}>
       <table><thead><tr>{['Issued · ET','Ticker','Analyst','Rating','Target','Target date','vs SPY','Rating check','Target check'].map(k=><th key={k}>{k}</th>)}</tr></thead>
@@ -179,7 +186,8 @@ function Fundamentals(){
           <td><Link to={'/stock/'+r.ticker}>{r.ticker}</Link></td>
           <td>{r.legacy?'House · archive':r.author==='house'?'House':r.model?.replace('gpt-','').replace('-astra',' Astra').replace('claude-opus-','Opus ') || desks[r.author]}</td>
           <td title={r.tension?"Check the rating against the target move":undefined} className={r.tension?'perf-red perf-label':'perf-label'}>{r.deferred ? <strong className="perf-pending">Needs review</strong> : clean(r.rating)}{r.basis_changed?' · Check revenue':''}{r.tension?' ⚑':''}
-            {r.house_view && <small className="perf-view">{r.deferred?'EPS · Recorded Hold':'Thesis '+(r.house_view.ownership?.toLowerCase() || 'unavailable')+' · Entry '+r.house_view.entry.toLowerCase()}</small>}
+            {r.house_view && <small className="perf-view">{r.deferred?'Entry deferred':'Thesis '+(r.house_view.ownership?.toLowerCase() || 'unavailable')+' · Entry '+r.house_view.entry.toLowerCase()}</small>}
+            {!!r.differences?.length && <small className="perf-view perf-pending">Views differ</small>}
           </td>
           <td>{price(r.target)}</td><td>{r.target_day || '—'}</td>
           <td className={tone(r.excess)}>{pp(r.excess)}</td>

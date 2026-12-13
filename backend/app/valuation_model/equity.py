@@ -23,6 +23,7 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
     ``shares_now`` anchors the forecast's first quarter at its preceding actual date.
     Repurchases use a declared constant reference price, not an assumed future model price.
     """
+    from app.valuation_model.routes import projected_cash
     if any(number(v) is None for v in (conversion, rate, shares_now, terminal_roe,
                                       reference_price, stock_comp_ratio, tax_rate,
                                       policy.terminal_growth)):
@@ -51,7 +52,7 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
             raise ValueError("Missing positive projected share count")
         if operating:
             income *= 1 - tax_rate
-        reported_fcf = income * conversion
+        reported_fcf = income * conversion if operating else projected_cash(q, income, conversion)
         sbc = revenue * stock_comp_ratio
         share_change = shares - previous_shares
         repurchases = max(0., sbc - share_change * reference_price)
@@ -87,6 +88,8 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
     # Beyond the explicit share path, compensation is cash settled and shares freeze.
     # Remove the SBC add-back from the starting cash bridge before fading toward a
     # terminal payout derived from GAAP income. Do not subtract SBC again at terminal.
+    if not operating and "operating_cash_margin" in qs[0]:
+        conversion = sum(s["reported_fcf"] for s in streams[-4:]) / latest_income
     cash_settlement_conversion = conversion - sum(stock_comp[-4:]) / latest_income
     annual_incomes = []
     cycle_start = latest_income

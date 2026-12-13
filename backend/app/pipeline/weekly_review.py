@@ -95,6 +95,10 @@ async def results(db, batch, symbols):
             label = (r.get("house_view") or {}).get("label") or r["verdict"]
             status[r["author"]] = {"status": r["status"], "attempt": r["attempt"],
                                    "label": label, "targets": r["body"].get("targets", [])}
+            if r["body"].get("outlook_12m"):
+                status[r["author"]]["outlook_12m"] = r["body"]["outlook_12m"]
+        if data and data.get("differences"):
+            status["differences"] = data["differences"]
         out[symbol] = status
     return out
 

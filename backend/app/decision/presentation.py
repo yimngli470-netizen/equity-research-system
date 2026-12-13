@@ -12,7 +12,11 @@ VALUATION_DEFERRAL = (
     "Investment view (1–3 years). The ownership thesis is positive. Defer entry until a "
     "current, reviewed valuation supports the purchase price."
 )
-DEFERRALS = {EPS_DEFERRAL: "adjusted_eps", FINANCIAL_DEFERRAL: "financial_reconciliation",
+METHOD_DEFERRAL = (
+    "Investment view (1–3 years). The valuation methods disagree materially. "
+    "Use the range as a reference and defer entry until the underlying assumption is resolved."
+)
+DEFERRALS = {METHOD_DEFERRAL: "method_disagreement", EPS_DEFERRAL: "adjusted_eps", FINANCIAL_DEFERRAL: "financial_reconciliation",
              VALUATION_DEFERRAL: "valuation"}
 OWNERSHIP = {"strong_bull": "Positive", "bull": "Positive", "neutral": "Neutral",
              "bear": "Negative", "strong_bear": "Negative"}

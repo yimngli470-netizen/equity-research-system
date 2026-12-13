@@ -21,7 +21,8 @@ async def publish_decision(db, run_id, decision, target, judge):
     dated = []
     if method.get("status") == "ready" and target.get("price_target") is not None and method.get("target_date"):
         dated.append({"date": method["target_date"], "usd": target["price_target"]})
-    body = {"targets": dated, "risk_flags": decision.risk_flags,
+    body = {"targets": dated, "method_disagreement": method.get("disagreement"),
+            "selected_method": method.get("selected"), "assignment": method.get("assignment"), "risk_flags": decision.risk_flags,
             "judge_leaning": (judge or {}).get("leaning"), "valuation_day": str(decision.date), "report_markdown": decision.reasoning, "confidence": decision.confidence,
             "price_at": target.get("price_at"), "price_date": method.get("price_date"),
             "status": method.get("status", "unavailable"), "issues": method.get("issues", []),

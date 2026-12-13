@@ -118,7 +118,7 @@ def collect(proposed):
             if "error" in result:
                 raise ValueError(result["error"])
             response = result["response"]
-            answer = decode_answer(response["answer"])
+            answer = decode_answer(response["answer"], require_outlook="outlook_date" in job["prompt"])
         except (ValueError, TypeError, KeyError) as exc:
             return {**fields, "status": "failed", "verdict": None, "body": {"error": str(exc)[:700]}}
         body = {"report_markdown": answer["report_markdown"], "sources": answer["sources"],
@@ -128,6 +128,8 @@ def collect(proposed):
                 body[field] = answer[field]
         if answer["target_usd"] is not None:
             body["targets"].append({"date": job["prompt"]["target_date"], "usd": answer["target_usd"]})
+        if "outlook_date" in job["prompt"]:
+            body["outlook_12m"] = dict(answer["outlook_12m"], date=job["prompt"]["outlook_date"])
         from app.reconciliation.service import analyst_check
         body["reconciliation"] = analyst_check(body, answer["stance"], job["prompt"], fields["event_at"]).snapshot()
         return {**fields, "status": "published", "verdict": answer["stance"], "body": body}

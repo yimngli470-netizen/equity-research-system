@@ -61,7 +61,7 @@ export default function DecisionPanel({ decision }: Props) {
         {view?.review === 'valuation' && (decision.final_signal === 'BUY' || decision.final_signal === 'STRONG_BUY')
           ? 'The recorded Buy has no matching, verified valuation supporting entry today. The original call remains in Track Record.'
           : view?.review === 'adjusted_eps'
-          ? 'The judge used an adjusted EPS comparison that could not be verified against comparable issuer figures. The recorded Hold was a precaution. Resolve the comparison before acting on the thesis.'
+          ? 'The judge used an adjusted EPS comparison that could not be verified against comparable issuer figures. The system will recheck issuer figures on the next full run. No manual update is required.'
           : decision.reasoning.startsWith('Investment view') ? decision.reasoning : 'This saved decision used the earlier scoring and risk rules.'}
       </p>
       {decision.price_target && <PriceTargetBlock pt={decision.price_target} signal={decision.final_signal} />}
@@ -121,7 +121,7 @@ function ScenarioLegsTable({
           ))}
         </tr>
         <tr>
-          <th scope="row" style={{ ...label, fontWeight: 400 }}>Forward-earnings value</th>
+          <th scope="row" style={{ ...label, fontWeight: 400 }}>Multiple value</th>
           {cols.map((s) => (
             <td key={s} style={cell}>{fmt(multOf(s))}</td>
           ))}
@@ -199,14 +199,23 @@ function BasisToggle({ basis, onChange }: { basis: PtBasis; onChange: (b: PtBasi
 }
 
 function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_target']>; signal: string }) {
+  const conflict = pt.method?.disagreement;
+  const notice = conflict && <p style={{ color: 'var(--color-ink)', margin: '6px 0' }}>
+    <strong>Methods disagree · Entry deferred</strong><br/>
+    Primary base ${conflict.reference.toFixed(2)} · Full scenario range ${conflict.low.toFixed(2)}–${conflict.high.toFixed(2)}<br/>
+    {conflict.message}
+  </p>;
   const hasOperating = pt.modes?.operating?.price_target != null;
   const [selectedBasis, setBasis] = useState<PtBasis>('gaap');
   const basis = hasOperating ? selectedBasis : 'gaap';
   if (pt.price_target == null || pt.method?.status !== 'ready') return (
     <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--color-rule-soft)', fontSize: 'var(--text-small, 12px)', lineHeight: 1.6 }}>
+      {notice}
+      {pt.method?.assignment && <p>{pt.method.assignment.primary} · {pt.method.assignment.driver}</p>}
       <strong>{pt.method?.status === 'review_required' ? 'House target under review' : pt.method?.status === 'refresh_required' ? 'Valuation needs a refresh' : 'Valuation unavailable'}</strong>
       <p style={{ margin: '4px 0', color: 'var(--color-ink-2)' }}>{pt.method?.issues?.join(' ') || 'Run analysis to build dated scenarios with the current model.'}</p>
       {pt.method?.status === 'review_required' && pt.scenarios && <ScenarioLegsTable scenarios={pt.scenarios} probabilities={{}} basis="gaap" />}
+      {!notice && <p>{['bank','fund'].includes(pt.method?.assignment?.profile || '') ? 'Model coverage gap · Specialist inputs required. No manual update needed.' : pt.method?.status === 'review_required' ? 'The price stays unpublished pending a supported assessment.' : 'The next full run rechecks source data. No manual update needed.'}</p>}
       <span style={{ color: 'var(--color-ink-3)' }}>Last calculation {pt.as_of} · forecast {pt.forecast_as_of || 'unavailable'}</span>
     </div>
   );
@@ -230,7 +239,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
             color: 'var(--color-ink-3)',
           }}
         >
-          {basis === 'operating' ? 'DCF target' : 'Target'} · {pt.method.target_date || `${pt.horizon_months}mo`}
+          {basis === 'operating' ? 'DCF target' : conflict ? 'Reference only' : 'Target'} · {pt.method.target_date || `${pt.horizon_months}mo`}
         </span>
         <span
           style={{
@@ -265,6 +274,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
         {hasOperating && <BasisToggle basis={basis} onChange={setBasis} />}
       </div>
       <div className="valuation-target-analysis">
+        {notice}
         <p
           style={{
             fontSize: 'var(--text-small, 12px)',
@@ -275,8 +285,8 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
             textWrap: 'pretty' as const,
           }}
         >
-          P({probTxt}) · {pt.probabilities.source === 'judge' ? 'Judge weights' : 'Provisional weights'} · {basis === 'operating' ? 'DCF sensitivity' : pt.method?.w_dcf != null ? `Base method: ${(pt.method.w_dcf * 100).toFixed(0)}% DCF / ${(100 - pt.method.w_dcf * 100).toFixed(0)}% multiples` : ''}
-          {basis === 'gaap' && pt.method.w_dcf !== 1 && pt.method?.multiple_basis ? ` · ${pt.method.multiple_basis}` : ''}
+          P({probTxt}) · {pt.probabilities.source === 'judge' ? 'Judge weights' : 'Provisional weights'} · {basis === 'operating' ? 'DCF sensitivity' : pt.method?.selected ?? (pt.method?.w_dcf != null ? `Base method: ${(pt.method.w_dcf * 100).toFixed(0)}% DCF / ${(100 - pt.method.w_dcf * 100).toFixed(0)}% multiples` : '')}
+          {basis === 'gaap' && pt.method?.multiple_basis ? ` · ${pt.method.multiple_basis}` : ''}
           {typeof pt.wacc?.cost_of_equity === 'number' ? ` · Cost of equity ${(pt.wacc.cost_of_equity * 100).toFixed(1)}%` : ''}
           {typeof pt.wacc?.beta === 'number' ? ` (β ${(pt.wacc.beta as number).toFixed(2)})` : ''}
         </p>
@@ -284,13 +294,13 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
         {hasOperating && (
           <p style={{ fontSize: 'var(--text-micro-plus, 10.5px)', color: 'var(--color-ink-3)', margin: '6px 0 0', fontStyle: 'italic' }}>
             {basis === 'operating'
-              ? 'Operating DCF only, without the comparable-earnings blend. Uses a historical operating earnings-to-cash bridge and a 21% normalization tax; not company-reported non-GAAP EPS.'
+              ? 'Operating DCF sensitivity. Uses a historical operating earnings-to-cash bridge and a 21% normalization tax; not company-reported non-GAAP EPS.'
               : 'GAAP earnings basis. Scenario targets value the cash flows and earnings remaining at the future target date.'}
           </p>
         )}
         <p style={{ fontSize: 'var(--text-caption, 11px)', color: 'var(--color-ink-3)', margin: '8px 0' }}>
           Forecast {pt.forecast_as_of}
-          {basis === 'gaap' && Object.values(pt.scenarios || {}).some((s) => s.multiple != null) && <> · Multiple earnings window {pt.method.earnings_start} to {pt.method.earnings_end}</>}
+          {basis === 'gaap' && Object.values(pt.scenarios || {}).some((s) => s.multiple != null) && <> · Forward EPS window {pt.method.earnings_start} to {pt.method.earnings_end}</>}
         </p>
         {shownUpside != null && shownUpside < -.2 && ['BUY', 'STRONG_BUY'].includes(signal) && (
           <p style={{ fontSize: 'var(--text-small, 12px)', color: 'var(--color-warn-fg)', margin: '8px 0' }}>
@@ -325,7 +335,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
             Stock compensation: {(pt.method.share_funding.stock_comp_ratio * 100).toFixed(1)}% of revenue · {pt.method.share_funding.source} · {pt.method.share_funding.start} to {pt.method.share_funding.end}.
             {' '}Buybacks needed to reach the modeled share count reduce distributable cash flow, priced at a constant ${pt.method.share_funding.reference_price.toFixed(2)} per share. {pt.method.share_funding.assumption}
           </p>}
-          <p>{pt.method.period_note} Growth-duration and multiple adjustments are declared assumptions, not calibrated forecasts. The DCF assumes zero net borrowing and uses historical cash conversion; financing and repurchase funding need review.</p>
+          <p>{pt.method.period_note} Growth-duration and multiple adjustments are declared assumptions, not calibrated forecasts. The DCF assumes zero net borrowing and uses {pt.method.explicit_reinvestment ? 'projected operating cash and capex budgets' : 'historical cash conversion'}.</p>
         </details>
       </div>
     </div>

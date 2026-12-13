@@ -1,0 +1,118 @@
+diff --git a/backend/app/portfolio/research.py b/backend/app/portfolio/research.py
+index 0968296..1c05296 100644
+--- a/backend/app/portfolio/research.py
++++ b/backend/app/portfolio/research.py
+@@ -86,7 +86,22 @@ async def company_research(db):
+                             for i, (price, due) in enumerate(zip(astra["targets"], astra["horizons"], strict=True), 1)]
+
+-    statuses = await author_statuses(db, [r.id for r in latest_runs])
++    from app.assessments.differences import differences
++    from app.models.accountability import ResearchEvidence
++    ids = [r.id for r in latest_runs]
++    grouped = {key: [] for key in ids}
++    quotes = {}
++    records = await db.execute(select(AssessmentReport, ResearchEvidence.payload["prior_daily_close"])
++        .join(run, run.id == AssessmentReport.run_id)
++        .join(ResearchEvidence, ResearchEvidence.id == run.evidence_id)
++        .where(run.id.in_(ids)))
++    for r, reference in records:
++        quotes[r.run_id] = (reference or {}).get("price")
++        grouped[r.run_id].append(dict(author=r.author, attempt=r.attempt, status=r.status,
++            verdict=r.verdict, body=r.body, house_view=house_view(r.verdict, r.body.get("judge_leaning"),
++                r.body.get("report_markdown")) if r.author == "house" else None))
++    statuses = await author_statuses(db, ids)
+     for r in latest_runs:
+-        rows[r.ticker].update(status=statuses[r.id], latest_request=r.as_of)
++        rows[r.ticker].update(status=statuses[r.id], latest_request=r.as_of,
++                              differences=differences(grouped[r.id], quotes.get(r.id)))
+
+     # Prefer the most recent request that published for each author. A newer pending or
+@@ -94,13 +109,17 @@ async def company_research(db):
+     report = AssessmentReport
+     publications = await db.execute(select(run.ticker, run.as_of, report.author, report.verdict,
+-                                           report.body["targets"].label("targets"))
++                                           report.body["targets"].label("targets"), report.body["outlook_12m"])
+         .join(report, report.run_id == run.id)
+         .where(run.origin != "archived_vintage", report.author.in_(("opus", "astra")), report.status == "published")
+         .distinct(run.ticker, report.author)
+         .order_by(run.ticker, report.author, run.event_at.desc(), run.id.desc(), report.attempt.desc()))
+-    for ticker, day, author, verdict, curve in publications:
++    for ticker, day, author, verdict, curve, near in publications:
+         target = curve[0] if curve else {}
+         published = estimate(36, day, usd=target.get("usd"), due=target.get("date"), label=verdict)
+-        rows[ticker][author] = [e for e in rows[ticker][author] if e["months"] != 36] + [published]
++        existing = [e for e in rows[ticker][author] if e["months"] != 36]
++        if near:
++            existing = [e for e in existing if e["months"] != 12]
++            existing.append(estimate(12, day, usd=near["target_usd"], due=near["date"], label=near["stance"]))
++        rows[ticker][author] = sorted(existing + [published], key=lambda e: e["months"])
+
+     return sorted(rows.values(), key=lambda row: row["latest_request"].toordinal() if row["latest_request"] else 0,
+diff --git a/frontend/src/api/client.ts b/frontend/src/api/client.ts
+index d773cd9..bbcbb33 100644
+--- a/frontend/src/api/client.ts
++++ b/frontend/src/api/client.ts
+@@ -133,4 +133,5 @@ export interface ResearchEstimate {
+
+ export interface CompanyResearchRow {
++  differences?: string[];
+   ticker: string;
+   name: string | null;
+diff --git a/frontend/src/components/detail/AssessmentHistory.tsx b/frontend/src/components/detail/AssessmentHistory.tsx
+index c726f30..a360d25 100644
+--- a/frontend/src/components/detail/AssessmentHistory.tsx
++++ b/frontend/src/components/detail/AssessmentHistory.tsx
+@@ -29,6 +29,7 @@ function ReportRow({ run, report }: { run: AssessmentRunDetail; report: Report }
+     <summary>
+       <strong>{names[report.author]}</strong>
+-      <span>{report.status === 'failed' ? 'Attempt failed' : report.house_view?.label ?? report.verdict ?? 'No explicit rating'}</span>
+-      {last && <span>{usd.format(last.usd)} by {last.date}</span>}
++      <span>{b.outlook_12m && '3y · '}{report.status === 'failed' ? 'Attempt failed' : report.house_view?.label ?? report.verdict ?? 'No explicit rating'}</span>
++      {b.outlook_12m && <span>12m · {b.outlook_12m.stance}{b.outlook_12m.target_usd != null && ' · '+usd.format(b.outlook_12m.target_usd)}</span>}
++      {last && <span>{b.outlook_12m && '3y · '}{usd.format(last.usd)} by {last.date}</span>}
+     </summary>
+     <small>{when(report.event_at)}{report.model && ' · ' + report.model}</small>
+@@ -37,5 +38,6 @@ function ReportRow({ run, report }: { run: AssessmentRunDetail; report: Report }
+       ? 'No web tool calls recorded' : b.web_tool_calls + ' web tool calls recorded'}</small>}
+     {report.house_view && <p>Ownership thesis · {report.house_view.ownership ?? 'Unavailable'}{report.house_view.review && ' (provisional)'} · New entry · {report.house_view.entry}</p>}
+-    {report.house_view?.review && <p>{report.house_view.review === 'valuation' ? 'The positive ownership thesis is awaiting an approved valuation before entry.' : report.house_view.review === 'financial_reconciliation' ? 'The system deferred action because it could not reproduce the forecast or valuation.' : 'The system recorded Hold while the adjusted EPS comparison awaited verification.'}</p>}
++    {b.outlook_12m && <p><strong>Outlook to {b.outlook_12m.date}</strong> · {b.outlook_12m.driver}</p>}
++    {report.house_view?.review && <p>{report.house_view.review === 'method_disagreement' ? 'The range is conditional on resolving the valuation disagreement.' : report.house_view.review === 'valuation' ? 'The positive ownership thesis is awaiting an approved valuation before entry.' : report.house_view.review === 'financial_reconciliation' ? 'The system deferred action because it could not reproduce the forecast or valuation.' : 'The system recorded Hold while the adjusted EPS comparison awaited verification.'}</p>}
+     {b.report_markdown && <Markdown source={b.report_markdown} />}
+     {!independent.includes(report.author) && b.sources && b.sources.length > 0 && <details><summary>Research sources ({b.sources.length})</summary>
+@@ -44,5 +46,5 @@ function ReportRow({ run, report }: { run: AssessmentRunDetail; report: Report }
+       {opinion.valuation && <p>{opinion.valuation}</p>}
+       {opinion.revisit && <p><strong>What would change the view</strong><br />{opinion.revisit}</p>}</>}
+-    {b.targets && <p>Target prices: {b.targets.map(t => t.date + ' · ' + usd.format(t.usd)).join(' / ')}</p>}
++    {!!b.targets?.length && <p>{b.outlook_12m ? 'Three-year target · ' : 'Targets · '}{b.targets.map(t => t.date + ' · ' + usd.format(t.usd)).join(' / ')}</p>}
+     {cases && Object.entries(cases).map(([name, c]) => c.premise && <details key={name}>
+       <summary>{name[0].toUpperCase() + name.slice(1)} case</summary><p>{c.premise}</p>
+@@ -124,4 +126,5 @@ function History({ ticker, onReports }: { ticker: string; onReports: (reports: R
+     {runError ? <p>Run details could not load. <button onClick={() => setRetry(v => v + 1)}>Retry</button></p>
+       : run?.id === id && run ? <>
++        {run.differences?.map(d => <p key={d}><strong>{d.split(' · ')[0]}</strong>{d.includes(' · ') && ' · ' + d.split(' · ').slice(1).join(' · ')}</p>)}
+         {independent.map(author => {
+           const reports = run.reports.filter(r => r.author === author);
+diff --git a/frontend/src/components/detail/CompanyResearch.tsx b/frontend/src/components/detail/CompanyResearch.tsx
+index 8cf091c..b85ff36 100644
+--- a/frontend/src/components/detail/CompanyResearch.tsx
++++ b/frontend/src/components/detail/CompanyResearch.tsx
+@@ -11,5 +11,5 @@ function Estimate({ values, months, status }: {
+ }) {
+   const value = months ? values.find(v => v.months === months) : values.at(-1);
+-  const latestStatus = (!months || months === 36) && (status === 'pending' || status === 'failed');
++  const latestStatus = (!months || months === 36 || months === 12) && (status === 'pending' || status === 'failed');
+   return <td>
+     {value ? <>
+@@ -69,8 +69,10 @@ export default function CompanyResearch({ holdingsKey }: { holdingsKey: string }
+         </tr></thead><tbody>{rows.map(row => <tr key={row.ticker}>
+           <th scope="row">{row.name ? <Link to={`/stock/${row.ticker}`} title={row.name}>{row.ticker}</Link> : row.ticker}
++            {row.differences?.filter(d => !months || d.startsWith(months+'-month') || (months === 12 && d.startsWith('Base DCF'))).map(d =>
++              <small key={d}><Link to={'/stock/'+row.ticker} title={d}>{d.split(' · ')[0].startsWith('Base DCF') ? 'Methods disagree' : d.split(' · ')[0]}</Link></small>)}
+             {row.detailed_release && <small><Link to="/portfolio/alphabet">Filings report</Link></small>}
+           </th>
+           <td>{row.rating ? <><strong>{row.rating.label}</strong>
+-            {row.rating.house_view && <small>{row.rating.house_view.review === 'valuation' ? 'Valuation pending' : row.rating.house_view.review === 'financial_reconciliation' ? 'Verify calculations' : row.rating.house_view.review ? 'Verify adjusted EPS' : 'Thesis ' + (row.rating.house_view.ownership?.toLowerCase() ?? 'unavailable')} · Entry {row.rating.house_view.entry.toLowerCase()}</small>}
++            {row.rating.house_view && <small>{row.rating.house_view.review === 'method_disagreement' ? 'Conditional valuation' : row.rating.house_view.review === 'valuation' ? 'Valuation pending' : row.rating.house_view.review === 'financial_reconciliation' ? 'Calculation deferred' : row.rating.house_view.review ? 'EPS verification pending' : 'Thesis ' + (row.rating.house_view.ownership?.toLowerCase() ?? 'unavailable')} · Entry {row.rating.house_view.entry.toLowerCase()}</small>}
+             <small>
+             {row.rating.months ? horizon(row.rating.months) : row.rating.source} · {row.rating.as_of}

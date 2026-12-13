@@ -211,7 +211,10 @@ HOW TO SET CONVICTION — do this in ORDER, do not skip steps:
      Before assigning probabilities, review each actual unweighted house target, its percentage
      upside/downside and implied forward GAAP P/E (target divided by EPS in the year AFTER the
      target date; null when earnings are nonpositive). These are target prices, not today's fair
-     values. Read valuation_method for EACH case. When DCF weight is one, the implied P/E is
+     values. Follow the assigned house methodology. Check the primary and challenger
+     separately. A material conflict means deferred entry. Explain the decisive business
+     assumption and one observable resolution trigger. Do not average competing methods.
+     Read valuation_method for EACH case. When DCF weight is one, the implied P/E is
      entirely an output of discounted cash flows. Explain disagreement using cash generation,
      discounting, growth or dilution. Never describe that ratio as an input, terminal P/E or
      applied peer multiple. Label any alternative multiple as your own sensitivity.

@@ -16,7 +16,11 @@ starting point. Distinguish facts from assumptions and form your own view. Expla
 case, what the price implies, key uncertainties and what would change your mind. Cite the actual
 public sources you used. Identify any material data-access limits. Write a standalone report for an
 investor. Give your own rating and, if defensible, your estimated nominal USD per-share price at the
-specified three-year horizon (otherwise null)."""
+specified three-year horizon (otherwise null). Also give a separate 12-month outlook using this
+same investigation. Independently value that date. Do not interpolate the three-year price.
+Give a 12-month rating, a nominal USD per-share target if defensible, and one concise sentence
+identifying the decisive assumption, observable catalyst or risk and why the horizons may differ.
+Keep the three-year report and its scenario arithmetic separate from the one-year field."""
 FIELDS = {
     "stance": {"type": "string", "enum": STANCES},
     "report_markdown": {"type": "string"},
@@ -28,28 +32,34 @@ MEASURES = {
     "quote_date": {"type": ["string", "null"]},
     "required_return_pct": {"type": ["number", "null"]},
 }
-SCHEMA = {"type": "object", "properties": {**FIELDS, **MEASURES},
-          "required": list(FIELDS) + list(MEASURES), "additionalProperties": False}
+OUTLOOK = {
+    "stance": FIELDS["stance"], "target_usd": FIELDS["target_usd"],
+    "driver": {"type": "string"},
+}
+FIELDS_V2 = {**FIELDS, "outlook_12m": {"type": "object", "properties": OUTLOOK,
+             "required": list(OUTLOOK), "additionalProperties": False}}
+SCHEMA = {"type": "object", "properties": {**FIELDS_V2, **MEASURES},
+          "required": list(FIELDS_V2) + list(MEASURES), "additionalProperties": False}
 
 
 def make_request(run, author, facts, opus_model):
+    from app.forecast.model import _add_months
     day = run.as_of
-    try:
-        horizon = day.replace(year=day.year + 3)
-    except ValueError:  # Leap day.
-        horizon = date(day.year + 3, 2, 28)
+    horizon = _add_months(day, 36)
     return {"kind": "independent-web-v1", "run_id": run.id, "author": author,
             "model": INDEPENDENT_MODEL if author == "astra" else opus_model, "effort": "high",
             "schema": SCHEMA, "prompt": {"assignment": QUESTION, "as_of": str(day),
-            "target_date": str(horizon), "starting_facts": facts,
+            "target_date": str(horizon), "outlook_date": str(_add_months(day, 12)), "starting_facts": facts,
             "output": "Return one JSON object with stance, report_markdown, target_usd, sources (public URLs), "
                       "quote_usd and quote_date (USD reference used in your analysis and its YYYY-MM-DD date), "
                       "and required_return_pct (your own annual hurdle in percentage points if used). "
+                      "Top-level stance and target_usd are for target_date (36 months). Include "
+                      "outlook_12m as a nested object with stance, target_usd and driver (text) for outlook_date. "
                       "Use null for any inapplicable or unknown measurement. "
                       "Allowed stances: " + ", ".join(STANCES) + "."}}
 
 
-def decode_answer(raw):
+def decode_answer(raw, *, require_outlook=False):
     appendix = ""
     if isinstance(raw, str):
         raw = raw.strip()
@@ -74,7 +84,10 @@ def decode_answer(raw):
             raw = json.loads(raw)
     # The subscription CLI can attach the source list after the fenced JSON
     # or within report_markdown. Never infer citations from ordinary prose.
-    if (isinstance(raw, dict) and set(raw) - set(MEASURES) == set(FIELDS) - {"sources"}
+    if isinstance(raw, dict):
+        raw = dict(raw)
+    fields = FIELDS_V2 if require_outlook or isinstance(raw, dict) and "outlook_12m" in raw else FIELDS
+    if (isinstance(raw, dict) and set(raw) - set(MEASURES) == set(fields) - {"sources"}
             and isinstance(raw.get("report_markdown"), str)):
         section = re.compile(r"(?im)^(?:\*\*|#{1,6}\s*)?Sources\b[^\n]*")
         for part in (appendix, raw["report_markdown"]):
@@ -85,13 +98,21 @@ def decode_answer(raw):
                 if links:
                     raw = {**raw, "sources": list(dict.fromkeys(links))}
                     break
-    if not isinstance(raw, dict) or set(raw) - set(MEASURES) != set(FIELDS) or raw["stance"] not in STANCES:
+    if not isinstance(raw, dict) or set(raw) - set(MEASURES) != set(fields) or raw["stance"] not in STANCES:
         raise ValueError("Missing investment report fields or unknown stance")
     if not isinstance(raw["report_markdown"], str) or not raw["report_markdown"].strip():
         raise ValueError("Empty investment report")
     target = raw["target_usd"]
     if target is not None and (type(target) not in {int, float} or not math.isfinite(target) or target < 0):
         raise ValueError("Invalid three-year target")
+    if fields is FIELDS_V2:
+        near = raw["outlook_12m"]
+        if (not isinstance(near, dict) or set(near) != set(OUTLOOK) or near["stance"] not in STANCES
+                or not isinstance(near["driver"], str) or not near["driver"].strip()):
+            raise ValueError("Missing or invalid 12-month outlook")
+        price = near["target_usd"]
+        if price is not None and (type(price) not in (int, float) or not math.isfinite(price) or price < 0):
+            raise ValueError("Invalid 12-month target")
     if not isinstance(raw["sources"], list) or not all(isinstance(url, str) and
             urlsplit(url).scheme in {"https", "http"} and urlsplit(url).hostname for url in raw["sources"]):
         raise ValueError("Source list must contain public web URLs")

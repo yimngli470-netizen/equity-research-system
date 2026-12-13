@@ -140,14 +140,16 @@ async def event_scores(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/performance")
-async def scorecard(months: int = Query(3), scope: Literal["all", "book"] = "all",
+async def scorecard(months: int = Query(3), annual: bool = False, scope: Literal["all", "book"] = "all",
                     ticker: str = Query("", max_length=10), vintage: Literal["all", "linked", "current"] = "all",
                     db: AsyncSession = Depends(get_db)):
     from fastapi import HTTPException
     from app.assessments.performance import performance
     if months not in (3, 6, 12, 36):
         raise HTTPException(422, "Choose a 3, 6, 12 or 36 month checkpoint")
-    return await performance(db, months, scope, ticker, vintage)
+    if annual and months != 12:
+        raise HTTPException(422, "Annual outlooks require a 12-month checkpoint")
+    return await performance(db, months, scope, ticker, vintage, annual=annual)
 
 
 @router.get("/paper")

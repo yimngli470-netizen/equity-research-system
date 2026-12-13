@@ -31,6 +31,7 @@ export function newRequestId(): string {
 }
 
 export interface AssessmentBody {
+  outlook_12m?: { date: string; target_usd: number|null; stance: string; driver: string };
   report_markdown?: string;
   sources?: string[];
   web_tool_calls?: number;
@@ -43,6 +44,7 @@ export interface AssessmentBody {
 }
 
 export interface AssessmentRunDetail extends AssessmentRunSummary {
+  differences?: string[];
   evidence: Record<string, unknown>;
   reports: (AssessmentReportSummary & { body: AssessmentBody })[];
 }
@@ -137,7 +139,7 @@ export interface RiskFlag {
 export interface HouseView {
   ownership: 'Positive' | 'Neutral' | 'Negative' | null;
   entry: 'Eligible' | 'Wait' | 'Deferred' | 'Avoid';
-  review: 'adjusted_eps' | 'financial_reconciliation' | 'valuation' | null;
+  review: 'adjusted_eps' | 'financial_reconciliation' | 'method_disagreement' | 'valuation' | null;
   label: string;
 }
 
@@ -279,6 +281,10 @@ export interface PriceTargetInfo {
     issues?: string[];
     warnings?: string[];
     target_date?: string;
+    selected?: string;
+    assignment?: {primary:string; check:string; driver:string; profile:string};
+    disagreement?: {message:string; low:number; high:number; reference:number};
+    explicit_reinvestment?:boolean;
     earnings_start?: string;
     earnings_end?: string;
     price_date?: string;

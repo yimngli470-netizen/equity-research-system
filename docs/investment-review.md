@@ -12,7 +12,8 @@ Opening either view reads saved data and makes no analyst calls.
 2. Expand a row to see the original rationale, dated target, quoted price and required
    return where supplied. An analyst may use a newer price than the shared reference.
    Check the target date before comparing models. The standard house valuation is a
-   one-year estimate, while the independent research question spans three years.
+   one-year estimate. Independent reports retain their original three-year call.
+   New requests also ask for a separate one-year opinion and its decisive assumption.
 3. Check **Evidence or share basis** first. A missing price estimate is different from
    zero upside. Some issued Holds reflect a verification failure. Check whether the
    business thesis, entry timing or a data check drove the decision.
@@ -50,6 +51,75 @@ and Track Record rows. The dashboard and stock page consume it directly. Install
 that also have the optional Company Research and Assessment History pages can use the
 [page adapters](house-view-optional-pages.patch). These changes are already applied
 on the local research installation. The main checkout works independently of them.
+
+## Compare like horizons
+
+**12m** measures performance a year after an original call. **12m outlooks** selects
+the independent one-year ratings and dated prices from the same research runs as
+the house decisions. The house rating remains its entry decision. A single request
+to each independent analyst asks both questions. The analyst can withhold a target.
+The annual comparison starts with the first recorded request for a one-year outlook,
+including failed requests. Earlier reports stay in regular history. The API query
+is `/api/track-record/performance?months=12&annual=true`.
+
+Use **Material disagreements** in Track Record or read the weekly coordinator output.
+A comparison requires published calls from one run with dates at most seven days
+apart. The flag appears for opposing buy and reduce/sell calls, a higher price at
+least 35% above the lower one, or estimates on opposite sides of the reference
+close by at least 10% each. These are review thresholds chosen for visibility.
+Analysts work independently. Their disputes cannot change the house decision.
+
+For a material difference between the two base house calculations, inspect the
+selected reference, the lowest and highest scenario prices across both methods,
+and the company-specific assumption. The interval shows sensitivities and carries
+no statistical confidence level. New exposure is deferred. A verified impairment
+of the business can still support an exit. The judge can weight reviewed cases
+within a method. The methods themselves are never averaged in new calculations.
+
+## Set house methods privately
+
+The backend reads the ignored file `backend/config/valuation-routes.private.json`
+from the running installation. Each entry specifies a supported profile and the
+question to resolve for that company. A fictional example follows.
+
+```json
+{
+  "EXAMPLE": {
+    "profile": "reinvestment",
+    "driver": "Test revenue per unit of new capacity, utilization and the replacement budget."
+  }
+}
+```
+
+| Profile | Preferred model | Check |
+| --- | --- | --- |
+| reinvestment | DCF with operating cash and capex budgets | Own trailing P/E |
+| franchise | DCF with an explicit growth duration | Own trailing P/E |
+| subscription | DCF with funded shares and dilution | Own trailing P/S at comparable operating margins |
+| earnings | Comparable forward P/E | Equity DCF |
+| cycle, equipment | Mid-cycle earnings and P/E | Cycle DCF |
+| bank, fund | Residual income or holdings look-through | Unpriced until specialist models and verified inputs are available |
+
+New names without an assignment use the general economic policy. Changing an
+assignment changes the forecast cache key. The original research history stays
+intact. Historical multiples need at least eight post-filing samples spanning 700
+days, with the newest within 180 days. Reconstructed accounting history may reflect
+restatements. An unsupported multiple cannot determine the target. A valid cash-flow
+method can then price all three scenarios. An incomplete reinvestment budget falls
+back to documented historical conversion when supported. Cash-funded share
+repurchases use the same budget as the valuation.
+
+On a temporary SEC connection failure, the pipeline retries the statement read once.
+A conflict in the financials stops that path. The next full run checks the sources
+again. For a persistent extraction problem or missing model, review the dated
+source and fix the importer or model with regression tests. For a business
+disagreement, test an alternative assumption separately before changing the
+private instructions for a future run. No website edits are needed.
+
+The [optional page adapters](outlook-optional-pages.patch) extend installations
+that already have the Company Research and Assessment History pages and earlier
+house-view adapters. The local installation includes these changes. Keep private
+assignments, holdings and research evidence outside version control.
 
 ## Interpret the rates
 
@@ -191,7 +261,7 @@ all eleven subsequent quarterly projections to reproduce exactly. It creates no
 new investment call, target or graded result.
 
 The Python checks replay archived assumptions, projected earnings, share counts,
-funded forward EPS, cash flows, valuation blends and judge-reviewed weights. A
+funded forward EPS, cash flows, selected valuations, legacy blends and judge-reviewed weights. A
 supplemental daily ledger must match the saved scenarios, price and review packet.
 The checks cover identifiable next-quarter guidance in saved passages only.
 Independent reports are checked against saved responses. The weighted-price

@@ -152,7 +152,7 @@ def summarize(rows):
     return summary
 
 
-def row_for(run, p, author, facts, now):
+def row_for(run, p, author, facts, now, *, annual=False):
     body = p.body if p else {}
     quote = facts.get("prior_daily_close") or {}
     target = next(iter(body.get("targets") or []), {})
@@ -168,8 +168,15 @@ def row_for(run, p, author, facts, now):
     view = (house_view(p.verdict, body.get("judge_leaning"), body.get("report_markdown"))
             if author == "house" and status == "published" else None)
     use_house = author == "house" and body.get("price_date") and body.get("price_at")
+    near = body.get("outlook_12m") if author != "house" else None
+    rating = p.verdict if p else None
+    if annual and author != "house":
+        if not near and status == "published":
+            status = "no 12m outlook"
+        rating = (near or {}).get("stance")
+        target = {"usd": (near or {}).get("target_usd"), "date": (near or {}).get("date")}
     return dict(key=run.id, ticker=run.ticker, legacy=False, author=author, day=published,
-        issued=event, status=status, rating=p.verdict if p else None, model=p.model if p else None,
+        issued=event, status=status, rating=rating, outlook_12m=near, model=p.model if p else None,
         target=target.get("usd") if positive(target.get("usd")) else None, target_day=day_of(target.get("date")),
         reference=body["price_at"] if use_house else quote.get("price"),
         analyst_quote=body.get("quote_usd"), analyst_quote_day=day_of(body.get("quote_date")),
@@ -181,7 +188,7 @@ def row_for(run, p, author, facts, now):
         original_revenue=first.get("revenue"), original_eps=first.get("eps"))
 
 
-async def performance(db, months=3, scope="all", ticker="", vintage="all"):
+async def performance(db, months=3, scope="all", ticker="", vintage="all", *, annual=False):
     now = datetime.now(timezone.utc)
     local = now.astimezone(NY)
     cutoff = local.date() if local.hour >= 16 else local.date() - timedelta(days=1)
@@ -203,18 +210,36 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all"):
             reports[p.author] = p
             if p.author == "house" and p.status == "published":
                 captured.add((run.ticker, day_of(p.body.get("valuation_day")) or p.event_at.astimezone(timezone.utc).date()))
+    # The original question had no annual field. A failed request counts once
+    # the saved question asks for an outlook, even if neither analyst succeeded.
+    annual_runs = set()
+    if annual and groups:
+        annual_runs = set(await db.scalars(select(AssessmentReport.run_id)
+            .join(ResearchEvidence, ResearchEvidence.id == AssessmentReport.evidence_id)
+            .where(AssessmentReport.run_id.in_(groups.keys()), AssessmentReport.author.in_(("opus", "astra")),
+                   AssessmentReport.event_at <= now,
+                   ResearchEvidence.payload["request"]["prompt"]["outlook_date"].as_string().is_not(None))))
+    from app.assessments.differences import differences
     for run, facts, reports in groups.values():
+        if annual and run.id not in annual_runs and not any(
+                r.body.get("outlook_12m") for r in reports.values()):
+            continue
+        notices = differences([{"attempt": r.attempt, "author": r.author, "status": r.status,
+            "verdict": r.verdict, "body": r.body, "house_view": house_view(r.verdict, r.body.get("judge_leaning"),
+                r.body.get("report_markdown")) if r.author == "house" else None}
+            for r in reports.values()], (facts.get("prior_daily_close") or {}).get("price"))
         needs_review = distribution_review(reports)
         for author in AUTHORS:
             p = reports.get(author)
             # Old independent-only releases never requested a linked house publication.
             if not p and author == "house" and run.as_of < date(2026, 12, 11):
                 continue
-            row = row_for(run, p, author, facts, now)
+            row = row_for(run, p, author, facts, now, annual=annual)
+            row["differences"] = [d for d in notices if not annual or not d.startswith("36-month")]
             if needs_review:
                 row["distribution_review"] = True
             rows.append(row)
-    if vintage == "all":
+    if vintage == "all" and not annual:
         old = await db.execute(select(StockDecision, PriceTarget).outerjoin(PriceTarget,
             (StockDecision.ticker == PriceTarget.ticker) & (StockDecision.date == PriceTarget.as_of))
             .where(StockDecision.created_at <= now))

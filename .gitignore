@@ -42,3 +42,4 @@ reports/
 /backend/config/research/paper/
 /backend/config/research/independent/receipts/
 /backend/config/research/portfolio-audit/
+/backend/config/valuation-routes.private.json

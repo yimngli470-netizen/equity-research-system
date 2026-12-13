@@ -117,6 +117,20 @@ async def house_checks(db, run, facts, verdict, body, judge, value, *, replay=Fa
 def analyst_check(body, verdict, prompt, event_at):
     audit = Audit()
     try:
+        if "outlook_date" in prompt:
+            from app.forecast.model import _add_months
+            near = body.get("outlook_12m") or {}
+            if (not iso(prompt.get("as_of")) or near.get("date") != prompt["outlook_date"]
+                    or iso(near.get("date")) != _add_months(iso(prompt["as_of"]), 12)
+                    or iso(prompt.get("target_date")) != _add_months(iso(prompt["as_of"]), 36)):
+                audit.add("block", "outlook_date", "Analyst horizon differs from the requested date.")
+            price, quote = near.get("target_usd"), body.get("quote_usd")
+            if price is not None and quote and quote > 0:
+                move = price / quote - 1
+                audit.measures["outlook_12m_price_change_pct"] = round(100 * move, 3)
+                if ((near.get("stance") in ("Strong Buy", "Buy") and move < 0) or
+                        (near.get("stance") in ("Strong Sell", "Sell") and move > 0)):
+                    audit.add("review", "outlook_stance", "12-month rating and price direction differ. Check the stated driver.")
         independent(audit, body, verdict, prompt.get("target_date"), event_at.astimezone(NY).date(),
                     prompt.get("starting_facts") or {})
     except (ArithmeticError, ValueError, TypeError, KeyError, AttributeError, IndexError):
@@ -130,14 +144,16 @@ def verify_receipt(audit, report, request, receipt):
     if request.get("author") != report.author or request.get("model") != report.model:
         audit.add("block", "analyst_identity", "Published analyst or model differs from the original request.")
     try:
-        answer = decode_answer(receipt["response"]["answer"])
+        prompt = request.get("prompt") or {}
+        answer = decode_answer(receipt["response"]["answer"], require_outlook="outlook_date" in prompt)
     except (KeyError, ValueError, TypeError, AttributeError):
         audit.add("gap", "receipt", "Unable to decode the original analyst response.")
         return
     body = report.body
     targets = [] if answer["target_usd"] is None else [answer["target_usd"]]
     fields = ("quote_usd", "quote_date", "required_return_pct", "report_markdown")
-    if (report.verdict != answer["stance"] or [t.get("usd") for t in body.get("targets", [])] != targets
+    near = dict(answer["outlook_12m"], date=prompt["outlook_date"]) if "outlook_date" in prompt else None
+    if (body.get("outlook_12m") != near or report.verdict != answer["stance"] or [t.get("usd") for t in body.get("targets", [])] != targets
             or any(body.get(k) != answer.get(k) for k in fields)):
         audit.add("block", "receipt", "Published report differs from the original analyst response.")
     else:

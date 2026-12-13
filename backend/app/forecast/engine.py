@@ -32,6 +32,7 @@ async def _fingerprint(db: AsyncSession, ticker: str) -> dict:
     from app.agents import fingerprints as fp
     stock = await db.get(Stock, ticker)
     from app.measurement.adjusted_eps import latest_issuer_eps
+    from app.valuation_model.routes import directions, route_for
     markers = {
         "adjusted_eps": (await latest_issuer_eps(db, ticker)).marker(),
         "archetype": stock.archetype if stock else None,
@@ -43,6 +44,9 @@ async def _fingerprint(db: AsyncSession, ticker: str) -> dict:
         "compiler": COMPILER_VERSION,
         "quarter_policy": BRIDGE_VERSION,
     }
+    instruction = directions(route_for(ticker))
+    if instruction:
+        markers["house_method"] = instruction
     guidance = await guidance_marker(db, ticker)
     if guidance:
         markers["release_guidance"] = guidance
@@ -129,6 +133,8 @@ async def ensure_forecast(db: AsyncSession, ticker: str, mode: str = "smart") ->
     else:
         raw = await assumptions_mod.generate_assumptions(db, ticker, drivers)
     scenarios_raw = raw.get("scenarios") or {}
+    from app.valuation_model.routes import route_for, validate_inputs
+    validate_inputs(route_for(ticker), scenarios_raw)
     for name in ("base", "bull", "bear"):
         scenario = scenarios_raw.get(name) or {}
         if not all(isinstance(scenario.get(k), list) and len(scenario[k]) == HORIZON

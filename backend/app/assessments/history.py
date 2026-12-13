@@ -123,12 +123,16 @@ async def read_run(db, ticker, key):
         return None
     rows = await db.scalars(select(AssessmentReport).where(AssessmentReport.run_id == key)
                             .order_by(AssessmentReport.event_at, AssessmentReport.id))
-    return {**run_info(run), "evidence": (await db.get(ResearchEvidence, run.evidence_id)).payload,
+    from app.assessments.differences import differences
+    result = {**run_info(run), "evidence": (await db.get(ResearchEvidence, run.evidence_id)).payload,
             "reports": [{**report_info(r), "body": r.body,
                          "house_view": house_view(r.verdict, r.body.get("judge_leaning"),
                                                   r.body.get("report_markdown"))
                          if r.author == "house" and r.status == "published" else None}
                         for r in rows]}
+    reference = (result["evidence"].get("prior_daily_close") or {}).get("price")
+    result["differences"] = differences(result["reports"], reference) if run.origin != "archived_vintage" else []
+    return result
 
 
 async def author_statuses(db, run_ids):

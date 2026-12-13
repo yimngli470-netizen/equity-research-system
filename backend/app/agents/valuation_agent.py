@@ -4,6 +4,7 @@ import logging
 import json
 import hashlib
 from app.valuation_model.economics import MODEL_VERSION
+from app.valuation_model.routes import route_for
 from datetime import date
 
 from sqlalchemy import select
@@ -90,6 +91,7 @@ class ValuationAgent(BaseAgent):
         peer_marker = hashlib.sha256(json.dumps([(p.ticker, str(p.as_of), p.projections) for p in peers], sort_keys=True).encode()).hexdigest()[:16]
         return {
             "valuation_model": MODEL_VERSION,
+            "house_assignment": route_for(ticker),
             "peer_forecasts": peer_marker,
             "financials": await fp.financial_marker(db, ticker),
             "statement_values": await fp.statement_values(db, ticker),
@@ -212,6 +214,8 @@ Use ONLY the supplied evidence. The DETERMINISTIC VALUATION block owns all numer
 price targets, discount rates and probabilities. Do not run your own mental DCF or invent a
 replacement target. Numeric output fields are populated by code after your response.
 
+Follow method.assignment when present. Explain its driver and any fallback or disagreement.
+The primary method prices the scenarios. Never average competing valuation methods.
 Explain whether this company's growth duration, operating margin path, reinvestment/cash conversion,
 dilution and risk justify the chosen method. Companies sharing an archetype can have different
 economics. Small market cap by itself earns no premium. Cyclicals use normalized earning power;

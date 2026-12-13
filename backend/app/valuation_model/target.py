@@ -1,7 +1,7 @@
 """Dated, company-conditioned scenario valuation. All prices come from deterministic math.
 
-Present DCF value and a future share-price target are separate quantities. The multiple leg
-uses earnings for the twelve months AFTER the target date, never an unspecified provider EPS.
+Present DCF and future targets have separate dates. A selected method prices all three
+scenarios. Legacy "blended" stores the selected price for compatibility with dated reports.
 """
 from dataclasses import replace
 from datetime import date, timedelta
@@ -26,6 +26,9 @@ from app.valuation_model.equity import equity_dcf
 from app.valuation_model.funding import funded_share_path
 from app.valuation_model.wacc import build_wacc
 from app.valuation_model.review import scenario_packet, check_review
+from app.valuation_model.routes import CYCLE, route_for, validate_inputs, duration, cash_path
+from app.valuation_model.history import historical_anchor
+from app.assessments.differences import disagreement
 
 logger = logging.getLogger(__name__)
 HORIZON_MONTHS = 12
@@ -42,6 +45,7 @@ def scenario_summary(scenarios: dict | None) -> dict:
         "dcf_operating": (s.get("dcf_operating") or {}).get("price_at_horizon"),
         "multiple_operating": None, "blended_operating": s.get("blended_operating"),
         "eps_at_horizon": s.get("eps_at_horizon"), "multiple_pe": s.get("multiple_pe"),
+        **({"multiple_ps": s.get("multiple_ps")} if s.get("multiple_type") == "P/S" else {}),
         "w_dcf": s.get("w_dcf"), "revenue_growth": s.get("revenue_growth"),
         "operating_margin": s.get("operating_margin"),
     } for name, s in (scenarios or {}).items() if isinstance(s, dict)}
@@ -260,8 +264,10 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                            .order_by(Valuation.date.desc()).limit(1))).scalar_one_or_none()
     fins = list((await db.execute(select(Financial).where(Financial.ticker == ticker, Financial.period_end_date <= at)
                                  .order_by(Financial.period_end_date.desc()).limit(24))).scalars())
+    assignment = route_for(ticker)
+    profile = assignment["profile"] if assignment else None
     probs, prob_source = scenario_probabilities(judge_report)
-    method = {"version": MODEL_VERSION, "status": "unavailable", "issues": [], "warnings": [],
+    method = {"version": MODEL_VERSION, "assignment": assignment, "status": "unavailable", "issues": [], "warnings": [],
         "target_date": target_date.isoformat(), "earnings_start": target_date.isoformat(), "earnings_end": end.isoformat(),
         "earnings_basis": "GAAP", "price_date": px.date.isoformat() if px else None,
         "street_as_of": val.date.isoformat() if val else None,
@@ -279,6 +285,10 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         from app.forecast.issuer_guidance import guidance_marker, check_forecast_period
         if not stock:
             raise ValueError("No company record available for this ticker.")
+        if profile == "fund":
+            raise ValueError("Fund look-through requires dated holdings, NAV, FX and distributions. Company valuation disabled.")
+        if profile == "bank":
+            raise ValueError("Residual income requires verified common book value, capital distributions and loss provisions. Company FCF disabled.")
         await check_forecast_period(db, ticker)
         if not f:
             # The forecast step can correctly skip an issuer. Explain why before suggesting a rerun.
@@ -305,10 +315,19 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             raise ValueError("Missing filed share count or financial history.")
         debt = next((r.total_debt for r in fins if r.total_debt is not None), 0)
         cap = px.close * shares
+        raw = (f.assumptions or {}).get("scenarios") or {}
+        validate_inputs(assignment, raw)
+        inputs = {n: (raw.get(n) or {}).get("valuation_inputs") or {} for n in ("base", "bear", "bull")} if assignment else {}
+        reinvest = profile == "reinvestment" and all("operating_cash_margin" in x for x in inputs.values())
+        if profile == "reinvestment" and not reinvest:
+            method["warnings"].append("Incomplete three-case reinvestment budget. Historical cash conversion fallback.")
+        method["explicit_reinvestment"] = reinvest
         conv, conv_meta = cash_conversion(fins)
         opconv, op_meta = cash_conversion(fins, operating=True)
         method.update(fcf_conversion=conv, cash_conversion=conv_meta, operating_cash_conversion=op_meta)
-        if conv is None:
+        if reinvest:
+            opconv = None
+        elif conv is None:
             raise ValueError(conv_meta["reason"])
         compensation_rows = fins[:8]
         sbc_ratio = _stock_comp_ratio(compensation_rows)
@@ -320,15 +339,26 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         e = forecast_economics(stock, f.projections.get("base") or {}, at, cap, debt)
         if e is None:
             raise ValueError("Forecast must cover the next 24 months with complete revenue and earnings data.")
-        policy = select_policy(e)
+        if profile in CYCLE:
+            e = replace(e, archetype="cyclical-commodity")
+        policy = duration(select_policy(e), inputs.get("base"))
         method.update(policy=policy.to_dict(), terminal_growth=policy.terminal_growth,
                       w_dcf=policy.dcf_weight, growth=e.revenue_growth, operating_margin=e.operating_margin)
-        ne = await compute_normalized_earnings(db, ticker, archetype=stock.archetype)
-        cyclical = stock.archetype == "cyclical-commodity"
+        cyclical = profile in CYCLE if assignment else stock.archetype == "cyclical-commodity"
+        ne = await compute_normalized_earnings(db, ticker, archetype="cyclical-commodity" if cyclical else stock.archetype)
         normalized_income = ne.normalized_net_income if cyclical and ne else None
         if cyclical and (not normalized_income or normalized_income <= 0):
             raise ValueError("Cyclical valuation requires positive normalized earning power.")
-        if cyclical:
+        own = profile in ("subscription", "franchise", "reinvestment")
+        sales = profile == "subscription"
+        if own or profile in CYCLE:
+            anchor = await historical_anchor(db, ticker, fins, at, sales=sales, cycle=cyclical,
+                margin=ne.midcycle_net_margin if cyclical else e.operating_margin)
+            pe = anchor["multiple"]
+            method["multiple_basis"] = anchor["source"]
+            if cyclical:
+                method.update(earnings_basis="normalized mid-cycle", normalized_net_income=normalized_income)
+        elif cyclical:
             pe = await _through_cycle_pe(db, ticker, at)
             anchor = {"pe": pe, "source": "own market-cap / filed TTM NI, quarter-sampled over at least two years"}
             method["earnings_basis"] = "normalized mid-cycle"
@@ -339,7 +369,14 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             method["multiple_basis"] = "GAAP EPS for 12 months after target date × economically matched peer P/E"
         method["comparable_anchor"] = anchor
         if pe is None:
-            method["warnings"].append(anchor.get("reason", "Insufficient through-cycle multiple history; DCF only"))
+            method["warnings"].append(anchor.get("reason") or "Insufficient through-cycle multiple history. DCF only.")
+        cycle_paths = profile in CYCLE and all("sustainable_net_margin" in x for x in inputs.values())
+        if profile in CYCLE and not cycle_paths:
+            method["warnings"].append("Using historical cycle margins. Incomplete evidence for a structural shift.")
+        if own:
+            method["multiple_window"] = f"{_add_months(target_date, -12)} to {target_date}"
+        if assignment and not all(inputs.values()):
+            method["warnings"].append("Growth duration falls back to the forecast growth policy where missing.")
         if val and (at - val.date).days > 30:
             method["warnings"].append("Street target snapshot is more than 30 days old; compare its date before drawing conclusions.")
         discount = await build_wacc(db, ticker, cap, debt)
@@ -347,8 +384,19 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         scenarios, funded_projections, funding_notes = {}, {}, []
         for name in ("base", "bull", "bear"):
             proj = f.projections.get(name) or {}
-            qs, funding_adjustments = funded_share_path(proj.get("quarters") or [], shares,
-                conversion=conv, reference_price=px.close, stock_comp_ratio=sbc_ratio)
+            terms = inputs.get(name) or {}
+            quarters = proj.get("quarters") or []
+            case_conv = conv
+            if reinvest:
+                quarters = cash_path(quarters, terms)
+                year_income = sum(q["net_income"] for q in quarters[-4:])
+                year_cash = sum(q["revenue"] * (q["operating_cash_margin"] - q["capex_margin"]) for q in quarters[-4:])
+                if year_income <= 0 or year_cash <= 0:
+                    raise ValueError("Reinvestment requires a positive final-year cash and earnings base.")
+                case_conv = year_cash / year_income
+            case_income = ne.ttm_revenue * terms["sustainable_net_margin"] if cycle_paths else normalized_income
+            qs, funding_adjustments = funded_share_path(quarters, shares,
+                conversion=case_conv, reference_price=px.close, stock_comp_ratio=sbc_ratio)
             funded_projections[name] = qs
             method["share_funding"]["adjustments_by_scenario"][name] = funding_adjustments
             if funding_adjustments:
@@ -358,28 +406,36 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             economics = forecast_economics(stock, proj, at, cap, debt)
             if eps is None or economics is None:
                 raise ValueError(f"{name} forecast does not cover the target-date earnings window through {end}.")
-            sp = select_policy(economics)
-            dcf = equity_dcf(qs, conv, discount.cost_of_equity, sp, at, target_date, shares,
-                             normalized_income=normalized_income, reference_price=px.close, stock_comp_ratio=sbc_ratio)
+            if profile in CYCLE:
+                economics = replace(economics, archetype="cyclical-commodity")
+            sp = duration(select_policy(economics), terms)
+            dcf = equity_dcf(qs, case_conv, discount.cost_of_equity, sp, at, target_date, shares,
+                             normalized_income=case_income, reference_price=px.close, stock_comp_ratio=sbc_ratio)
             mult_pe, factor = None, None
-            if pe is not None and eps > 0 and sp.dcf_weight < 1:
-                mult_pe, factor = (pe, 1.) if cyclical else adjusted_multiple(pe, economics, anchor["revenue_growth"], anchor["operating_margin"])
-            mult_eps = normalized_income * (1 + sp.terminal_growth) ** (horizon_months / 12) / dcf["target_shares"] if cyclical else eps
+            if cyclical:
+                mult_eps = case_income * (1 + sp.terminal_growth) ** (horizon_months / 12) / dcf["target_shares"]
+            elif own:
+                total = window_total(qs, _add_months(target_date, -12), target_date, "revenue" if sales else "net_income")
+                mult_eps = total / dcf["target_shares"] if total is not None else None
+            else:
+                mult_eps = eps
+            if pe is not None and mult_eps is not None and mult_eps > 0 and sp.dcf_weight < 1:
+                mult_pe, factor = (pe, 1.) if (cyclical or own) else adjusted_multiple(
+                    pe, economics, anchor["revenue_growth"], anchor["operating_margin"])
             multiple = mult_eps * mult_pe if mult_pe is not None else None
-            weight = sp.dcf_weight if multiple is not None else 1.
-            blended = weight * dcf["price_at_horizon"] + (1 - weight) * multiple if multiple is not None else dcf["price_at_horizon"]
             op = None
             if opconv is not None:
                 try:
                     op = equity_dcf(qs, opconv, discount.cost_of_equity, sp, at, target_date, shares,
-                                    operating=True, normalized_income=normalized_income,
+                                    operating=True, normalized_income=case_income,
                                     reference_price=px.close, stock_comp_ratio=sbc_ratio)
                 except ValueError as exc:
                     method["warnings"].append(f"{name.capitalize()} operating sensitivity unavailable: {exc}")
             scenarios[name] = {"dcf": dcf, "dcf_operating": op,
-                "multiple_value": round(multiple, 2) if multiple is not None else None, "multiple_pe": mult_pe,
-                "multiple_adjustment": factor, "eps_at_horizon": eps, "multiple_eps": mult_eps,
-                "w_dcf": weight, "blended": round(blended, 2),
+                "multiple_value": round(multiple, 2) if multiple is not None else None,
+                "multiple_pe": None if sales else mult_pe, "multiple_ps": mult_pe if sales else None,
+                "multiple_type": "P/S" if sales else "P/E", "multiple_adjustment": factor, "eps_at_horizon": eps, "multiple_eps": None if sales else mult_eps, "sales_per_share": mult_eps if sales else None,
+                "valuation_inputs": terms, "cycle_income": case_income,
                 "blended_operating": op["price_at_horizon"] if op else None,
                 "revenue_growth": economics.revenue_growth, "operating_margin": economics.operating_margin,
                 "policy": sp.to_dict(), "forecast_adjustments": proj.get("adjustments", []),
@@ -387,6 +443,28 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         if funding_notes:
             method["warnings"].append("Cash-limited buybacks increase ending shares versus the requested path ("
                 + ", ".join(funding_notes) + "). EPS and both valuation legs include this additional dilution.")
+        complete = all(s["multiple_value"] is not None for s in scenarios.values())
+        prefer_multiple = cyclical or profile == "earnings"
+        use_multiple = prefer_multiple and complete
+        if use_multiple:
+            selected = (assignment or {}).get("primary", "Mid-cycle P/E")
+        elif cyclical:
+            selected = "Cycle DCF"
+        elif profile == "reinvestment" and not reinvest:
+            selected = "Historical conversion DCF"
+        elif assignment and not prefer_multiple:
+            selected = assignment["primary"]
+        else:
+            selected = "Equity DCF"
+        method["selected"] = selected
+        if prefer_multiple and not complete:
+            method["warnings"].append("The primary multiple could not price all three cases. Using DCF for all three.")
+        method["target_basis"] = selected
+        for case in scenarios.values():
+            case["w_dcf"] = 0. if use_multiple else 1.
+            case["policy"]["dcf_weight"] = case["w_dcf"]
+            case["blended"] = case["multiple_value"] if use_multiple else case["dcf"]["price_at_horizon"]
+        method["policy"]["dcf_weight"] = scenarios["base"]["w_dcf"]
         def weighted(key, mode=None):
             return sum(probs[n] * (s[mode][key] if mode else s[key]) for n, s in scenarios.items())
         fv, pt = weighted("fair_value_per_share", "dcf"), weighted("blended")
@@ -398,14 +476,20 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         method["w_dcf"] = scenarios["base"]["w_dcf"]
         base_dcf = scenarios["base"]["dcf"]["price_at_horizon"]
         base_multiple = scenarios["base"]["multiple_value"]
-        if base_multiple is not None and base_dcf > 0 and abs(base_multiple / base_dcf - 1) > .35:
-            method["warnings"].append(f"The base methods disagree materially: DCF ${base_dcf:.0f}, comparable earnings ${base_multiple:.0f}. Review growth duration, cash conversion and the peer multiple before relying on the blended target.")
+        if disagreement(base_dcf, base_multiple, px.close):
+            prices = [value for s in scenarios.values() for value in
+                      (s["multiple_value"], s["dcf"]["price_at_horizon"]) if value is not None]
+            driver = (assignment or {}).get("driver", "Check growth duration, capital spending and the multiple.")
+            message = (f"Base DCF ${base_dcf:,.2f} vs {'P/S' if sales else 'P/E'} ${base_multiple:,.2f}. "
+                       f"Entry deferred. {driver}")
+            method["disagreement"] = dict(message=message, low=min(prices), high=max(prices),
+                reference=scenarios["base"]["blended"], dcf=base_dcf, multiple=base_multiple)
         if scenarios["bear"]["blended"] > scenarios["base"]["blended"] or scenarios["bull"]["blended"] < scenarios["base"]["blended"]:
             method["warnings"].append("Scenario prices cross: review the growth, cash conversion, and dilution assumptions before relying on the range.")
         rates = [discount.cost_of_equity + d for d in (-.01, 0, .01)]
         growths = [policy.terminal_growth + d for d in (-.005, 0, .005)]
-        grid = [[equity_dcf(funded_projections["base"], conv, r, replace(policy, terminal_growth=g),
-                at, target_date, shares, normalized_income=normalized_income, reference_price=px.close, stock_comp_ratio=sbc_ratio)["fair_value_per_share"]
+        grid = [[equity_dcf(funded_projections["base"], scenarios["base"]["dcf"]["fcf_conversion"], r, replace(policy, terminal_growth=g),
+                at, target_date, shares, normalized_income=scenarios["base"]["cycle_income"], reference_price=px.close, stock_comp_ratio=sbc_ratio)["fair_value_per_share"]
                 if r > g else None for g in growths] for r in rates]
         values.update(fair_value=round(fv, 2), price_target=round(pt, 2), upside=round(pt / px.close - 1, 4),
                       scenarios=scenarios, modes=modes, sensitivity={"discount_basis": "cost_of_equity", "rates": rates, "terminal_growths": growths, "grid": grid})

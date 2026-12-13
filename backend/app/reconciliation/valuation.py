@@ -25,6 +25,15 @@ def cash_flows(audit, scenarios, at, due):
             except (ValueError, ArithmeticError, TypeError, KeyError, AttributeError) as exc:
                 audit.add("block", "earnings_window", f"Cannot verify {name} funded earnings ({exc}).")
         eps, pe = case.get("multiple_eps"), case.get("multiple_pe")
+        if case.get("multiple_type") == "P/S" and case.get("multiple_value") is not None:
+            ps = case.get("multiple_ps")
+            sales = window_total(funded or [], _add_months(due, -12), due, "revenue")
+            shares = (case.get("dcf") or {}).get("target_shares")
+            if not numeric(ps) or not numeric(sales) or not numeric(shares) or shares <= 0:
+                audit.add("block", "sales_basis", "Cannot reproduce sales or share basis.")
+            else:
+                audit.compare("sales_per_share", name + " sales basis", case.get("sales_per_share"), sales / shares, .00001)
+                audit.compare("sales_leg", name + " sales multiple", case["multiple_value"], round(ps * sales / shares, 2), .005)
         if numeric(pe) and numeric(eps):
             audit.compare("multiple", name + " multiple leg", case.get("multiple_value"), round(eps * pe, 2), .005)
         for key in ("dcf", "dcf_operating"):
@@ -47,7 +56,14 @@ def cash_flows(audit, scenarios, at, due):
                     if row["phase"] == "explicit":
                         quarter = case["funded_quarters"][i]
                         income = quarter["net_income"] if key == "dcf" else quarter["operating_income"] * .79
-                        cash = income * dcf["fcf_conversion"] - row["repurchase_cash"]
+                        if key == "dcf" and "operating_cash_margin" in quarter:
+                            terms = case["valuation_inputs"]
+                            for k in ("operating_cash_margin", "capex_margin"):
+                                audit.compare("cash_budget", f"{name} {k}", quarter[k], terms[k][i // 4], 1e-9)
+                            cash = quarter["revenue"] * (terms["operating_cash_margin"][i // 4] -
+                                                         terms["capex_margin"][i // 4]) - row["repurchase_cash"]
+                        else:
+                            cash = income * dcf["fcf_conversion"] - row["repurchase_cash"]
                         audit.compare("dcf_cash", label + " available cash", row["value"], cash, .01)
                         audit.compare("dcf_shares", label + " shares", row["shares"], quarter["shares"], .01)
                     per_share = cash / row["shares"]
@@ -85,6 +101,8 @@ def pricing(audit, value, judge):
             w = case["w_dcf"]
             if not numeric(w) or not 0 <= w <= 1:
                 raise ValueError("invalid DCF weight")
+            if method.get("selected") and w not in (0, 1):
+                audit.add("block", "method_mix", "Selected valuation cannot average competing methods.")
             blend = w * case["dcf"] + (1 - w) * (case["multiple"] if w < 1 else 0)
             audit.compare("blend", name + " price", case["blended"], round(blend, 2), .011)
             eps = case["eps_at_horizon"]
@@ -96,6 +114,19 @@ def pricing(audit, value, judge):
             shown = packet["cases"][name]
             if shown["target"] != case["blended"] or shown["implied_forward_pe"] != case["implied_forward_pe"]:
                 audit.add("block", "case_review", f"{name} target or P/E differs from the packet the judge received.")
+        if method.get("selected"):
+            from app.assessments.differences import disagreement
+            base = cases["base"]
+            if any(method.get(k) != packet.get(k) for k in ("assignment", "selected", "disagreement")):
+                audit.add("block", "method_review", "The assigned method or disagreement changed after review.")
+            if disagreement(base["dcf"], base.get("multiple"), value.get("price_at")) != bool(method.get("disagreement")):
+                audit.add("block", "method_spread", "The base-case method disagreement was not reproduced.")
+            if len({c["w_dcf"] for c in cases.values()}) != 1:
+                audit.add("block", "method_switch", "All scenarios must use the same primary method.")
+            for name, case in cases.items():
+                if (packet["cases"][name].get("multiple_target") != case["multiple"]
+                        or packet["cases"][name].get("dcf_target") != case["dcf"]):
+                    audit.add("block", "method_legs", "A competing method changed after review.")
         audit.measures["priced_cases"] = len(cases)
         if not cases["bear"]["blended"] <= cases["base"]["blended"] <= cases["bull"]["blended"]:
             audit.add("review", "case_order", "Scenario prices cross. Inspect margins, dilution and cash conversion.")

@@ -17,7 +17,9 @@ def coverage(facts, value, judge):
     quote = value.get("price_at")
     challenge = (judge.get("scenario_review") or {}).get("status") == "challenged"
     data = dict(quote=quote, status=status, category="unavailable", reason=text[:240])
-    if status == "ready" and numeric(value.get("price_target")):
+    if method.get("disagreement") and status == "ready":
+        data.update(category="method disagreement", reason=method["disagreement"]["message"])
+    elif status == "ready" and numeric(value.get("price_target")):
         data.update(category="approved", reason="Reviewed and priced.")
     elif challenge and status == "review_required" and text.startswith("Judge challenged"):
         data.update(category="challenged", reason="The judge declined to assign probabilities.")
