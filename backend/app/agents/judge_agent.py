@@ -202,7 +202,13 @@ HOW TO SET CONVICTION — do this in ORDER, do not skip steps:
        0.20-0.35  a CORE (high-severity) bear point is CONCEDED, or the bull case structurally fails
      Conviction is your confidence in the CALL regardless of direction (a high-conviction `bear` is
      as valid as a high-conviction `bull`). If a case is marked unavailable, drop one band.
-  4. Before assigning probabilities, review each actual unweighted house target, its percentage
+  4. Check next_quarter in the packet. Distinguish initial and applied GAAP EPS and the
+     normalized conversion for later quarters. For each metric in next_quarter.departures,
+     assess its mechanism independently in guidance_exceptions. Challenge unexplained
+     departures. A range entirely below the
+     current price can be valid. Identify a specific unsupported input or mechanism when
+     challenging the range. Never reject a range solely because you prefer a different verdict.
+     Before assigning probabilities, review each actual unweighted house target, its percentage
      upside/downside and implied forward GAAP P/E (target divided by EPS in the year AFTER the
      target date; null when earnings are nonpositive). These are target prices, not today's fair
      values. Read valuation_method for EACH case. When DCF weight is one, the implied P/E is
@@ -216,8 +222,9 @@ HOW TO SET CONVICTION — do this in ORDER, do not skip steps:
      Explain what must be true for each price AND multiple to be plausible. Consider
      structural bias shared by all three. Resolve any mismatch with your independent business
      judgment explicitly in the synthesis. A longer horizon alone does not resolve a contradiction.
-     Only accept when the priced range and resulting weighted target are defensible. If your thesis
-     falls outside the range or the method is inappropriate, choose challenged and omit weights.
+     Only accept when the priced range and resulting weighted target are defensible. If you
+     disagree, test whether your initial view should change. If a documented input or method
+     problem remains material, choose challenged, identify the evidence and omit weights.
      If the packet has no cases, choose unavailable and omit weights. Never count debate arguments
      to obtain probabilities. Accepted weights are judgmental and must sum to one.
 
@@ -242,6 +249,7 @@ Respond with valid JSON only, this exact schema:
   "total_bear_points": 0,            // integer: how many bear points there were
   "conviction": 0.0-1.0,            // pick from the band above that matches your unresolved count
   "scenario_review": {"status": "accepted | challenged | unavailable",
+     "guidance_exceptions": {"eps": "why the cited departure is or is not credible, one entry per departed metric, {} if none"},
      "cases": {"bear": {"target": exact supplied number, "implied_forward_pe": exact supplied number or null,
                         "reason": "operating and valuation conditions and plausibility"},
                "base": {same fields}, "bull": {same fields}}, "reconciliation": "explain how the weighted return at this horizon fits the verdict, or why these prices cannot express your thesis"},

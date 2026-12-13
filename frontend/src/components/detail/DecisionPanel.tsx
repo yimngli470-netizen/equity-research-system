@@ -58,7 +58,9 @@ export default function DecisionPanel({ decision }: Props) {
           maxWidth: '70ch',
         }}
       >
-        {view?.review === 'adjusted_eps'
+        {view?.review === 'valuation' && (decision.final_signal === 'BUY' || decision.final_signal === 'STRONG_BUY')
+          ? 'The recorded Buy has no matching, verified valuation supporting entry today. The original call remains in Track Record.'
+          : view?.review === 'adjusted_eps'
           ? 'The judge used an adjusted EPS comparison that could not be verified against comparable issuer figures. The recorded Hold was a precaution. Resolve the comparison before acting on the thesis.'
           : decision.reasoning.startsWith('Investment view') ? decision.reasoning : 'This saved decision used the earlier scoring and risk rules.'}
       </p>

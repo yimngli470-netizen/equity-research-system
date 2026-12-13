@@ -106,7 +106,7 @@ function Explanation({r}:{r:Call}) {
     <div><strong>{r.model || desks[r.author]}</strong> · {new Date(r.issued).toLocaleString('en-US',{timeZone:'America/New_York'})} ET · {r.legacy?'Daily archive':r.key} · {r.attempts} recorded {r.attempts===1?'attempt':'attempts'}</div>
     {r.status==='published' && <>
       {r.house_view && <p><b>Ownership thesis</b> · {r.house_view.ownership || 'Unavailable'}{r.deferred && ' (provisional)'} · <b>New entry</b> · {r.house_view.entry}</p>}
-      {r.deferred && <p><b>Needs review</b> · {r.house_view?.review === 'financial_reconciliation' ? 'The financial calculation could not be reproduced.' : 'The adjusted EPS comparison lacked verified issuer evidence.'} The system recorded Hold as a precaution. Only the separate opinion score excludes these deferrals.</p>}
+      {r.deferred && <p><b>Needs review</b> · {r.house_view?.review === 'valuation' ? 'Entry requires an approved house valuation.' : r.house_view?.review === 'financial_reconciliation' ? 'The financial calculation could not be reproduced.' : 'The adjusted EPS comparison lacked verified issuer evidence.'} The system recorded Hold as a precaution. Only the separate opinion score excludes these deferrals.</p>}
       <div className="perf-review">
         <div><h4>Rating check</h4>
           <p>{r.entry?price(r.entry_price)+' on '+r.entry:'Awaiting entry'} {r.mark?' → '+price(r.mark_price)+' on '+r.mark:''}</p>

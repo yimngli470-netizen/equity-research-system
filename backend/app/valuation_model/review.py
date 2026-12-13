@@ -36,6 +36,7 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                            dcf_conversion_path=[f.get("cash_conversion") for f in dcf.get("cash_flows", [])
                                                 if f.get("phase") == "cash_settled_tail"])
     return dict(forecast_id=forecast_id, price=price_at, price_date=method.get("price_date"),
+                next_quarter=method.get("next_quarter"),
                 target_date=method.get("target_date"), earnings_end=method.get("earnings_end"),
                 pe_definition="Implied forward P/E is an output: scenario target divided by its own forward GAAP EPS.",
                 cases=cases,
@@ -46,6 +47,9 @@ def check_review(report, packet):
     """Keep the qualitative judgment. Admit weights only for three reviewed, reconciled cases."""
     if set(packet["cases"]) != set(CASES):
         return "A complete set of scenario targets is unavailable."
+    bridge = packet.get("next_quarter") or {}
+    if bridge.get("unresolved"):
+        return "Unexplained next-quarter differences from issuer guidance for " + ", ".join(bridge["unresolved"]) + "."
     review = report.get("scenario_review")
     if not isinstance(review, dict):
         return "Scenario review missing."
@@ -64,6 +68,11 @@ def check_review(report, packet):
         return "The judge did not reconcile the range with its verdict."
     if review.get("status") != "accepted":
         return "Judge challenged the scenario range. " + explanation
+    explanations = review.get("guidance_exceptions")
+    for key in bridge.get("departures") or {}:
+        if (not isinstance(explanations, dict) or not isinstance(explanations.get(key), str)
+                or not explanations[key].strip()):
+            return f"The judge has not explained the intentional departure from {key} guidance."
     weights = report.get("scenario_probabilities")
     if (not isinstance(weights, dict) or set(weights) != set(CASES)
             or any(number(w) is None or not 0 <= w <= 1 for w in weights.values())

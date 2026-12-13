@@ -30,7 +30,11 @@ def ranges(text, expected):
             section = section[:other.start()]
         for match in _RANGE.finditer(section):
             prefix = section[:match.start()]
-            if re.search(r"(?i)\b(?:non[- ]?gaap|adjusted|subscription|organic|segment|net|remaining|services|product|constant.currency|prior|year.ago|unit)\s*$", prefix):
+            # A compact GAAP-first table can put the second column heading
+            # immediately before the shared row label. Require two numeric bands.
+            paired = (re.search(r"(?i)(?<!non-)(?<!non )\bGAAP\s+Non[- ]GAAP\s*$", prefix)
+                      and re.match(r"\s*\$[\d,.]+\s*(?:to|–|-|±)\s*\$[\d,.]+", section[match.end():], re.I))
+            if not paired and re.search(r"(?i)\b(?:non[- ]?gaap|adjusted|subscription|organic|segment|net|remaining|services|product|constant.currency|prior|year.ago|unit)\s*$", prefix):
                 continue
             name, v, u, op, w, unit, percent = match.groups()
             key = {"operating income": "operating_income", "revenue": "revenue",

@@ -341,7 +341,11 @@ def test_one_investment_rating_uses_thesis_and_price_without_double_counting_mom
     weak_price = RiskFlag("major", "sharp_decline_3m", "momentum", "Recent price declined")
     expensive = RiskFlag("critical", "ai_overvalued", "valuation", "Rich valuation")
     assert investment_view("BUY", [weak_price], {"leaning": "neutral"}, "high", None)[0] == "HOLD"
-    assert investment_view("BUY", [weak_price], {"leaning": "bull"}, "high", None)[0] == "BUY"
+    # Moderate price weakness alone is allowed only when the valuation supports entry.
+    assert investment_view("BUY", [weak_price], {"leaning": "bull"}, "high", None)[0] == "HOLD"
+    certified = {"method": {"status": "ready", "reconciliation": {"measures": {"weighted_target": 125}}},
+                 "price_at": 100, "price_target": 125, "upside": .25}
+    assert investment_view("BUY", [weak_price], {"leaning": "bull"}, "high", certified)[0] == "BUY"
     assert investment_view("BUY", [expensive, weak_price], {"leaning": "bull"}, "high", None)[0] == "HOLD"
     target = {"method": {"status": "ready"}, "upside": -.3}
     assert investment_view("BUY", [], {"leaning": "bull"}, "high", target)[0] == "HOLD"

@@ -2,6 +2,7 @@
 from datetime import date
 from app.forecast.model import HORIZON, ScenarioPath, _add_months
 from .audit import CASES, iso, numeric
+from app.forecast.near_term import VERSION as BRIDGE_VERSION, quarter_bridge
 from .guidance import compare_guidance
 
 
@@ -33,12 +34,23 @@ def anchors(audit, history, statements, cutoff):
             audit.add("review", "stale_anchors", f"The forecast starts after {last} but statements cover {max(rows)}.")
 
 
-def _case(audit, name, case, raw, inputs, initial_shares):
+def _case(audit, name, case, raw, inputs, initial_shares, guidance):
     drivers = inputs["drivers"][-4:]
     end = date.fromisoformat(drivers[-1]["end"])
     rev = [q["revenue"] for q in drivers]
     path = ScenarioPath.from_llm(raw, inputs["medians"], actual_revenue=rev,
                                  recent_growth=[q.get("revenue_yoy") for q in drivers])
+    next_factor = path.net_factor
+    if (inputs.get("fingerprint") or {}).get("quarter_policy") == BRIDGE_VERSION:
+        bridge = quarter_bridge(name, path, raw, rev[0], initial_shares, guidance)
+        if case.get("quarter_bridge") != bridge:
+            audit.add("block", "quarter_bridge", f"{name} first-quarter earnings bridge differs from its inputs.")
+        next_factor = bridge["factor"]
+        if name == "base":
+            audit.measures["quarter_bridge"] = bridge
+        if bridge["unresolved"]:
+            audit.add("review", "guidance_unresolved", "Unexplained divergence from issuer guidance for "
+                      + ", ".join(bridge["unresolved"]) + ".")
     rows = case["quarters"]
     if len(rows) != HORIZON:
         audit.add("block", "projection_length", f"{name} needs {HORIZON} quarterly projections.")
@@ -53,7 +65,7 @@ def _case(audit, name, case, raw, inputs, initial_shares):
         sales = rev[i] * (1 + growth)
         rev.append(sales)
         operating = sales * margin
-        net = operating * path.net_factor
+        net = operating * (next_factor if i == 0 else path.net_factor)
         shares = initial_shares * (1 + path.share_change_qoq) ** (i+1)
         for field, value, places in (
             ("revenue_yoy", growth, 4), ("operating_margin", margin, 4),
@@ -85,7 +97,7 @@ def compiled(audit, forecast, inputs, statements=()):
     try:
         for name in CASES:
             _case(audit, name, forecast.projections[name], forecast.assumptions["scenarios"][name],
-                  inputs, shares)
+                  inputs, shares, forecast.assumptions.get("quarter_guidance") or {})
         base = forecast.projections["base"]
         first = base["quarters"][0]
         for key, expected in (("base_next_q_eps", first["eps"]), ("base_ntm_eps", base["ntm_eps"]),

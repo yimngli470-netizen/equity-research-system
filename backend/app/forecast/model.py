@@ -7,7 +7,7 @@ the already-forecast quarter 4 back (i ≥ 5) — which carries seasonality thro
 
     revenue_i = base_{i-4} × (1 + yoy_i)
     op_income_i = revenue_i × operating_margin_i      (← primary; falls back to gm_i − opex_i)
-    net_income_i = op_income_i × net_factor
+    net_income_i = op_income_i × (next_quarter_factor for i=1, otherwise net_factor)
     shares_i = shares_0 × (1 + share_change_qoq)^i
     eps_i = net_income_i / shares_i
 
@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 HORIZON = 12
-COMPILER_VERSION = "2026-12-06.1"
+COMPILER_VERSION = "2026-12-13.1"
 
 # Hygiene clamps (the P8 lesson: every LLM-emitted number gets bounds enforced in code).
 _CLAMPS = {
@@ -148,6 +148,7 @@ def compile_scenario(
     actual_revenue_last4: list[float],   # chronological: [q-3, q-2, q-1, q0]
     latest_end: date,
     shares_0: float,
+    *, next_quarter_factor: float | None = None,
 ) -> list[dict]:
     """Quarterly projections for one scenario. Deterministic; see module docstring."""
     revenues: list[float] = []
@@ -157,7 +158,8 @@ def compile_scenario(
         rev = base * (1.0 + path.revenue_yoy[i])
         op_margin = path.operating_margin[i]
         oi = rev * op_margin
-        ni = oi * path.net_factor
+        factor = next_quarter_factor if i == 0 and next_quarter_factor is not None else path.net_factor
+        ni = oi * factor
         shares = shares_0 * (1.0 + path.share_change_qoq) ** (i + 1)
         eps = (ni / shares) if shares else None
         end = _add_months(latest_end, 3 * (i + 1))

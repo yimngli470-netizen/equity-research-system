@@ -137,7 +137,7 @@ export interface RiskFlag {
 export interface HouseView {
   ownership: 'Positive' | 'Neutral' | 'Negative' | null;
   entry: 'Eligible' | 'Wait' | 'Deferred' | 'Avoid';
-  review: 'adjusted_eps' | 'financial_reconciliation' | null;
+  review: 'adjusted_eps' | 'financial_reconciliation' | 'valuation' | null;
   label: string;
 }
 

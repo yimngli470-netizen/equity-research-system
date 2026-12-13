@@ -12,6 +12,7 @@ from app.models.portfolio import PortfolioPosition
 from app.models.price_target import PriceTarget
 from .audit import Audit, iso, statements
 from .forecast import compiled
+from .coverage import coverage, preview
 from .independent import independent
 from .valuation import cash_flows, pricing, decision
 
@@ -35,7 +36,7 @@ async def live_inputs(db, ticker):
     return rows
 
 
-async def forecast_check(db, audit, ticker, forecast_id, rows):
+async def forecast_check(db, audit, ticker, forecast_id, rows, *, replay=False):
     if not forecast_id:
         audit.add("gap", "no_forecast", "No linked company forecast to replay.")
         return
@@ -49,6 +50,14 @@ async def forecast_check(db, audit, ticker, forecast_id, rows):
     if inputs and inputs.get("fingerprint") != f.input_fingerprint:
         audit.add("block", "forecast_identity", "Forecast fingerprint differs from its archived inputs.")
     compiled(audit, f, inputs, rows)
+    if (replay and "projection_rows" in audit.measures and "quarter_bridge" not in audit.measures
+            and not any(i["level"] == "block" for i in audit.findings)):
+        try:
+            alternative = preview(f, inputs)
+        except (ArithmeticError, ValueError, TypeError, KeyError, AttributeError, IndexError, StopIteration):
+            alternative = None
+        if alternative:
+            audit.measures["policy_preview"] = alternative
 
 
 async def before_target(db, ticker, forecast_id, values, judge, at):
@@ -73,7 +82,9 @@ async def before_target(db, ticker, forecast_id, values, judge, at):
 
 async def house_checks(db, run, facts, verdict, body, judge, value, *, replay=False):
     audit = Audit()
-    await forecast_check(db, audit, run.ticker, body.get("forecast_id"), facts.get("financials", []))
+    await forecast_check(db, audit, run.ticker, body.get("forecast_id"), facts.get("financials", []), replay=replay)
+    if value and replay:
+        audit.measures["coverage"] = coverage(facts, value, judge)
     if value:
         method = value.get("method") or {}
         if method.get("financial_end") and audit.measures.get("driver_end") and method["financial_end"] > audit.measures["driver_end"]:

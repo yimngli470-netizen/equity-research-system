@@ -66,7 +66,8 @@ def test_mixed_gaap_clause_and_rejected_old_comparison():
 def test_price_only_headwind_never_liquidates_and_independent_impairment_can_trim():
     weak = RiskFlag("critical", "severe_decline_12m", "momentum", "sustained decline")
     bull = {"leaning": "bull", "conviction": .65, "investment_action": {"entry": "eligible"}}
-    target = {"method": {"status": "ready"}, "upside": .4}
+    target = {"method": {"status": "ready", "reconciliation": {"measures": {"weighted_target": 140}}},
+              "price_at": 100, "price_target": 140, "upside": .4}
     assert investment_view("BUY", [weak], bull, "high", target)[0] == "HOLD"
     assert investment_view("BUY", [], bull, "high", target)[0] == "BUY"
     bear = {"leaning": "bear", "investment_action": {"exit_basis":"business_impairment", "mechanism":"renewals declined"}}

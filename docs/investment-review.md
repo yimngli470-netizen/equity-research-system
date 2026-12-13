@@ -25,16 +25,21 @@ Opening either view reads saved data and makes no analyst calls.
 
 For the 1–3 year policy, **Ownership thesis** shows the judge’s view before the final
 checks. **New entry** describes the issued decision after those checks. A positive
-thesis can coexist with Wait because of valuation, risk or timing. Eligible means
-the policy issued Buy or Strong Buy. It does not imply a target passed validation.
+thesis can coexist with Wait because of valuation, risk or timing. For new decisions
+from December 13, 2026, a Buy or Strong Buy also requires a reviewed, reconciled
+house target with positive price upside against the same quote. There is no extra
+percentage hurdle. The approved one-year target and the multi-year thesis answer
+different questions. A fully priced but unattractive entry can remain a Hold.
 
-**Needs review** marks a material adjusted EPS comparison that the system could
-not verify at publication. The judge’s view is provisional and entry is deferred.
-A missing match can reflect incomplete evidence, a parsing problem or an incorrect
-claim. Compare the same share basis and fiscal periods in the issuer’s release.
-Review historical decisions against the evidence available on their publication date.
+**Needs review** defers action when the original adjusted EPS comparison lacks
+verification, valuation arithmetic fails or an otherwise positive entry lacks a
+supported valuation. The latter preserves the positive ownership thesis. Position
+sizing is skipped for deferrals. Older reports can contain an unpriced Buy.
+The live stock and portfolio views flag a dated Buy when its matching valuation
+is missing, stale or unsupported. Historical decisions and their scores keep the
+originally published values.
 
-The history filter isolates those EPS deferrals. The headline and matched results
+The history filter isolates these deferrals. The headline and matched results
 retain all originally issued ratings under the existing score rules, including
 precautionary Holds. A separate house score excludes these deferrals and shows
 the remaining number of graded opinions. Price targets are evaluated independently.
@@ -140,6 +145,23 @@ that command once a week on the host. The backend does not install its own timer
   writes a private `review.html` under the audit folder named for its batch ID.
   A published report can withhold a price or require evidence review.
 
+## First-quarter earnings and the normalized forecast
+
+The house estimates net income as a fraction of operating income. Each scenario
+can use a separate, explained estimate for the first projected quarter. The normal
+fraction applies to the remaining eleven quarters and serves as a disclosed fallback.
+The controller inspects the dated issuer passages independently of the analyst's
+selection. It uses only identifiable next-quarter outlooks and excludes ambiguous
+periods, currencies and adjusted earnings from automatic EPS adjustments.
+
+For a base forecast outside a clear, positive, two-sided GAAP EPS range, the default
+uses the midpoint for the first quarter only, provided the implied conversion is
+within the model bounds. The original estimate is retained alongside it. A reasoned
+exception linked to the specific issuer passage can stand only after separate judge
+review. Unresolved revenue or operating income differences block target approval.
+Missing guidance never generates a range. The compiler and prompt changes invalidate
+earlier caches on each company's next regular run.
+
 ## Reconcile a portfolio or run
 
 Run `docker compose exec -T backend python -m app.reconciliation.portfolio` from
@@ -160,6 +182,13 @@ Neither operation requests new research or changes any issued rating.
 - **Evidence gap** identifies missing information or incompatible coverage.
   Older runs never borrow a newer statement, opinion or quote. **Prior safeguard**
   identifies an existing decision deferral or withheld target. Counts may overlap.
+
+The report separates reviewed targets, challenges and unavailable inputs. It
+records the best scenario against the original quote, use of DCF alone, evidence
+gaps and known blockers. Where possible, a labeled preview applies the new rule to
+legacy assumptions using only the issuer passages saved at the time. It requires
+all eleven subsequent quarterly projections to reproduce exactly. It creates no
+new investment call, target or graded result.
 
 The Python checks replay archived assumptions, projected earnings, share counts,
 funded forward EPS, cash flows, valuation blends and judge-reviewed weights. A

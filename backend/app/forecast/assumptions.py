@@ -76,7 +76,14 @@ RULES:
 - EVERY material assumption needs a basis: "guidance" (management said it — quote/paraphrase),
   "trend" (visible in the driver history), or "judgment" (your call — defend it). If guidance and
   the through-cycle anchor disagree, say which you weighted and why.
-- net_factor = net income / operating income (taxes + below-the-line), one number per scenario.
+- net_factor = normalized net income / operating income for quarters 2–12.
+  Separately estimate next_quarter_net_factor for quarter 1 from GAAP taxes, interest,
+  one-time items and diluted shares. Explain the bridge in next_quarter_basis. Use null
+  when no distinct estimate is defensible. Compare the resulting GAAP EPS with issuer guidance.
+  In base, document each intentional difference outside next-quarter guidance in guidance_departures,
+  keyed only by eps, revenue or operating_income. Give the exact outlook source and passage IDs
+  and the economic reason. Use {} for none. An unexplained out-of-range GAAP EPS forecast
+  will use the issuer midpoint where supported. No adjusted EPS substitution.
 - share_change_qoq: per-quarter fractional change in diluted shares (buybacks negative, dilution
   positive) — read the share-count trend in the driver table.
 
@@ -89,6 +96,9 @@ Respond with valid JSON only, this exact schema:
       "operating_margin_path": [12 fractions],
       "gross_margin_path": [12 fractions]  (OPTIONAL context; omit if not filed),
       "net_factor": fraction,
+      "next_quarter_net_factor": fraction or null,
+      "next_quarter_basis": "basis for this quarter alone",
+      "guidance_departures": {"eps": {"source_id": "G1", "passage_id": "P1", "reason": "explain the divergence if any"}},
       "share_change_qoq": fraction,
       "rationale": "string — the 2-3 sentence story of this path"
     },
@@ -169,7 +179,12 @@ async def generate_assumptions(db: AsyncSession, ticker: str, drivers: DriverHis
             f"Build the 12-quarter forecast assumptions for {ticker}.\n\n{context}\n\n"
             f"Respond with JSON only.")
     out = await asyncio.to_thread(_call_llm, SYSTEM_PROMPT, user)
-    out["guidance_review"] = check_guidance(out.get("guidance_review"), guidance_packet(sources))
+    packet = guidance_packet(sources)
+    out["guidance_review"] = check_guidance(out.get("guidance_review"), packet)
+    # The controller reads all supplied issuer passages, independent of analyst selection.
+    from app.forecast.near_term import bands
+    out["quarter_guidance"] = bands(drivers.latest.period,
+        [dict(v, source_id=k) for k, v in packet.items()], date.today())
     logger.info("[forecast] %s: assumptions generated (%d bases cited)",
                 ticker, len(out.get("assumption_bases") or []))
     return out

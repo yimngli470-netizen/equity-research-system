@@ -32,7 +32,13 @@ def summarize(rows):
     counts = {level: sum(any(f["level"] == level for _, f in findings(row)) for row in rows)
               for level in LEVEL}
     m = [s["measures"] for s in all_reports]
-    return dict(holdings=len(rows), reports=len(all_reports), holdings_by_level=counts,
+    stages = [s["coverage"] for s in m if "coverage" in s]
+    return dict(holdings=len(rows), reports=len(all_reports),
+                target_coverage={name: sum(i["category"] == name for i in stages)
+                                 for name in sorted({i["category"] for i in stages})},
+                dcf_only=sum(bool(i.get("dcf_only")) for i in stages),
+                challenged_below_quote=sum(i["category"] == "challenged" and i.get("maximum_upside", 0) < 0
+                                           for i in stages), holdings_by_level=counts,
                 forecast_count=sum("projection_rows" in s for s in m),
                 quarter_rows=sum(s.get("projection_rows", 0) for s in m),
                 guidance_ranges=sum(len(s.get("guidance", {})) for s in m),
@@ -50,8 +56,19 @@ def report_detail(author, r):
         return ""
     m = r["measures"]
     lines = []
+    cov = m.get("coverage") or {}
+    if cov.get("case_prices"):
+        prices = " / ".join(f"${n:,.2f}" for n in cov["case_prices"])
+        lines.append(f"Bear / base / bull · {prices} against ${cov['quote']:,.2f} · highest case {cov['maximum_upside']:+.1%}")
+        if cov.get("dcf_only"):
+            lines.append("DCF only. " + cov["multiple_limit"].removeprefix("DCF only: "))
     if m.get("driver_end"):
         lines.append(f"Driver history through {m['driver_end']} · forecast {m['forecast_id']}")
+    if "quarter_bridge" in m:
+        bridge = m["quarter_bridge"]
+        lines.append(f"Next-quarter net income / operating income {bridge['factor']:.2%} · "
+                     f"later quarters {bridge['normalized_factor']:.2%} · "
+                     f"{bridge['basis'].replace('_', ' ')} · initial EPS ${bridge['original_eps']:.3f}")
     if "next_quarter" in m:
         q = m["next_quarter"]
         lines.append(f"Next quarter · ${q['revenue']/1e6:,.1f}M sales · ${q['operating_income']/1e6:,.1f}M operating income · "
@@ -99,6 +116,18 @@ def card(row):
             verdict = "Needs review"
         parts.append(f'<div><small>{LABELS[source]}</small><b>{escape(verdict.title())}</b>{price}</div>')
     parts.append("</div>")
+    house = row["reports"].get("house", {})
+    checks = house.get("measures", {})
+    coverage = checks.get("coverage") or {}
+    if coverage.get("category") not in (None, "approved"):
+        parts.append(f'<p><strong>Target coverage</strong> · {escape(coverage["reason"])}</p>')
+    if house.get("verdict") in ("BUY", "STRONG_BUY") and not house.get("targets"):
+        parts.append("<p><strong>Policy preview</strong> · Needs review. The published Buy is preserved above.</p>")
+    simulated = checks.get("policy_preview")
+    if simulated and simulated["bridge"]["eps"] != simulated["issued_eps"]:
+        parts.append(f'<p><strong>Policy preview</strong> · Next-quarter EPS ${simulated["issued_eps"]:.3f} → '
+                     f'${simulated["bridge"]["eps"]:.3f}. Next 12 months ${simulated["issued_ntm"]:.3f} → '
+                     f'${simulated["preview_ntm"]:.3f}. The other 11 projected quarters are unchanged.</p>')
     for source, f in issues:
         parts.append(f'<p class="item"><span class="{f["level"]}">{LEVEL[f["level"]]}</span>'
                      f'<strong>{LABELS[source]}</strong> {escape(f["detail"])}</p>')
@@ -142,7 +171,15 @@ button[aria-pressed=true]{color:white;background:#176650}details{border-top:1px 
              f'to the original responses. Checked {stats["comparable_means"]} explicit independent '
              f'weighted means and {stats["return_checks"]} price returns. Annual price growth excludes dividends. '
              'A return hurdle can include them. Target dates differ by analyst.</p>')
-    html += '<p>These checks assess internal consistency. Future performance remains unknown.</p><nav>'
+    counts = stats["target_coverage"]
+    if counts:
+        gaps = sum(v for k, v in counts.items() if k not in ("approved", "challenged"))
+        html += (f'<p><b>House valuation coverage</b>{counts.get("approved", 0)} approved · '
+                 f'{counts.get("challenged", 0)} challenged by the judge · {gaps} otherwise unavailable. '
+                 f'{stats["dcf_only"]} used only DCF. In {stats["challenged_below_quote"]} challenged sets '
+                 'every scenario was below the original quote.</p>')
+    html += ('<p>Policy previews apply the new checks to saved inputs. They preserve the original ratings '
+             'and targets. No forecast performance is inferred.</p><nav>')
     html += '<button data-filter="" aria-pressed="true">All holdings</button>' + "".join(
         f'<button data-filter="{k}" aria-pressed="false">{name} · {levels[k]}</button>' for k,name in LEVEL.items()) + "</nav>"
     rows = snapshot["rows"]

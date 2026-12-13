@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.decision.engine import run_decision
 from app.decision.presentation import house_view
+from app.decision.current import current_view, latest_price_target
 from app.models.decision import StockDecision
 from app.thesis.calibration import compute_calibration
 
@@ -123,6 +124,8 @@ async def get_latest_decision(ticker: str, db: AsyncSession = Depends(get_db)):
             "event": score.event_score,
         }
 
+    target = await latest_price_target(db, decision.ticker)
+    view = current_view(decision.final_signal, decision.judge_leaning, decision.reasoning, decision.date, target)
     return DecisionResponse(
         ticker=decision.ticker,
         date=str(decision.date),
@@ -130,31 +133,13 @@ async def get_latest_decision(ticker: str, db: AsyncSession = Depends(get_db)):
         raw_signal=decision.raw_signal,
         raw_composite=decision.raw_composite,
         final_signal=decision.final_signal,
-        house_view=house_view(decision.final_signal, decision.judge_leaning, decision.reasoning),
+        house_view=view,
         confidence=decision.confidence,
         risk_flags=[RiskFlagResponse(**f) for f in decision.risk_flags],
         reasoning=decision.reasoning,
         scores=scores,
         judge_leaning=decision.judge_leaning,
         judge_conviction=decision.judge_conviction,
-        position_sizing=decision.position_sizing,
-        price_target=await _latest_price_target(db, decision.ticker),
+        position_sizing=None if view and view["review"] else decision.position_sizing,
+        price_target=target,
     )
-
-
-async def _latest_price_target(db: AsyncSession, ticker: str) -> dict | None:
-    from app.models.price_target import PriceTarget
-    from app.valuation_model.presentation import price_target_payload
-    from app.models.financial import Financial
-
-    pt = (
-        await db.execute(
-            select(PriceTarget).where(PriceTarget.ticker == ticker)
-            .order_by(PriceTarget.as_of.desc()).limit(1)
-        )
-    ).scalar_one_or_none()
-    if pt is None:
-        return None
-    latest_end = (await db.execute(select(Financial.period_end_date)
-        .where(Financial.ticker == ticker).order_by(Financial.period_end_date.desc()).limit(1))).scalar_one_or_none()
-    return price_target_payload(pt, latest_financial_end=latest_end)

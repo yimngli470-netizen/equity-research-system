@@ -1,0 +1,32 @@
+"""Apply current entry checks to the live view only. History keeps issued decisions."""
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.decision.engine import entry_support
+from app.decision.presentation import house_view
+
+
+def current_view(signal, leaning, reasoning, day, target):
+    view = house_view(signal, leaning, reasoning)
+    if view and view["entry"] == "Eligible":
+        if (target or {}).get("as_of") != str(day) or entry_support(target) is not True:
+            return dict(view, entry="Deferred", label="Needs review", review="valuation")
+    return view
+
+
+async def latest_price_target(db: AsyncSession, ticker: str) -> dict | None:
+    from app.models.price_target import PriceTarget
+    from app.valuation_model.presentation import price_target_payload
+    from app.models.financial import Financial
+
+    pt = (
+        await db.execute(
+            select(PriceTarget).where(PriceTarget.ticker == ticker)
+            .order_by(PriceTarget.as_of.desc()).limit(1)
+        )
+    ).scalar_one_or_none()
+    if pt is None:
+        return None
+    latest_end = (await db.execute(select(Financial.period_end_date)
+        .where(Financial.ticker == ticker).order_by(Financial.period_end_date.desc()).limit(1))).scalar_one_or_none()
+    return price_target_payload(pt, latest_financial_end=latest_end)

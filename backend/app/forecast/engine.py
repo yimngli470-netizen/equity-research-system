@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.accountability.store import append_revision
 from app.forecast.issuer_guidance import guidance_marker, check_forecast_period
+from app.forecast.near_term import VERSION as BRIDGE_VERSION, quarter_bridge
 from app.forecast import assumptions as assumptions_mod
 from app.forecast.drivers import build_driver_history
 from app.forecast.model import COMPILER_VERSION, HORIZON, ScenarioPath, aggregate, compile_scenario
@@ -40,6 +41,7 @@ async def _fingerprint(db: AsyncSession, ticker: str) -> dict:
         "estimates": await fp.estimates_marker(db, ticker),
         "prompt": hashlib.sha256(assumptions_mod.SYSTEM_PROMPT.encode()).hexdigest()[:12],
         "compiler": COMPILER_VERSION,
+        "quarter_policy": BRIDGE_VERSION,
     }
     guidance = await guidance_marker(db, ticker)
     if guidance:
@@ -147,11 +149,14 @@ async def ensure_forecast(db: AsyncSession, ticker: str, mode: str = "smart") ->
         path = ScenarioPath.from_llm(scenarios_raw.get(name) or {}, drivers.medians,
                                      recent_growth=[q.revenue_yoy for q in drivers.last_n(4)],
                                      actual_revenue=actual_rev_last4)
-        rows = compile_scenario(path, actual_rev_last4, latest_end, shares_0)
+        bridge = quarter_bridge(name, path, scenarios_raw[name], actual_rev_last4[0], shares_0,
+                                raw.get("quarter_guidance") or {})
+        rows = compile_scenario(path, actual_rev_last4, latest_end, shares_0,
+                                next_quarter_factor=bridge["factor"])
         projections[name] = {"quarters": rows, **aggregate(rows),
                              "rationale": path.rationale,
                              "adjustments": path.adjustments,
-                             "net_factor": path.net_factor,
+                             "net_factor": path.net_factor, "quarter_bridge": bridge,
                              "share_change_qoq": path.share_change_qoq}
         aggregates[name] = projections[name]["ntm_eps"]
 
@@ -166,7 +171,7 @@ async def ensure_forecast(db: AsyncSession, ticker: str, mode: str = "smart") ->
     values = dict(
         archetype=stock.archetype if stock else None,
         horizon_quarters=HORIZON,
-        assumptions={k: raw.get(k) for k in ("scenarios", "assumption_bases", "key_swing_factors", "guidance_review")},
+        assumptions={k: raw.get(k) for k in ("scenarios", "assumption_bases", "key_swing_factors", "guidance_review", "quarter_guidance")},
         projections=projections,
         base_next_q_eps=next_q_eps,
         base_ntm_eps=base["ntm_eps"],
@@ -203,6 +208,13 @@ def summarize_forecast(f: Forecast) -> str:
              f"  NTM revenue (base): "
              + (f"${base['ntm_revenue']/1e9:.2f}B" if base.get("ntm_revenue") else "n/a"),
              f"  base rationale: {base.get('rationale') or 'n/a'}"]
+    bridge = base.get("quarter_bridge")
+    if bridge:
+        lines.append(f"  net income / operating income: next quarter {bridge['factor']:.2%} "
+                     f"({bridge['basis']}), normalized {bridge['normalized_factor']:.2%}. "
+                     f"Initial EPS {bridge['original_eps']}, applied EPS {bridge['eps']}.")
+        if bridge["departures"] or bridge["unresolved"]:
+            lines.append(f"  Issuer differences: {bridge['departures']}, unresolved {bridge['unresolved']}.")
     swing = (f.assumptions or {}).get("key_swing_factors") or []
     if swing:
         lines.append("  key swing factors: " + "; ".join(str(s) for s in swing[:4]))

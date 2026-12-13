@@ -7,7 +7,8 @@ from datetime import date, datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.decision.presentation import EPS_DEFERRAL, FINANCIAL_DEFERRAL
+from app.decision.presentation import DEFERRALS, EPS_DEFERRAL, FINANCIAL_DEFERRAL, VALUATION_DEFERRAL
+from app.reconciliation.audit import numeric
 from app.decision.risk_flags import RiskFlag, evaluate_risk_flags
 from app.decision.sizing import compute_position_size
 from app.models.analysis import AnalysisReport
@@ -108,6 +109,25 @@ def _apply_judge_gate(signal: str, judge: dict) -> tuple[str, str | None, list[s
     return signal, ceiling, notes
 
 
+def entry_support(target):
+    """Return None for unverified prices and False for a reviewed price with no upside.
+
+    The valuation pipeline only certifies a weighted target after it matches the
+    dated, judge-approved cases. Never use an unreviewed preview or a Street price.
+    """
+    target = target or {}
+    method = target.get("method") or {}
+    checks = method.get("reconciliation") or {}
+    approved = (checks.get("measures") or {}).get("weighted_target")
+    price, quote, upside = (target.get(k) for k in ("price_target", "price_at", "upside"))
+    if (method.get("status") != "ready" or not all(numeric(n) for n in (approved, price, quote, upside))
+            or min(quote, price) <= 0 or price != approved
+            or any(f["level"] == "block" for f in checks.get("findings", []))
+            or abs(price / quote - 1 - upside) > .000051 + .0051 / quote):
+        return None
+    return price > quote and upside > 0
+
+
 def investment_view(raw, flags, judge, confidence, target):
     """One 1–3 year action. Price momentum informs the screen/confidence, not a second veto."""
     checks = ((target or {}).get("method") or {}).get("reconciliation") or {}
@@ -144,11 +164,6 @@ def investment_view(raw, flags, judge, confidence, target):
     if major and signal in ("BUY", "STRONG_BUY"):
         signal = _downgrade_signal(signal, min(SIGNAL_LEVELS.index(signal) - SIGNAL_LEVELS.index("HOLD"), len(major)))
         reasons.append("Material " + " and ".join(sorted(major)) + " risks temper the positive thesis.")
-    if target and (target.get("method") or {}).get("status") == "ready":
-        upside = target.get("upside")
-        if upside is not None and upside < -.20 and signal in ("BUY", "STRONG_BUY"):
-            signal = "HOLD"
-            reasons.append("The weighted model target is more than 20% below the reference price, capping an otherwise positive view.")
     if (judge or {}).get("adjusted_eps_review_required"):
         return "HOLD", "low", EPS_DEFERRAL
     action = (judge or {}).get("investment_action") or {}
@@ -175,6 +190,13 @@ def investment_view(raw, flags, judge, confidence, target):
         trigger = action.get("review_trigger")
         if isinstance(trigger, str) and trigger.strip():
             reasons.append("Revisit entry when this condition can be assessed: " + trigger.strip())
+    if signal in ("BUY", "STRONG_BUY"):
+        support = entry_support(target)
+        if support is None:
+            return "HOLD", "low", VALUATION_DEFERRAL
+        if not support:
+            signal = "HOLD"
+            reasons.append("The reviewed target offers no positive price return at this quote. Wait before adding.")
     return signal, confidence, "Investment view (1–3 years). " + " ".join(reasons)
 
 
@@ -318,7 +340,7 @@ async def run_decision(
         from app.portfolio.service import book_concentration
         bc = await book_concentration(db, ticker)
 
-        if bc is not None and reasoning != FINANCIAL_DEFERRAL:
+        if bc is not None and reasoning not in DEFERRALS:
             from app.thesis.calibration import calibration_shrink
             cal_factor, cal_note = await calibration_shrink(db, archetype)
 

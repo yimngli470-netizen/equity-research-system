@@ -291,6 +291,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             raise ValueError("No company forecast available. Check the forecast step in the run history.")
         if stock.archetype not in {"financial", "cyclical-commodity", "deep-value-turnaround", "platform", "secular-grower", "mature-compounder"}:
             raise ValueError("Business-model classification is missing; classify the company before selecting a valuation method.")
+        method["next_quarter"] = ((f.projections or {}).get("base") or {}).get("quarter_bridge")
         issue = forecast_issue(f, fins[0].period_end_date if fins else None, at)
         if issue:
             raise ValueError(issue)
