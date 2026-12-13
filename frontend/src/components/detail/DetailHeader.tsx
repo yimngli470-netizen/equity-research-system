@@ -41,7 +41,7 @@ export default function DetailHeader({ stock, valuation, onRunPipeline, onRemove
         ← Coverage
       </Link>
 
-      <div
+      <div className="detail-heading"
         style={{
           display: 'flex',
           alignItems: 'flex-start',

@@ -77,7 +77,7 @@ function TabsLayout({ agents }: { agents: NormalizedAgent[] }) {
   const cur = agents.find((a) => a.agent_type === active) ?? agents[0];
   return (
     <Card padding={0} style={{ overflow: 'hidden' }}>
-      <div style={{ display: 'flex', borderBottom: '1px solid var(--color-rule)' }}>
+      <div style={{ display: 'flex', overflowX: 'auto', borderBottom: '1px solid var(--color-rule)' }}>
         {agents.map((a) => {
           const isActive = a.agent_type === active;
           return (

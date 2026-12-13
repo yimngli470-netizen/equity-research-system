@@ -49,6 +49,8 @@ export default function PriceChart({ ticker, refreshKey = 0 }: Props) {
         style={{
           display: 'flex',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          rowGap: 8,
           alignItems: 'center',
           marginBottom: 12,
         }}
@@ -65,7 +67,7 @@ export default function PriceChart({ ticker, refreshKey = 0 }: Props) {
         >
           Price · {RANGES[rangeIdx].label}
         </h3>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           {latest && (
             <div style={{ fontSize: 11, color: 'var(--color-ink-3)', fontFamily: 'var(--font-mono)' }}>
               {latest.date} · ${latest.close.toFixed(2)}

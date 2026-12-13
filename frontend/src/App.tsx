@@ -134,6 +134,8 @@ function TopBar({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void 
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        rowGap: 12,
         paddingBottom: 20,
         marginBottom: 28,
         borderBottom: '1px solid var(--color-rule)',
@@ -154,7 +156,7 @@ function TopBar({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void 
           Equity Research
         </Link>
       </div>
-      <nav style={{ display: 'flex', alignItems: 'center', gap: 24, fontSize: 12 }}>
+      <nav className="app-nav" style={{ display: 'flex', alignItems: 'center', fontSize: 12 }}>
         <Link
           to="/"
           style={{
@@ -220,7 +222,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <div style={{ minHeight: '100vh', background: 'var(--color-bg)' }}>
-        <div style={{ maxWidth: 1280, margin: '0 auto', padding: '32px 40px 80px' }}>
+        <div className="app-shell">
           <TopBar dark={dark} toggleTheme={toggle} />
           <Routes>
             <Route path="/" element={<Dashboard />} />

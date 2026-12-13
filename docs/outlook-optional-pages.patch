@@ -58,41 +58,6 @@ index d773cd9..bbcbb33 100644
 +  differences?: string[];
    ticker: string;
    name: string | null;
-diff --git a/frontend/src/components/detail/AssessmentHistory.tsx b/frontend/src/components/detail/AssessmentHistory.tsx
-index c726f30..a360d25 100644
---- a/frontend/src/components/detail/AssessmentHistory.tsx
-+++ b/frontend/src/components/detail/AssessmentHistory.tsx
-@@ -29,6 +29,7 @@ function ReportRow({ run, report }: { run: AssessmentRunDetail; report: Report }
-     <summary>
-       <strong>{names[report.author]}</strong>
--      <span>{report.status === 'failed' ? 'Attempt failed' : report.house_view?.label ?? report.verdict ?? 'No explicit rating'}</span>
--      {last && <span>{usd.format(last.usd)} by {last.date}</span>}
-+      <span>{b.outlook_12m && '3y · '}{report.status === 'failed' ? 'Attempt failed' : report.house_view?.label ?? report.verdict ?? 'No explicit rating'}</span>
-+      {b.outlook_12m && <span>12m · {b.outlook_12m.stance}{b.outlook_12m.target_usd != null && ' · '+usd.format(b.outlook_12m.target_usd)}</span>}
-+      {last && <span>{b.outlook_12m && '3y · '}{usd.format(last.usd)} by {last.date}</span>}
-     </summary>
-     <small>{when(report.event_at)}{report.model && ' · ' + report.model}</small>
-@@ -37,5 +38,6 @@ function ReportRow({ run, report }: { run: AssessmentRunDetail; report: Report }
-       ? 'No web tool calls recorded' : b.web_tool_calls + ' web tool calls recorded'}</small>}
-     {report.house_view && <p>Ownership thesis · {report.house_view.ownership ?? 'Unavailable'}{report.house_view.review && ' (provisional)'} · New entry · {report.house_view.entry}</p>}
--    {report.house_view?.review && <p>{report.house_view.review === 'valuation' ? 'The positive ownership thesis is awaiting an approved valuation before entry.' : report.house_view.review === 'financial_reconciliation' ? 'The system deferred action because it could not reproduce the forecast or valuation.' : 'The system recorded Hold while the adjusted EPS comparison awaited verification.'}</p>}
-+    {b.outlook_12m && <p><strong>Outlook to {b.outlook_12m.date}</strong> · {b.outlook_12m.driver}</p>}
-+    {report.house_view?.review && <p>{report.house_view.review === 'method_disagreement' ? 'The range is conditional on resolving the valuation disagreement.' : report.house_view.review === 'valuation' ? 'The positive ownership thesis is awaiting an approved valuation before entry.' : report.house_view.review === 'financial_reconciliation' ? 'The system deferred action because it could not reproduce the forecast or valuation.' : 'The system recorded Hold while the adjusted EPS comparison awaited verification.'}</p>}
-     {b.report_markdown && <Markdown source={b.report_markdown} />}
-     {!independent.includes(report.author) && b.sources && b.sources.length > 0 && <details><summary>Research sources ({b.sources.length})</summary>
-@@ -44,5 +46,5 @@ function ReportRow({ run, report }: { run: AssessmentRunDetail; report: Report }
-       {opinion.valuation && <p>{opinion.valuation}</p>}
-       {opinion.revisit && <p><strong>What would change the view</strong><br />{opinion.revisit}</p>}</>}
--    {b.targets && <p>Target prices: {b.targets.map(t => t.date + ' · ' + usd.format(t.usd)).join(' / ')}</p>}
-+    {!!b.targets?.length && <p>{b.outlook_12m ? 'Three-year target · ' : 'Targets · '}{b.targets.map(t => t.date + ' · ' + usd.format(t.usd)).join(' / ')}</p>}
-     {cases && Object.entries(cases).map(([name, c]) => c.premise && <details key={name}>
-       <summary>{name[0].toUpperCase() + name.slice(1)} case</summary><p>{c.premise}</p>
-@@ -124,4 +126,5 @@ function History({ ticker, onReports }: { ticker: string; onReports: (reports: R
-     {runError ? <p>Run details could not load. <button onClick={() => setRetry(v => v + 1)}>Retry</button></p>
-       : run?.id === id && run ? <>
-+        {run.differences?.map(d => <p key={d}><strong>{d.split(' · ')[0]}</strong>{d.includes(' · ') && ' · ' + d.split(' · ').slice(1).join(' · ')}</p>)}
-         {independent.map(author => {
-           const reports = run.reports.filter(r => r.author === author);
 diff --git a/frontend/src/components/detail/CompanyResearch.tsx b/frontend/src/components/detail/CompanyResearch.tsx
 index 8cf091c..b85ff36 100644
 --- a/frontend/src/components/detail/CompanyResearch.tsx

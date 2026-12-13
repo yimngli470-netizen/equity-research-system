@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import Markdown from '../components/primitives/Markdown';
 import type { HouseView } from '../api/client';
 import './performance.css';
@@ -245,11 +245,53 @@ function Technical(){
   </>;
 }
 
+function Disagreements() {
+  const {data, error} = useLive<PerformanceData>('performance');
+  // A notice belongs to a run, even though the scorecard repeats it on each analyst's row.
+  const reviews = new Map<string, Call>();
+  for (const row of data?.rows ?? []) {
+    if (!row.legacy && row.differences?.length && !reviews.has(row.key)) reviews.set(row.key, row);
+  }
+  return <div className="perf-disputes">
+    <div className="perf-disputes-heading">
+      <h2>Material disagreements</h2>
+      {data && <span>{reviews.size} {reviews.size === 1 ? 'assessment' : 'assessments'}</span>}
+    </div>
+    {error && <p role="alert">{error}</p>}
+    {!data && !error && <p>Loading assessments…</p>}
+    {data && !reviews.size && <p>No material disagreements in published assessments.</p>}
+    {[...reviews.values()].map(row =>
+      <Link className="perf-dispute" key={row.key}
+        to={'/stock/' + encodeURIComponent(row.ticker) + '?assessment=' + encodeURIComponent(row.key) + '#assessment-history'}>
+        <span className="perf-dispute-ticker"><strong>{row.ticker}</strong>
+          <span>Last report · {new Date(row.issued).toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'})}</span>
+        </span>
+        <span>{row.differences?.map(note => {
+          const split = note.indexOf(' · ');
+          return <span key={note} className="perf-comparison">
+            <strong>{split < 0 ? 'House valuation methods' : note.slice(0, split)}</strong>
+            {split < 0 ? note : note.slice(split + 3)}
+          </span>;
+        })}</span>
+        <span className="perf-dispute-open">View reports <span aria-hidden="true">→</span></span>
+      </Link>)}
+    <p>Each comparison uses the same research run and horizon. We flag opposing buy and sell views, a target at least 35% above the lower target, or targets at least 10% on either side of the reference price. House valuation methods are checked separately.</p>
+  </div>;
+}
+
+const resultTabs = [
+  ['', 'Fundamentals'], ['#disagreements', 'Material disagreements'],
+  ['#technical', 'Technical'], ['#forecasts', 'Theses & forecasts'],
+];
+
 export default function Performance({archive}:{archive:ReactNode}){
-  const [tab,select] = useState(location.hash==='#technical'?'Technical':'Fundamentals');
+  const {hash, search} = useLocation();
+  const tab = resultTabs.find(([key]) => key === hash)?.[0] ?? '';
   return <section className="performance">
     <h1>Track record</h1>
-    <nav aria-label="Results">{['Fundamentals','Technical','Theses & forecasts'].map(k=><button key={k} aria-pressed={tab===k} onClick={()=>select(k)}>{k}</button>)}</nav>
-    {tab==='Fundamentals'?<Fundamentals/>:tab==='Technical'?<Technical/>:archive}
+    <nav aria-label="Results">{resultTabs.map(([key, title]) =>
+      <Link key={title} to={{hash:key, search}} aria-current={tab === key ? 'page' : undefined}>{title}</Link>)}</nav>
+    {tab === '#disagreements' ? <Disagreements/> : tab === '#technical' ? <Technical/> :
+      tab === '#forecasts' ? archive : <Fundamentals/>}
   </section>;
 }

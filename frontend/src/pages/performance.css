@@ -3,8 +3,8 @@
 .performance>nav,.perf-range,.perf-tools,.perf-rate{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
 .performance>nav{border-bottom:1px solid var(--color-rule);gap:22px;margin:8px 0 20px}
 .performance button{cursor:pointer}
-.performance>nav button{padding:10px 0;color:var(--color-ink-2);font-weight:550;border-bottom:2px solid transparent}
-.performance>nav [aria-pressed=true]{border-color:var(--color-ink);color:var(--color-ink)}
+.performance>nav a{padding:10px 0;color:var(--color-ink-2);font-weight:550;border-bottom:2px solid transparent}
+.performance>nav [aria-current=page]{border-color:var(--color-ink);color:var(--color-ink)}
 .perf-tools{margin:16px 0;gap:8px}
 .perf-tools select,.perf-tools input,.perf-range{color:var(--color-ink);background:var(--color-surface);border:1px solid var(--color-rule);border-radius:7px;padding:6px 10px;font-size:12px;height:34px}
 .perf-tools input{width:88px}
@@ -63,4 +63,45 @@
  .perf-rate strong{font-size:24px}.performance>nav{gap:13px;font-size:12px}
  .perf-bar{margin:4px 0}.perf-review{width:min(77vw,380px)}.perf-detail{min-width:0;width:82vw;max-width:82vw}
  .perf-curve{padding:7px}.performance h2 small{margin:0;display:block}
+}
+
+.perf-disputes-heading, .perf-dispute-ticker, .perf-comparison, .perf-dispute-open {
+  display: flex;
+  gap: 6px;
+}
+.perf-disputes-heading { align-items: center; gap: 12px; margin: 22px 0 14px; }
+.perf-disputes-heading h2 { margin: 0; }
+.perf-disputes-heading span, .perf-dispute-ticker > span, .perf-disputes p {
+  color: var(--color-ink-2);
+  font-size: var(--text-small, 12px);
+}
+.perf-disputes p { margin: 16px 0; max-width: 95ch; line-height: 1.65; }
+.perf-dispute {
+  display: grid;
+  grid-template-columns: minmax(180px, .28fr) 1fr auto;
+  align-items: center;
+  background: var(--color-surface);
+  border: 1px solid var(--color-rule);
+  border-radius: 12px;
+  padding: 21px 24px;
+  margin: 10px 0;
+  gap: 20px;
+  font-size: var(--text-reading, 14px);
+}
+.perf-dispute:hover, .perf-dispute:focus-visible { border-color: var(--color-ink-3); }
+.perf-dispute-ticker, .perf-comparison { flex-direction: column; }
+.perf-dispute-ticker strong { font-size: 18px; font-weight: 640; letter-spacing: -.025em; }
+.perf-comparison { padding-left: 18px; border-left: 2px solid var(--color-warn-fg); }
+.perf-comparison + .perf-comparison { margin-top: 12px; }
+.perf-comparison strong { font-size: var(--text-small, 12px); font-weight: 570; color: var(--color-ink-2); }
+.perf-dispute-open { align-items: center; font-size: var(--text-body, 13px); font-weight: 570; }
+.perf-dispute-open span { font-size: 17px; }
+@media (max-width: 730px) {
+  .performance > nav { display: grid; grid-template-columns: auto auto; gap: 0 14px; font-size: 13px; }
+  .performance > nav a { min-height: 44px; display: flex; align-items: center; }
+  .perf-disputes-heading { flex-wrap: wrap; gap: 4px 12px; }
+  .perf-dispute { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; }
+  .perf-dispute-ticker { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .perf-dispute-ticker > span { font-size: 12px; }
+  .perf-comparison { padding-left: 12px; }
 }

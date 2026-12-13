@@ -48,9 +48,22 @@ Older decisions without separate ownership and entry records retain their origin
 
 The shared API supplies `house_view` on stock decisions, detailed assessment reports
 and Track Record rows. The dashboard and stock page consume it directly. Installations
-that also have the optional Company Research and Assessment History pages can use the
+that also have the optional Company Research portfolio table can use the
 [page adapters](house-view-optional-pages.patch). These changes are already applied
 on the local research installation. The main checkout works independently of them.
+
+## Read a company's assessments
+
+On a stock page, **Independent AI assessments** shows the published Opus, Astra
+and house views from the selected run. Open a card to read its report. When
+multiple runs have published research, use **History** to switch dates. Each
+date stands alone. A missing analyst stays absent even if an older run contains
+a report from that analyst. The archive API retains unsuccessful attempts and
+original evidence for investigation, outside the reading view.
+
+[Material disagreements](http://localhost:3000/track-record#disagreements) is a
+top-level tab in Track Record. Each entry opens the exact research run, so a
+later forecast cannot replace the assessment that triggered the comparison.
 
 ## Compare like horizons
 
@@ -117,9 +130,10 @@ disagreement, test an alternative assumption separately before changing the
 private instructions for a future run. No website edits are needed.
 
 The [optional page adapters](outlook-optional-pages.patch) extend installations
-that already have the Company Research and Assessment History pages and earlier
-house-view adapters. The local installation includes these changes. Keep private
-assignments, holdings and research evidence outside version control.
+that already have the Company Research portfolio table and earlier house-view
+adapters. The stock assessment reader ships with the application. The local
+installation includes these changes. Keep private assignments, holdings and
+research evidence outside version control.
 
 ## Interpret the rates
 

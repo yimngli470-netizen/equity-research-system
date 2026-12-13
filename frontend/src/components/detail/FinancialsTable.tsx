@@ -80,6 +80,7 @@ export default function FinancialsTable({ ticker, refreshKey = 0 }: { ticker: st
           Quarterly financials
         </h3>
       </div>
+      <div role="region" aria-label="Quarterly financials" tabIndex={0} style={{ overflowX: 'auto' }}>
       <table
         style={{
           width: '100%',
@@ -169,6 +170,7 @@ export default function FinancialsTable({ ticker, refreshKey = 0 }: { ticker: st
           ))}
         </tbody>
       </table>
+      </div>
     </Card>
   );
 }

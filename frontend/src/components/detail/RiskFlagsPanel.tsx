@@ -48,7 +48,8 @@ export default function RiskFlagsPanel({ flags }: Props) {
               key={i}
               style={{
                 display: 'grid',
-                gridTemplateColumns: '70px 1fr auto',
+                gridTemplateColumns: 'var(--flag-columns, 70px minmax(0, 1fr) auto)',
+                overflowWrap: 'anywhere',
                 gap: 16,
                 alignItems: 'center',
                 padding: '10px 14px',

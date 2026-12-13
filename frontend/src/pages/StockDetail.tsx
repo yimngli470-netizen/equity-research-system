@@ -12,6 +12,7 @@ import type {
 import AgentLayoutToggle from '../components/detail/AgentLayoutToggle';
 import AgentReports, { type AgentLayout } from '../components/detail/AgentReports';
 import DecisionPanel from '../components/detail/DecisionPanel';
+import AssessmentHistory from '../components/detail/AssessmentHistory';
 import DetailHeader from '../components/detail/DetailHeader';
 import FinancialsTable from '../components/detail/FinancialsTable';
 import PriceChart from '../components/detail/PriceChart';
@@ -190,6 +191,10 @@ export default function StockDetail() {
         </div>
       )}
 
+      <ErrorBoundary label="Independent assessment history">
+        <AssessmentHistory key={ticker + ':' + dataRefreshKey} ticker={ticker} />
+      </ErrorBoundary>
+
       <ErrorBoundary label="Price chart">
         <PriceChart ticker={ticker} refreshKey={dataRefreshKey} />
       </ErrorBoundary>
@@ -212,7 +217,7 @@ export default function StockDetail() {
 
       {score && (
         <ErrorBoundary label="Score breakdown">
-          <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 18, marginBottom: 18 }}>
+          <div className="score-risk-grid">
             <ScoreBreakdownPanel score={score} />
             <RiskFlagsPanel flags={decision?.risk_flags || []} />
           </div>

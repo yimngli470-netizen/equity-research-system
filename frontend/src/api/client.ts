@@ -1,6 +1,7 @@
 export type AssessmentAuthor = 'opus' | 'astra' | 'house' | 'opus_panel' | 'opus_12m';
 
 export interface AssessmentReportSummary {
+  house_view?: HouseView | null;
   id: string;
   author: AssessmentAuthor;
   status: 'published' | 'failed';
@@ -31,6 +32,7 @@ export function newRequestId(): string {
 }
 
 export interface AssessmentBody {
+  status?: string;
   outlook_12m?: { date: string; target_usd: number|null; stance: string; driver: string };
   report_markdown?: string;
   sources?: string[];

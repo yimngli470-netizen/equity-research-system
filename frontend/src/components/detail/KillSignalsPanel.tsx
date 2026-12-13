@@ -352,7 +352,7 @@ export default function KillSignalsPanel({ ticker, refreshKey }: Props) {
           </div>
         </div>
       ) : (
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <Btn size="sm" variant="ghost" onClick={() => setAdding(true)}>+ Add signal</Btn>
           <Btn
             size="sm"

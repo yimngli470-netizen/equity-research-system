@@ -23,19 +23,6 @@ diff --git a/backend/app/portfolio/research.py b/backend/app/portfolio/research.
 +        label = view["label"] if view else signal.replace("_", " ").title()
 +        rows[ticker]["rating"] = dict(estimate(None, day, label=label, source=policy), house_view=view)
 
-diff --git a/frontend/src/components/detail/AssessmentHistory.tsx b/frontend/src/components/detail/AssessmentHistory.tsx
---- a/frontend/src/components/detail/AssessmentHistory.tsx
-+++ b/frontend/src/components/detail/AssessmentHistory.tsx
-@@ -30,3 +30,3 @@
-       <strong>{names[report.author]}</strong>
--      <span>{report.status === 'failed' ? 'Attempt failed' : report.verdict ?? 'No explicit rating'}</span>
-+      <span>{report.status === 'failed' ? 'Attempt failed' : report.house_view?.label ?? report.verdict ?? 'No explicit rating'}</span>
-       {last && <span>{usd.format(last.usd)} by {last.date}</span>}
-@@ -37,2 +37,4 @@
-       ? 'No web tool calls recorded' : b.web_tool_calls + ' web tool calls recorded'}</small>}
-+    {report.house_view && <p>Ownership thesis · {report.house_view.ownership ?? 'Unavailable'}{report.house_view.review && ' (provisional)'} · New entry · {report.house_view.entry}</p>}
-+    {report.house_view?.review && <p>{report.house_view.review === 'valuation' ? 'The positive ownership thesis is awaiting an approved valuation before entry.' : report.house_view.review === 'financial_reconciliation' ? 'The system deferred action because it could not reproduce the forecast or valuation.' : 'The system recorded Hold while the adjusted EPS comparison awaited verification.'}</p>}
-     {b.report_markdown && <Markdown source={b.report_markdown} />}
 diff --git a/frontend/src/components/detail/CompanyResearch.tsx b/frontend/src/components/detail/CompanyResearch.tsx
 --- a/frontend/src/components/detail/CompanyResearch.tsx
 +++ b/frontend/src/components/detail/CompanyResearch.tsx
@@ -49,10 +36,6 @@ diff --git a/frontend/src/components/detail/CompanyResearch.tsx b/frontend/src/c
 diff --git a/frontend/src/api/client.ts b/frontend/src/api/client.ts
 --- a/frontend/src/api/client.ts
 +++ b/frontend/src/api/client.ts
-@@ -31,2 +31,3 @@
- export interface AssessmentReportSummary {
-+  house_view?: HouseView | null;
-   id: string;
 @@ -121,2 +122,3 @@
  export interface ResearchEstimate {
 +  house_view?: HouseView | null;
