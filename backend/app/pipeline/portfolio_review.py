@@ -75,10 +75,17 @@ async def perform(ticker, key, author, last):
             await asyncio.sleep(6)
 
 
-async def pair(batch, symbols, book):
+def check_window(until, at=None):
+    if until and (at or datetime.now(timezone.utc)) >= until:
+        raise RuntimeError("Review paused at the weekly boundary. Check the saved batch before proceeding.")
+
+
+async def pair(batch, symbols, book, *, until=None):
+    check_window(until)
     keys = {t: uuid5(batch, t) for t in symbols}
     await asyncio.gather(*(prepare(t, key) for t, key in keys.items()))
     while True:
+        check_window(until)
         tasks, delays, pending, done = [], [], [], []
         async with async_session() as db:
             rows = await db.scalars(select(AssessmentReport).where(
@@ -114,6 +121,7 @@ async def pair(batch, symbols, book):
             resume = max(delays)
             await export(batch, book)
             print("Subscription pause until", resume.isoformat())
+            check_window(until, resume)
             await asyncio.sleep(max(1, (resume - datetime.now(timezone.utc)).total_seconds()))
         elif tasks:
             await asyncio.gather(*(perform(*args) for args in tasks))
@@ -124,7 +132,7 @@ async def pair(batch, symbols, book):
             return
 
 
-async def review(batch, symbols):
+async def review(batch, symbols, *, until=None):
     if settings.llm_backend != "claude_code" or INDEPENDENT_MODEL != "gpt-6.3-astra":
         raise RuntimeError("Expected Claude subscription and GPT-6.3 Astra")
     async with async_session() as db:
@@ -133,8 +141,15 @@ async def review(batch, symbols):
         raise ValueError("Expected a unique ordered list from the book")
     for i in range(0, len(symbols), 2):
         print("Pair", symbols[i:i+2], datetime.now(timezone.utc))
-        await pair(batch, symbols[i:i+2], symbols)
+        await pair(batch, symbols[i:i+2], symbols, until=until)
         await export(batch, symbols)
+
+
+def coordinate(coro, *args):
+    """Share the same exclusive lock for manual and scheduled reviews."""
+    with open("/tmp/equity-portfolio-review.lock", "a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_NB | fcntl.LOCK_EX)
+        asyncio.run(coro(*args))
 
 
 if __name__ == "__main__":
@@ -143,6 +158,4 @@ if __name__ == "__main__":
     parser.add_argument("symbols", nargs="+")
     args = parser.parse_args()
     logging.basicConfig(level=logging.ERROR)
-    with open("/tmp/equity-portfolio-review.lock", "a") as stream:
-        fcntl.flock(stream, fcntl.LOCK_NB | fcntl.LOCK_EX)
-        asyncio.run(review(args.id, args.symbols))
+    coordinate(review, args.id, args.symbols)

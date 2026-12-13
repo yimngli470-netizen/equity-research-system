@@ -108,6 +108,38 @@ HTML audit from stored reports without any inference using
 `docker compose exec -T backend python -m app.assessments.portfolio_audit "$REVIEW_ID" "${tickers[@]}"`.
 Keep the database, queue and private files under `backend/config/research` out of Git.
 
+## Rotate the portfolio over four weeks
+
+The optional local coordinator is separate from the data refresh. Run the preview
+on the signed-in host with the backend and independent workers available. Set
+`START` to the date of the first Monday in YYYY-MM-DD format and keep it fixed.
+
+```sh
+docker compose exec -T backend python -u -m app.pipeline.weekly_review --start "$START"
+```
+
+The preview only reads the database. It lists this week's symbols, any remaining
+provisional groups and any names outside capacity. Once reserved, it also reads the
+actual publication status, label and targets for each analyst. Adding `--run` starts
+or resumes this Pacific week's full review and consumes subscription usage. Schedule
+that command once a week on the host. The backend does not install its own timer.
+
+- The coordinator selects current portfolio positions. It brings forward uncovered
+  earnings periods and then transcripts among names still due this cycle. Otherwise
+  the oldest review goes first, with unreviewed names first of all.
+- Each week gets at most a quarter of the book rounded up. With stable holdings and
+  four uninterrupted weeks, every name gets one scheduled review. Missed weeks,
+  new holdings or quota exhaustion can leave gaps. Check the published reports and
+  outstanding alerts before interpreting coverage. A manual review is separate.
+- The database reserves a weekly list before opening the first pair. The same
+  command within the same week reuses run IDs and skips positions since removed.
+  Allow the existing coordinator to finish if the lock is busy. A subscription
+  reset beyond Sunday night ends the wait for that week. Inspect unfinished work
+  in the original history. Never backdate a missed assessment.
+- The usual house cache and fresh independent subscriptions apply. Each batch
+  writes a private `review.html` under the audit folder named for its batch ID.
+  A published report can withhold a price or require evidence review.
+
 ## Read the technical experiment
 
 The closed paper study and the forward study have separate accounts. The forward
