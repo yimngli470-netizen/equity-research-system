@@ -78,6 +78,12 @@ def price_target_payload(pt, *, today=None, latest_financial_end=None):
     if method.get("status") not in ("ready", "review_required") or any(
             f["level"] == "block" for f in (method.get("reconciliation") or {}).get("findings", [])):
         method.pop("disagreement", None)
+        method.pop("cash_stress", None)
+    elif not method.get("cash_stress"):
+        from .stress import saved_cash_test
+        past = saved_cash_test(pt, method)
+        if past:
+            method["cash_stress"] = past
     ready = method.get("status") == "ready"
     if ready:
         if any(str(adj).startswith("revenue_yoy_path ") and "adjusted to" in adj

@@ -13,6 +13,8 @@ duplicates a row, and never resurrects one the user dismissed.
 import asyncio
 import json
 import logging
+
+from app.kill_signals.baseline import assessment, status_expression
 from datetime import date
 
 from sqlalchemy import delete, select, update
@@ -104,17 +106,18 @@ async def list_signals(db: AsyncSession, ticker: str, include_dismissed: bool = 
     if not include_dismissed:
         stmt = stmt.where(TickerKillSignal.status != "dismissed")
     rows = (await db.execute(stmt)).scalars().all()
+    statuses = dict((await db.execute(stmt.with_only_columns(TickerKillSignal.id, status_expression()))).all())
     evals = await _latest_evaluations(db, ticker)
     rows = sorted(
         rows,
         key=lambda r: (
-            _STATUS_RANK.get(r.status, 9),
+            _STATUS_RANK.get(statuses[r.id], 9),
             _SEVERITY_RANK.get(r.severity, 9),
             r.by_date or date.max,
             r.id,
         ),
     )
-    return [to_dict(r) | {"evaluation": evals.get(r.id)} for r in rows]
+    return [assessment(r, to_dict(r), evals.get(r.id), statuses[r.id]) for r in rows]
 
 
 async def format_for_agent(db: AsyncSession, ticker: str) -> str:
@@ -141,8 +144,10 @@ async def format_for_agent(db: AsyncSession, ticker: str) -> str:
         "NEW, non-overlapping ones. If one of these has already TRIPPED, weigh it in your "
         "adjudication.",
     ]
+    statuses = dict((await db.execute(select(TickerKillSignal.id, status_expression()).where(
+        TickerKillSignal.ticker == ticker.upper()))).all())
     for r in rows:
-        mark = " [TRIPPED" + (f" {r.tripped_on}" if r.tripped_on else "") + "]" if r.status == "tripped" else ""
+        mark = " [TRIPPED" + (f" {r.tripped_on}" if r.tripped_on else "") + "]" if statuses[r.id] == "tripped" else ""
         due = f" (by {r.by_date})" if r.by_date else ""
         lines.append(f"  - [{r.severity}]{mark} {r.signal}{due}")
         if r.rationale:

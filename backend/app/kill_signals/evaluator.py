@@ -22,6 +22,8 @@ reported financials to judge — the transcript alone would force an undetermine
 import asyncio
 import json
 import logging
+
+from app.kill_signals.baseline import at_enrollment, status_expression
 from datetime import date
 
 from sqlalchemy import select
@@ -154,7 +156,7 @@ async def evaluate_kill_signals(db: AsyncSession, ticker: str, force: bool = Fal
         await db.execute(
             select(TickerKillSignal)
             .where(TickerKillSignal.ticker == ticker)
-            .where(TickerKillSignal.status == "active")
+            .where(status_expression() == "active")
         )
     ).scalars().all()
     if not signals:
@@ -252,6 +254,9 @@ async def evaluate_kill_signals(db: AsyncSession, ticker: str, force: bool = Fal
         if verdict not in VALID_VERDICTS:
             verdict = "undetermined"
         quote = (e.get("evidence_quote") or None) if verdict != "undetermined" else None
+        if verdict == "tripped" and at_enrollment(sig, period_end, today):
+            verdict, quote = "undetermined", None
+            e = dict(e, reasoning="Starting observation. Recheck on a later reporting period.")
         rows.append({
             "signal_id": sig.id,
             "ticker": ticker,

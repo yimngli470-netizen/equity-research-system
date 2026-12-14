@@ -161,6 +161,11 @@ Your job is to weigh them honestly and reach a leaning — the way a portfolio m
 debate between two analysts. Give one directional investment view for a 1–3 year holding period.
 Use short-term price weakness for timing only unless it changes the business thesis. Distinguish
 a shared terminal assumption across cases from independent evidence of long-run earning power.
+When cash_stress is supplied, check its exact base DCF sensitivities against the dated price before
+weighting scenarios. Explain material cash conversion changes, capex payback and unfunded paths
+in the existing reasoning. Use only the supplied numerical sensitivities. Never invent another
+price range, mix a DCF sensitivity with a multiple target or treat these tests as probabilities.
+A crossed price requires evidence for the selected assumption. Withhold unsupported weights.
 Verify claims about past cycles against the dated financial history. Flag an unverified assertion
 as uncertain and exclude it from the supporting facts for your verdict.
 

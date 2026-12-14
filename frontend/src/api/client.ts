@@ -308,6 +308,12 @@ export interface PriceTargetInfo {
     price_date?: string;
     street_as_of?: string;
     policy?: { maturity_year: number; rationale: string; source: string };
+    cash_stress?: {
+      retrospective?:boolean;
+      low:number; high:number; crosses_price:boolean; blocked:number;
+      tests:{test:string; target:number|null; rate:number; conversion?:number; blocked?:string}[];
+      history:{window:string;end:string;conversion:number|null}[];
+    };
     cycle_sensitivity?: { normalized_income_today: number; targets: Record<string, number> };
     comparable_anchor?: { source: string; reason?: string; constituents?: { ticker: string; pe: number; weight: number; forecast_as_of: string }[] };
     cash_conversion?: { observed_conversion?: number; source?: string; start?: string; end?: string };

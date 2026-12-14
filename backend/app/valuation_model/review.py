@@ -40,6 +40,7 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                                                 if f.get("phase") == "cash_settled_tail"])
     return dict(**({"reference_only": method["reference_check"]} if method.get("reference_check") else {}),
                 **({"reserve_tests": method["reserve_tests"]} if method.get("reserve_tests") else {}),
+                **({"cash_stress": method["cash_stress"]} if method.get("cash_stress") else {}),
                 assignment=method.get("assignment"), selected=method.get("selected"),
                 disagreement=method.get("disagreement"), explicit_reinvestment=method.get("explicit_reinvestment"),
                 warnings=method.get("warnings") or [], forecast_id=forecast_id, price=price_at, price_date=method.get("price_date"),

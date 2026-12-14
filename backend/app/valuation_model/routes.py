@@ -15,6 +15,8 @@ PROFILES = {
     "equipment": ("Mid-cycle P/E", "Cycle DCF"),
     "cycle": ("Mid-cycle P/E", "Cycle DCF"),
     "bank": ("Residual income", "Common equity and excess ROE"),
+    "utility": ("Regulated earnings", "Allowed ROE and rate base"),
+    "reit": ("Normalized AFFO", "Property NAV"),
     "fund": ("Holdings look-through", "NAV and distributions"),
 }
 CYCLE = {"cycle", "equipment"}
@@ -37,7 +39,7 @@ def route_for(ticker):
         currency = row["reporting_currency"]
         if (not isinstance(currency, str) or not currency.isascii() or len(currency) != 3
                 or not currency.isalpha() or currency.upper() != currency or currency == "USD"
-                or row["profile"] in ("fund", "bank")):
+                or row["profile"] in ("fund", "bank", "reit", "utility")):
             raise ValueError(f"Invalid foreign statement currency for {name}")
         route["reporting_currency"] = currency
     return route
@@ -53,7 +55,7 @@ def directions(route):
         return (base + f" Statements are reported in {route['reporting_currency']}. Verify the units of each "
                 "source, exchange rate and listing share basis before comparing to a USD price. "
                 "Do not assume vendor fields are USD or issue an unverified target.")
-    if profile in ("bank", "fund"):
+    if profile in ("bank", "fund", "reit", "utility"):
         return base + " Report missing inputs. Do not issue an industrial cash-flow valuation."
     extra = ""
     if profile == "reinvestment":
@@ -72,7 +74,7 @@ def directions(route):
 
 def validate_inputs(route, assumptions):
     """No hidden clamping of malformed forecasts. Omission is an explicit fallback."""
-    if not route or route["profile"] in ("bank", "fund"):
+    if not route or route["profile"] in ("bank", "fund", "reit", "utility"):
         return
     for case in ("bear", "base", "bull"):
         inputs = assumptions.get(case, {}).get("valuation_inputs")

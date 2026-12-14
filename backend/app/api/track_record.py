@@ -171,3 +171,15 @@ async def entry_study_results(db: AsyncSession = Depends(get_db)):
         return await entry_study(db, paper_ledger(), json.loads(path.read_text())["rules"])
     except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError, OSError):
         return {"unavailable": True}
+
+
+@router.get("/methods")
+def method_study():
+    from app.assessments.technical_studies import companion
+    return companion("methods", paper_ledger())
+
+
+@router.get("/entries")
+def entry_portfolios():
+    from app.assessments.technical_studies import companion
+    return companion("entries", paper_ledger())

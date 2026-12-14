@@ -200,6 +200,18 @@ function BasisToggle({ basis, onChange }: { basis: PtBasis; onChange: (b: PtBasi
 }
 
 function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_target']>; signal: string }) {
+  const stress = pt.method?.cash_stress;
+  const sensitivity = stress && pt.probabilities?.source !== 'financial reconciliation required' &&
+    <details className="valuation-cases">
+      <summary>Cash and discount sensitivity · ${stress.low.toFixed(2)}–${stress.high.toFixed(2)}</summary>
+      {stress.retrospective && <p>Calculated now using the saved forecast. The original judge did not see these tests.</p>}
+      <p>Each test changes one input in the base DCF and recalculates affordable buybacks and dilution.
+        The range describes these tests only. {stress.crosses_price && 'The result crosses the reference price.'}</p>
+      {stress.history.map(h=><p key={h.end}>Four quarters through {h.end} · Cash flow after capex divided by earnings {h.conversion == null ? 'unavailable' : (h.conversion*100).toFixed(1)+'%'}</p>)}
+      {stress.tests.map(x=><div key={x.test} style={{display:'flex',flexWrap:'wrap',justifyContent:'space-between',gap:8}}>
+        <span>{x.test}</span><strong>{x.target == null ? x.blocked || 'Unsupported' : '$'+x.target.toFixed(2)}</strong>
+      </div>)}
+    </details>;
   const conflict = pt.method?.disagreement;
   const notice = conflict && <p style={{ color: 'var(--color-ink)', margin: '6px 0' }}>
     <strong>Methods disagree · Entry deferred</strong><br/>
@@ -212,6 +224,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
   if (pt.price_target == null || pt.method?.status !== 'ready') return (
     <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--color-rule-soft)', fontSize: 'var(--text-small, 12px)', lineHeight: 1.6 }}>
       {notice}
+      {sensitivity}
       {pt.method?.assignment && <p>{pt.method.assignment.primary} · {pt.method.assignment.driver}</p>}
       {pt.notice ? <ValuationNotice value={pt.notice}/> : <p>{pt.method?.issues?.join(' ') || 'No house target available.'}</p>}
       {pt.reference_check && !pt.reference_check.outlook && <div className="valuation-reference">
@@ -284,6 +297,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
       </div>
       <div className="valuation-target-analysis">
         {notice}
+      {sensitivity}
         <p
           style={{
             fontSize: 'var(--text-small, 12px)',

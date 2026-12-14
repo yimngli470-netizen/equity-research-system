@@ -1,0 +1,109 @@
+"""Deterministic, one-factor cash and discount sensitivities for the judge's base DCF."""
+from .economics import number
+from .equity import equity_dcf
+from .funding import funded_share_path
+
+
+def conversion_history(rows):
+    out = []
+    for label, block in (("recent", rows[:4]), ("prior", rows[4:8])):
+        if len(block) != 4 or any(number(r.free_cash_flow) is None or number(r.net_income) is None for r in block):
+            continue
+        if any(not 75 <= (a.period_end_date - b.period_end_date).days <= 100 for a, b in zip(block, block[1:])):
+            continue
+        income, cash = sum(r.net_income for r in block), sum(r.free_cash_flow for r in block)
+        out.append(dict(window=label, end=str(block[0].period_end_date), income=income,
+                        free_cash_flow=cash, conversion=cash/income if income > 0 else None))
+    return out
+
+
+def stress_cash(quarters, conversion, rate, policy, at, due, shares, price, sbc, normalized,
+                reserve_limit, base, history):
+    """Hold sales, earnings and duration fixed. Fund repurchases from the changed cash path."""
+    explicit = "capex_margin" in quarters[0]
+    values = []
+
+    def trial(label, discount=rate, shift=0., historical=None):
+        test = dict(test=label, rate=discount)
+        try:
+            q = quarters
+            ratio = conversion if historical is None else historical
+            if explicit:
+                q = [dict(r, capex_margin=r["capex_margin"] + shift) for r in quarters]
+                if any(r["capex_margin"] < 0 for r in q):
+                    raise ValueError("Negative capital spending")
+                cash = sum(r["revenue"] * (r["operating_cash_margin"] - r["capex_margin"]) for r in q[-4:])
+                earnings = sum(r["net_income"] for r in q[-4:])
+                if earnings <= 0:
+                    raise ValueError("Final-year earnings are nonpositive")
+                ratio = cash / earnings
+                test["final_year_cash"] = cash
+            else:
+                ratio += shift
+            test["conversion"] = ratio
+            if not 0 < ratio <= 3 and not explicit:
+                raise ValueError("Cash conversion outside the supported range")
+            funded, changes = funded_share_path(q, shares, conversion=ratio, reference_price=price,
+                                                stock_comp_ratio=sbc, reserve_limit=reserve_limit)
+            result = equity_dcf(funded, ratio, discount, policy, at, due, shares, normalized_income=normalized,
+                                reference_price=price, stock_comp_ratio=sbc)
+            target = result["price_at_horizon"]
+            if number(target) is None or target <= 0:
+                raise ValueError("No positive, finite target")
+            test.update(target=target, vs_price=round(target / price - 1, 5),
+                        end_shares=funded[-1]["shares"], constrained_quarters=len(changes))
+        except (ValueError, ArithmeticError) as exc:
+            test.update(target=None, blocked=str(exc)[:200])
+        values.append(test)
+
+    trial("base")
+    if values[0]["target"] != base["price_at_horizon"]:
+        raise ValueError("Base cash path fails independent funding replay")
+    trial("cost of equity -150 bp", rate - .015)
+    trial("cost of equity +150 bp", rate + .015)
+    if explicit:
+        trial("capex/sales -1 pp", shift=-.01)
+        trial("capex/sales +1 pp", shift=.01)
+    else:
+        trial("FCF/income -10 pp", shift=-.10)
+        trial("FCF/income +10 pp", shift=.10)
+        for h in history:
+            if h["conversion"] is not None:
+                trial(h["window"] + " four-quarter conversion", historical=h["conversion"])
+    targets = [x["target"] for x in values if x["target"] is not None]
+    return dict(basis="Base DCF only, one variable at a time. No probabilities or new targets.",
+                cash_path="operating less capex" if explicit else "earnings conversion", history=history,
+                tests=values, low=min(targets), high=max(targets), crosses_price=min(targets) <= price < max(targets),
+                blocked=len(values) - len(targets))
+
+
+def saved_cash_test(pt, method):
+    """Optional display diagnostic from the dated scenario alone. Never write to the target."""
+    from datetime import date
+    from .economics import ValuationPolicy
+    try:
+        case = pt.scenarios["base"]
+        dcf = case["dcf"]
+        rows = case["funded_quarters"]
+        if len(rows) != 12 or pt.price_at != dcf["repurchase_reference_price"]:
+            return None
+        requested = []
+        for funded in rows:
+            q = dict(funded)
+            q["shares"] = q.pop("requested_shares", q["shares"])
+            if "requested_eps" in q:
+                q["eps"] = q.pop("requested_eps")
+            for key in ("funding_carry_shares", "reserve_change", "reserve_drawn"):
+                q.pop(key, None)
+            requested.append(q)
+        opening = rows[0]["shares"] - dcf["cash_flows"][0]["net_share_change"]
+        normalized = case.get("cycle_income", method.get("normalized_net_income"))
+        stress = stress_cash(requested, dcf["fcf_conversion"], dcf["discount_rate"],
+            ValuationPolicy(**case["policy"]), pt.as_of, date.fromisoformat(method["target_date"]),
+            opening, pt.price_at, dcf["stock_comp_ratio"], normalized,
+            (case.get("operating_reserve") or {}).get("limit",0.), dcf, [])
+        if abs(stress["tests"][0]["end_shares"] - dcf["terminal_shares"]) > .0001:
+            return None
+        return dict(stress, retrospective=True)
+    except (AttributeError, TypeError, KeyError, ValueError, IndexError, ArithmeticError):
+        return None

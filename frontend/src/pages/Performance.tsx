@@ -29,6 +29,7 @@ type Call = {
 };
 type PerformanceData = {months:number; rows:Call[]; summary:Record<Desk,Score>; as_of:string; portfolio:string[]};
 type Account = {
+  fees:number; modeled_slippage:number;
   equity:number; return_fraction:number; max_drawdown:number; mean_close_exposure:number; closed_trades:number;
   curve:[string,number][]; holdings:string[]; pending:{symbol:string; action:string; quantity:number}[];
   trades:{symbol:string; entry_session:string; exit_session:string; reason:string; net_pnl:number; quantity:number}[];
@@ -218,10 +219,10 @@ function PaperBook({book}:{book:Book}){
         <text x={632} y={183} textAnchor="end" fontSize={10} fill="currentColor">{book.ai.curve.at(-1)?.[0]}</text>
       </svg>
     </div>}
-    <div className="perf-table"><table><thead><tr>{['Portfolio','Equity','Return','Drawdown','Avg. exposure','Closed trades','Holdings','Pending'].map(t=><th key={t}>{t}</th>)}</tr></thead>
+    <div className="perf-table"><table><thead><tr>{['Portfolio','Equity','Return','Drawdown','Avg. exposure','Costs','Closed trades','Holdings','Pending'].map(t=><th key={t}>{t}</th>)}</tr></thead>
     <tbody>{paths.map(k=>{const a=book[k];return <tr key={k}><td><i className={'perf-dot line-'+k}/>{arms[k]}</td>
       <td>{price(a.equity)}</td><td className={tone(a.return_fraction)}>{pct(a.return_fraction)}</td><td>{pct(-Math.abs(a.max_drawdown))}</td>
-      <td>{pct(a.mean_close_exposure)}</td><td>{a.closed_trades}</td><td>{a.holdings.join(', ')||'—'}</td>
+      <td>{pct(a.mean_close_exposure)}</td><td>{price(a.fees+a.modeled_slippage)}</td><td>{a.closed_trades}</td><td>{a.holdings.join(', ')||'—'}</td>
       <td>{a.pending.map(o=>o.action+' '+o.symbol+' × '+o.quantity).join(', ')||'—'}</td></tr>;})}</tbody></table></div>
     {book.ai.trades.length>0 && <details className="perf-guide"><summary>Closed AI trades</summary>
       {book.ai.trades.slice().reverse().map(t=><p key={t.symbol+t.entry_session}><strong>{t.symbol} × {t.quantity}</strong> · {t.entry_session} → {t.exit_session} · {clean(t.reason)} · <b className={tone(t.net_pnl)}>{price(t.net_pnl)}</b></p>)}</details>}
@@ -240,7 +241,7 @@ function EntryStudy(){
   if(error || !s || s.unavailable) return <p role="status">{error || (s ? 'Entry comparison unavailable. Check the paper ledger.' : 'Checking prior house reports…')}</p>;
   const groups = {kept:'House buy', skipped:'Other rating', missing:'No qualifying review'};
   return <section className="entry-study">
-    <header><h3>Does a house buy improve technical entries?</h3><span>Research only · v1</span></header>
+    <header><h3>Which closed trades passed the house filter?</h3><span>Research only · v1</span></header>
     {s.closed ? <>
       <div className="entry-pair">{([['All technical entries',s.baseline],['House buys only',s.filtered],['Difference',s.difference]] as const).map(([k,v]) =>
         <div key={k}>{k}<strong className={tone(v)}>{price(v)}</strong></div>)}</div>
@@ -251,7 +252,7 @@ function EntryStudy(){
       {s.coverage.supported === 0 && ' Missing evidence leaves the filter in cash.'}</p>}
     <details><summary>Rules and matching reports</summary>
       <p>For each 010 technical buy from Dec 14, 2026, use the latest house run available before midnight Eastern starting that review day. Keep only a Buy or Strong Buy up to 35 days old with a positive thesis, reconciled upside and no material method disagreement. A failed or missing review skips the trade.</p>
-      <p>Compare only completed trades at their original size and exit, after costs and dividends. Skips earn zero. No new picks or reinvestment. A smaller loss can simply reflect less exposure. This measures closed trades only. Portfolio returns and live execution remain untested.</p>
+      <p>Compare only completed trades at their original size and exit, after costs and dividends. Skips earn zero. No new picks or reinvestment. A smaller loss can simply reflect less exposure. This measures closed trades only. The separately funded paper books above can have different trades.</p>
       {s.closed > 0 && keys(groups).map(k=><p key={k}>{groups[k]} · {s.groups[k].wins} wins in {s.groups[k].n} closed · {price(s.groups[k].net)}</p>)}
       {s.calls.slice().reverse().map(c=><p key={c.day+c.symbol}><strong>{c.day} · {c.symbol}</strong> · {c.reason}
         {c.report && <> · <Link to={'/stock/'+c.symbol+'?assessment='+encodeURIComponent(c.report)+'#assessment-history'}>House run {c.as_of}</Link></>}
@@ -260,13 +261,80 @@ function EntryStudy(){
   </section>;
 }
 
+type ExtraStudy = {
+  verified?:string; first:string; last:string|null; through:string; missed:string[];
+};
+type Methods = ExtraStudy & {
+  delta:number; paired:number; identical:number; opportunities:number; different:number; methods:Account;
+  reviews:{day:string; status:string; control:string; identical:boolean; episodes:string[];
+    pairs:{symbol:string;plain:string;methods:string}[];
+    decisions:{symbol:string;action:string;thesis:string}[]}[];
+};
+type Entries = ExtraStudy & {
+  books:{house:Account; both:Account};
+  reviews:{day:string;cohort:Record<string,{group:string;reason:string}>}[];
+};
+
+function ForwardStudies({paper}:{paper:Paper}){
+  const {data:m,error:em} = useLive<Methods>('methods');
+  const {data:e,error:ee} = useLive<Entries>('entries');
+  const methods = m?.verified && !em && m.through === paper.through ? m : null;
+  const entries = e?.verified && !ee && e.through === paper.through ? e : null;
+  const accounts:[string, Account, boolean][] = [['Astra · 010', paper.forward.ai,true]];
+  if(methods) accounts.push(['Astra + YouTube · 011',methods.methods,!!methods.last]);
+  if(entries) accounts.push(['House entries · 012',entries.books.house,!!entries.last],
+    ['House + Astra · 012',entries.books.both,!!entries.last]);
+  const latest = methods?.reviews.at(-1);
+  return <section className="entry-study paper-tests">
+    <header><h3>What does each approach add?</h3><span>Prospective · paper only</span></header>
+    {(!methods||!entries) && <p role="status">Waiting for matching verification of {[
+      !methods && 'the YouTube study',!entries && 'the entry portfolios'].filter(Boolean).join(' and ')}.</p>}
+    {methods && <p>{!methods.last ? 'YouTube registered for '+methods.first+'. No paired decisions yet.'
+      : methods.paired ? <><strong>{price(methods.delta)}</strong> YouTube equity difference vs Astra · {methods.paired} paired reviews · {methods.different} of {methods.opportunities} common entry decisions differed.</>
+      : 'No paired assessments yet. Latest YouTube review · '+clean(latest?.status)+'.'}</p>}
+    {entries && !entries.last && <p>House and combined start {entries.first} with $100,000 each.</p>}
+    <div className="perf-table"><table><thead><tr>{['Entry approach','Net P&L','Costs','Drawdown','Exposure','Closed','Open / pending'].map(t=><th key={t}>{t}</th>)}</tr></thead>
+      <tbody>{accounts.map(([label,a,started])=><tr key={label}><td>{label}</td>
+        {started ? <><td className={tone(a.equity-100000)}>{price(a.equity-100000)}</td>
+        <td>{price(a.fees+a.modeled_slippage)}</td><td>{pct(-a.max_drawdown)}</td>
+        <td>{pct(a.mean_close_exposure)}</td><td>{a.closed_trades}</td>
+        <td>{a.holdings.join(', ')||'—'} / {a.pending.map(o=>o.action+' '+o.symbol+' × '+o.quantity).join(', ')||'—'}</td></> :
+        <td colSpan={6}>Awaiting first review</td>}</tr>)}</tbody></table></div>
+    <p>Exposure is the average invested at each close. Net results include fees and slippage. Lower exposure can reduce losses without improving selection.</p>
+    <details><summary>Costs, drawdowns, holdings and orders</summary>
+      {accounts.map(([name,a,started])=><div key={name}><strong>{name}</strong>
+        <p>{!started?'Awaiting first review':a.holdings.join(', ')||'In cash'} · {a.pending.map(o=>o.action+' '+o.symbol+' × '+o.quantity).join(', ')||'No orders pending'}{started && ' · '+price(a.fees+a.modeled_slippage)+' costs · '+pct(-a.max_drawdown)+' max drawdown · '+a.closed_trades+' closed'}</p>
+        {a.trades.slice().reverse().map(t=><p key={t.entry_session+t.symbol}>{t.symbol} × {t.quantity} · {t.entry_session} → {t.exit_session} · {clean(t.reason)} · {price(t.net_pnl)} net</p>)}</div>)}
+    </details>
+    {methods && <details><summary>YouTube evidence and matched decisions</summary>
+      <p>Both isolated Astra 6.3 sessions use the same market snapshot. Only 011 receives three lesson notes. It gets the entry and avoidance lessons plus one on hammers, volume or on-balance volume, selected by a fixed rule. Separate holdings can change later decisions. {methods.identical} paired reviews had identical starting inputs before the lessons. {methods.missed.length} control reviews were missed.</p>
+      <p>Compare buy versus wait only for candidates unheld by both accounts. A cited lesson does not prove it caused an action. Account results also reflect missed calls and model variability.</p>
+      {methods.reviews.slice().reverse().map(r=><details key={r.day}>
+        <summary>{r.day} · {clean(r.status)} · control {clean(r.control)} · {r.pairs.length} comparable</summary>
+        <p>{r.identical?'Identical inputs before lessons':'Different books'} · {r.episodes.join(', ')||'No lesson decision'}</p>
+        {r.decisions.map(d=><p key={d.symbol}><strong>{d.symbol} · {d.action}</strong> {r.pairs.some(v=>v.symbol===d.symbol) &&
+          ' · plain Astra '+r.pairs.find(v=>v.symbol===d.symbol)?.plain} · {d.thesis}</p>)}
+      </details>)}
+    </details>}
+    {entries && <details><summary>House and combined entry rules</summary>
+      <p>House entries use eligible prior buys in ticker order. Combined entries also need a technical buy, in shortlist order. Each portfolio funds its own positions under the same risk limits, stops, trend and time exits. Combined positions also follow explicit technical sells. {entries.missed.length} control reviews were missed.</p>
+      <p>These portfolios test entry rules over weeks. Longer-term house forecasts are scored separately.</p>
+      {entries.reviews.slice().reverse().map(r=><details key={r.day}><summary>{r.day} · {Object.values(r.cohort).filter(v=>v.group==='kept').length} house buys</summary>
+        {Object.entries(r.cohort).map(([t,v])=><p key={t}><strong>{t}</strong> · {v.reason}</p>)}</details>)}
+    </details>}
+  </section>;
+}
+
 function Technical(){
   const {data:p,error} = useLive<Paper>('paper');
   if(error||!p?.verified) return <p>{error || (p?'Paper ledger unavailable.':'Loading paper records…')}</p>;
   return <>
     <h2>Forward paper trading <small>010 · {p.through?'Accounted through '+p.through:'First review '+p.first}</small></h2>
-    <p>{p.model} reviews the five strongest eligible stocks and open positions before the bell. Simulated orders use the following opening price with gap limits, fees and slippage. Close data arrive the next morning.</p>
-    <PaperBook book={p.forward}/>
+    {p.reviews.length>0 && <p>Last review · {p.reviews.at(-1)?.review} · {p.reviews.at(-1)?.picks.length} shortlisted · {clean(p.reviews.at(-1)?.status)}. Fills are checked against completed daily prices the next morning.</p>}
+    <ForwardStudies paper={p}/>
+    <details className="perf-details"><summary>Technical AI, fixed rules, random controls and SPY</summary>
+      <PaperBook book={p.forward}/>
+    </details>
     <EntryStudy/>
     <p>{p.through?p.controls.ahead+' of '+p.controls.n+' random portfolios matched or beat AI. Median return '+pct(p.controls.median)+'.':'Waiting for the first eligible session. All simulated accounts start at $100,000.'} Last verified {new Date(p.verified).toLocaleString()}.</p>
     {p.reviews.slice().reverse().map(r=><details className="perf-guide" key={r.review}><summary>{r.review} · {clean(r.status)} · {r.picks.join(', ')||'No eligible entries'}</summary>

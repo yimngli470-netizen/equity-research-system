@@ -256,11 +256,9 @@ interest or reinvestment. Count realized outcomes only after matching closed
 trades and reconciling the ledger total. The two results use different capital
 and exposure. This diagnostic cannot measure an executable portfolio's return.
 
-Before using real capital, define a separate forward portfolio test with fixed
-rules for available cash, position sizes, exits and costs. Compare against
-technical-only, fundamental-only, passive and matched-exposure controls. Check
-drawdown, turnover, uncertainty and performance on untouched later periods and
-across different market conditions. Log rule changes as new experiments.
+Separate prospective accounts now measure actual paper capital constraints.
+Independent forward validation, matched-exposure tests and evidence across
+market conditions remain future work before any consideration of live capital.
 No part of this study sends orders.
 
 ## Record a review
@@ -412,3 +410,108 @@ cannot reproduce the private experiment. The host needs to be awake before marke
 - Review changed inputs, incomplete decisions and revised booked data before resuming.
   Preserve failed attempts and avoid backfilling an analyst decision. Keep the
   completed study sealed. Review the exchange calendar before 2029.
+
+## Matched paper studies from December 15, 2026
+
+010 remains the control. Its December 14 morning review used the December 11 close.
+The AI had no candidates, orders or exposure. Each companion starts at the same
+sealed $100,000 cash balance. No December 14 decision is added. The first review
+is December 15. A skipped morning cannot be reconstructed.
+
+| Portfolio | Entry decision | Exit decision |
+| --- | --- | --- |
+| 010 AI | Isolated Astra 6.3 on the fixed technical shortlist | Analyst plus mandatory protection |
+| 011 AI with YouTube methods | A second isolated Astra 6.3 sees the same market observations plus three lesson notes | Its own analyst plus the same mandatory protection |
+| 012 house entries | Latest eligible house buys across the universe, alphabetically for capacity | Common gap, stop, trend and holding-period rules |
+| 012 combined entries | House approval and an accepted 010 buy on the same stock, in 010 shortlist order | Common protection plus explicit 010 sells |
+
+012 tests how entry selection affects a short holding period. It cannot score
+the long-term house price target. Its two books use the same risk engine and
+start from their own available capital. The combined account follows a technical
+sell when issued, even if it bought a different quantity. After divergence a stock
+might be held only in the combined account. The mechanical rules remain in force.
+Missing house coverage blocks a new purchase. It cannot force a sale. The original
+closed-trade comparison remains visible below the accounts.
+
+### What 011 measures
+
+Reuse the actual 010 prompt observations captured before its response. An isolated
+session receives no answer, rationale or new order from the control. Both calls
+use the same model, effort, no-tool policy, next-open protocol, costs and size limits.
+The companion uses its own cash, holdings, recent exits and required actions.
+When the books differ it still sees the same candle slices and indicators, so a
+name held only in 011 may have indicators alone. Reports count days with identical
+pre-lesson packets separately. No assessment is needed with an empty decision set.
+
+Two reviewed notes cover entry setups and reasons to avoid a purchase (ep302 and
+ep301). A third covers the hammer pattern (ep16) if any decision symbol has a lower
+wick of at least 55% of a nonzero daily range. Otherwise, a volume ratio of 1.5 or
+higher selects price and volume (ep10). The remaining case selects on-balance volume
+(ep53). This is a predefined subset of five source-reviewed methods. The archive,
+the registration, code and parent seals are pinned. Historical examples in notes
+are excluded as evidence for the current decision. A citation is required for each
+thesis and only shows attribution. The intervention includes the application
+instruction and citation requirement. Results cannot isolate the effect of a
+particular lesson or eliminate model randomness and sequential timing.
+
+Read the net equity difference, drawdown, average close exposure, costs, closed
+trades and decision counts together. The paired diagnostic only compares calls
+for common unheld candidates on days with two valid assessments. Calls are
+correlated across symbols and time. Cash, missed assessments and different exposures
+can dominate a short record. No positive expectancy or live-readiness conclusion
+follows from an initial lead.
+
+### Operation and integrity
+
+On market weekdays at 05:30 Pacific, after 010 tick and successful verification,
+require a current sealed parent. Run these commands from the project. Use the
+task's original bounded sleep assertion throughout. Never start a second writer.
+
+```sh
+/opt/homebrew/bin/python3 scripts/paper_entries.py tick
+/opt/homebrew/bin/python3 scripts/paper_entries.py verify
+/opt/homebrew/bin/python3 scripts/paper_methods.py tick
+/opt/homebrew/bin/python3 scripts/paper_methods.py verify
+```
+
+012 captures the before-midnight Eastern house classifications through the local
+entry-study endpoint. No extra research is commissioned at decision time.
+011 permits at most one additional subscription assessment per eligible review.
+Precommitted mechanical protection stands if that call fails. Do not retry an
+analyst, replay a missed morning, reset accounts or clear a partial transaction.
+Review input drift and unmatched marks before resuming. An unavailable 012 website
+must not change a sound 010 or 011 decision. Both studies keep local hash-linked
+receipts and verify by replaying sealed data without analyst calls. Compare
+`/api/track-record/entries` and `/api/track-record/methods` with their verified
+reports. The page requires aligned dates and a matching 010 account. Changes to
+registered code need a separately reviewed continuation. No real execution path
+is part of these studies.
+
+### Coverage and sensitivity
+
+The coverage queue is separate from the four-week holdings rotation. Preview
+with `docker compose exec -T backend python -m app.pipeline.technical_coverage`.
+Tuesday and Thursday at 09:00 Pacific, the scheduled task adds `--run` for at
+most two non-holdings with a supported model, a recent filed period and a quote.
+The first pair is a Monday launch exception. Oldest reviews go first. A name
+becomes due after 28 days. The shared coordinator lock and per-day identifiers
+prevent a duplicate assignment. New holdings leave this queue. Quotas can reduce
+coverage. A completed refresh does not guarantee a qualifying valuation. Specialist
+requirements for banks, utilities and property trusts remain explicit.
+
+For new base DCFs, reconstruct the original funded share path and rerun the
+equity model. Hold sales, earnings and duration constant. Vary cost of equity by
+150 basis points in each direction. Where the forecast has explicit budgets,
+change capital spending by one percentage point of sales and recompute final-year
+cash conversion. Otherwise test a ten percentage point change in conversion and
+each available four-quarter conversion ratio. Each test recalculates affordable
+repurchases and dilution. Exclude unsupported paths and show their reason.
+The range is a sensitivity diagnostic, with no assigned confidence level. The
+judge sees the results before assigning probabilities. Existing forecasts retain
+their original methods, weights, dates and publication status.
+
+A signal evaluated against evidence already present at enrollment cannot establish
+a new breach. Keep the saved evaluation, show the starting observation separately
+and test again on subsequent reporting periods. Manual signals retain their
+existing status. The optional company research page can display the reason a
+target was withheld using the patch in `docs/valuation-notice-optional-pages.patch`.

@@ -295,6 +295,10 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 raise ValueError(reference["outlook_issue"])
         if (assignment or {}).get("reporting_currency"):
             raise ValueError("A forward valuation requires verified statements, a currency path and a listing share basis.")
+        if profile == "reit":
+            raise ValueError("A REIT needs comparable AFFO, recurring maintenance and NAV. Industrial FCF disabled.")
+        if profile == "utility":
+            raise ValueError("A regulated utility needs verified rate-base growth, allowed returns and financing. Industrial FCF disabled.")
         if profile == "fund":
             raise ValueError("Fund look-through requires dated holdings, NAV, FX and distributions. Company valuation disabled.")
         if profile == "bank":
@@ -348,7 +352,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             raise ValueError(conv_meta["reason"])
         compensation_rows = fins[:8]
         sbc_ratio = _stock_comp_ratio(compensation_rows)
-        method["share_funding"] = {"stock_comp_ratio": sbc_ratio, "reference_price": px.close,
+        method["share_funding"] = {"opening_shares": shares, "stock_comp_ratio": sbc_ratio, "reference_price": px.close,
             "source": "aggregate filed stock compensation / revenue, latest eight quarters",
             "start": compensation_rows[-1].period_end_date.isoformat(), "end": compensation_rows[0].period_end_date.isoformat(),
             "assumption": "Repurchases are capped at modeled quarterly FCF, with unmet share retirements carried as additional dilution in EPS and DCF. Funding uses a constant reference price. Cash reserves and financing proceeds cannot fund repurchases.",
@@ -443,6 +447,16 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             sp = duration(select_policy(economics), terms)
             dcf = equity_dcf(qs, case_conv, discount.cost_of_equity, sp, at, target_date, shares,
                              normalized_income=case_income, reference_price=px.close, stock_comp_ratio=sbc_ratio)
+            if name == "base":
+                from app.valuation_model.stress import conversion_history, stress_cash
+                stress = stress_cash(quarters, case_conv, discount.cost_of_equity, sp, at, target_date,
+                                     shares, px.close, sbc_ratio, case_income, reserves["limit"] if reserves else 0.,
+                                     dcf, conversion_history(fins))
+                method["cash_stress"] = stress
+                if stress["crosses_price"]:
+                    method["warnings"].append("Base DCF sensitivities fall on both sides of the reference price.")
+                if stress["blocked"]:
+                    method["warnings"].append("Some DCF stresses lack funding or valid economic inputs. Inspect the rejected paths.")
             mult_pe, factor = None, None
             if cyclical:
                 mult_eps = case_income * (1 + sp.terminal_growth) ** (horizon_months / 12) / dcf["target_shares"]

@@ -71,3 +71,12 @@ def test_coverage_uses_cutoff_and_deferrals_are_uncovered():
     observed = coverage({"reviews":[]}, reviews, {"ABC","B","C","DEF","E"})
     assert observed == dict(day=str(FIRST), universe=5, supported=2, kept=1)
     assert coverage({"reviews":[{"review":"2026-12-15"}]}, reviews, {"C"})["kept"] == 1
+
+
+def test_newer_incomplete_review_cannot_resurrect_a_buy():
+    from datetime import timedelta
+    t = BOUNDARY - timedelta(seconds=1)
+    for issued in (None, BOUNDARY):
+        pending = prior(run_created=t,run_recorded=t,run_id="recent", event_at=issued, recorded_at=issued)
+        result = classification([prior(run_created=t-timedelta(seconds=5)), pending], FIRST, "ABC")
+        assert result["group"] == "missing" and "incomplete" in result["reason"]

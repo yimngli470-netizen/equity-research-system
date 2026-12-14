@@ -1,5 +1,6 @@
 """Portfolio rollup of the same standing risks shown on the company page."""
 from sqlalchemy import select
+from app.kill_signals.baseline import status_expression
 
 from app.models.kill_signal import KillSignalEvaluation as Evaluation, TickerKillSignal as Signal
 
@@ -12,7 +13,7 @@ async def thesis_alerts(db, tickers):
         .order_by(Evaluation.period_end_date.desc(), Evaluation.id.desc())
         .limit(1).correlate(Signal).scalar_subquery()
     )
-    stmt = select(Signal.ticker, Signal.status, verdict).where(
+    stmt = select(Signal.ticker, status_expression(), verdict).where(
         Signal.ticker.in_(tickers), Signal.status.in_(("active", "tripped"))
     )
     triggered, near = set(), set()

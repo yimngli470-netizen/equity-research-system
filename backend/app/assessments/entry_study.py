@@ -20,10 +20,14 @@ MAX_DAYS = 35
 
 def classification(reports, day, symbol):
     cutoff = datetime.combine(day, time.min, NY)
-    rows = [r for r in reports if r.ticker == symbol and max(
-        r.run_created, r.run_recorded, r.event_at, r.recorded_at) < cutoff]
-    if not rows:
+    runs = [r for r in reports if r.ticker == symbol and max(r.run_created, r.run_recorded) < cutoff]
+    if not runs:
         return dict(group="missing", reason="No prior house report")
+    selected = max(runs, key=lambda r: (r.run_created, r.run_recorded, r.run_id))
+    rows = [r for r in runs if r.run_id == selected.run_id and r.event_at and r.recorded_at
+            and max(r.event_at, r.recorded_at) < cutoff]
+    if not rows:
+        return dict(group="missing", reason="Latest review incomplete at cutoff")
     # Never substitute an older successful rating for a newer failed or deferred review.
     last = max(rows, key=lambda r: (r.run_created, r.event_at, r.recorded_at, r.id))
     b = last.body
@@ -107,11 +111,13 @@ async def entry_study(db, paper, rules):
         raise ValueError("Unknown entry study universe")
     reports = (await db.execute(select(
         Run.ticker, Run.as_of, Run.event_at.label("run_created"), Run.recorded_at.label("run_recorded"),
-        Report.id, Report.run_id, Report.event_at, Report.recorded_at, Report.status, Report.verdict, Report.body)
-        .join(Report, Report.run_id == Run.id).where(
+        Report.id, Run.id.label("run_id"), Report.event_at, Report.recorded_at, Report.status, Report.verdict, Report.body)
+        .outerjoin(Report, (Report.run_id == Run.id) & (Report.author == "house")).where(
             Run.origin.in_(["batch_pipeline", "company_pipeline"]), Run.ticker.in_(symbols),
-            Run.as_of >= FIRST - timedelta(days=MAX_DAYS), Report.author == "house"))).all()
+            Run.as_of >= FIRST - timedelta(days=MAX_DAYS)))).all()
     result = compare(paper, reports)
     if any(r["symbol"] not in symbols for r in result["calls"]):
         raise ValueError("Call outside the registered universe")
-    return dict(result, coverage=coverage(paper, reports, symbols))
+    day = max((date.fromisoformat(r["review"]) for r in paper["reviews"]), default=FIRST)
+    cohort = {symbol: classification(reports, day, symbol) for symbol in sorted(symbols)}
+    return dict(result, coverage=coverage(paper, reports, symbols), cohort=cohort)
