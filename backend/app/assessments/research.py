@@ -61,6 +61,25 @@ def make_request(run, author, facts, opus_model):
                       "Allowed stances: " + ", ".join(STANCES) + "."}}
 
 
+def _following_report(before, after, stance):
+    """Accept one complete original article with one explicit, matching long-term rating."""
+    if stance not in STANCES or re.search(r"(?mi)^# |^(?:\*{2})?(?:Rating|Stance)\s*:", before):
+        return None
+    report = re.sub(r"^---[ \t]*\r?\n\s*", "", after, count=1).strip()
+    if not report.startswith("# ") or len(re.findall(r"(?m)^# ", report)) != 1:
+        return None
+    # Never use a recommendation in a scenario, conditional sentence or short-term outlook.
+    sections = re.findall(r"(?im)^## (?:\d+\.\s*)?(?:Rating logic|Investment decision|Three-year rating)"
+                          r"\s*\r?\n\s*\*\*([A-Za-z ]+?)\s+at\s+\$[\d,.]+[.!]?\*\*", report)
+    ratings = re.findall(r"(?im)^(?:\*\*)?(?:Rating|Stance)\s*:\s*\**"
+                         r"(Strong Buy|Strong Sell|Buy|Hold|Sell|Insufficient evidence)\b", report)
+    if (len(sections) != 1 or sections[0].casefold() != stance.casefold()
+            or any(x.casefold() != stance.casefold() for x in ratings)
+            or len(re.findall(r"(?m)^## ", report)) < 2):
+        return None
+    return report
+
+
 def decode_answer(raw, *, require_outlook=False):
     appendix = ""
     if isinstance(raw, str):
@@ -80,6 +99,10 @@ def decode_answer(raw, *, require_outlook=False):
                         and isinstance(parsed.get("stance"), str)
                         and re.search(r"\b(?:Rating|Stance)\s*:\s*\**" + re.escape(parsed["stance"])
                                       + r"(?=[\s*.,|·]|$)", report, re.I)):
+                    parsed["report_markdown"] = report
+            if isinstance(parsed, dict) and "report_markdown" not in parsed and appendix:
+                report = _following_report(raw[:block.start()], appendix, parsed.get("stance"))
+                if report:
                     parsed["report_markdown"] = report
             raw = parsed
         else:

@@ -110,33 +110,38 @@ def collect(proposed):
             result = {"job_id": digest(job), "at": now(), "error": str(exc)[:700]}
         if result is None:
             return None
-        if result["job_id"] != digest(job):
-            raise ValueError("Outcome does not match saved research request")
-        evidence = {"request": job, "receipt": result}
-        fields = {"model": job["model"], "event_at": datetime.fromisoformat(result["at"]), "evidence": evidence}
-        try:
-            if "error" in result:
-                raise ValueError(result["error"])
-            response = result["response"]
-            answer = decode_answer(response["answer"], require_outlook="outlook_date" in job["prompt"])
-        except (ValueError, TypeError, KeyError) as exc:
-            return {**fields, "status": "failed", "verdict": None, "body": {"error": str(exc)[:700]}}
-        body = {"report_markdown": answer["report_markdown"], "sources": answer["sources"],
-                "web_tool_calls": len(response.get("web_calls", [])), "targets": []}
-        for field in ("quote_usd", "quote_date", "required_return_pct"):
-            if field in answer:
-                body[field] = answer[field]
-        from app.assessments.scenario_math import calculate
-        target, calculation = calculate(answer.get("scenarios_36m"), answer["target_usd"])
-        if calculation:
-            body["scenario_calculation"] = calculation
-        if target is not None:
-            body["targets"].append({"date": job["prompt"]["target_date"], "usd": target})
-        if "outlook_date" in job["prompt"]:
-            body["outlook_12m"] = dict(answer["outlook_12m"], date=job["prompt"]["outlook_date"])
-        from app.reconciliation.service import analyst_check
-        body["reconciliation"] = analyst_check(body, answer["stance"], job["prompt"], fields["event_at"]).snapshot()
-        return {**fields, "status": "published", "verdict": answer["stance"], "body": body}
+        return report_from_response(job, result)
+
+
+def report_from_response(job, result):
+    """Decode one immutable provider receipt without dispatching or polling a job."""
+    if result["job_id"] != digest(job):
+        raise ValueError("Outcome does not match saved research request")
+    evidence = {"request": job, "receipt": result}
+    fields = {"model": job["model"], "event_at": datetime.fromisoformat(result["at"]), "evidence": evidence}
+    try:
+        if "error" in result:
+            raise ValueError(result["error"])
+        response = result["response"]
+        answer = decode_answer(response["answer"], require_outlook="outlook_date" in job["prompt"])
+    except (ValueError, TypeError, KeyError) as exc:
+        return {**fields, "status": "failed", "verdict": None, "body": {"error": str(exc)[:700]}}
+    body = {"report_markdown": answer["report_markdown"], "sources": answer["sources"],
+            "web_tool_calls": len(response.get("web_calls", [])), "targets": []}
+    for field in ("quote_usd", "quote_date", "required_return_pct"):
+        if field in answer:
+            body[field] = answer[field]
+    from app.assessments.scenario_math import calculate
+    target, calculation = calculate(answer.get("scenarios_36m"), answer["target_usd"])
+    if calculation:
+        body["scenario_calculation"] = calculation
+    if target is not None:
+        body["targets"].append({"date": job["prompt"]["target_date"], "usd": target})
+    if "outlook_date" in job["prompt"]:
+        body["outlook_12m"] = dict(answer["outlook_12m"], date=job["prompt"]["outlook_date"])
+    from app.reconciliation.service import analyst_check
+    body["reconciliation"] = analyst_check(body, answer["stance"], job["prompt"], fields["event_at"]).snapshot()
+    return {**fields, "status": "published", "verdict": answer["stance"], "body": body}
 
 
 async def collect_and_save(job):
