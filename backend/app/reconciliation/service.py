@@ -22,7 +22,8 @@ AUTHORS = ("house", "opus", "astra")
 
 async def live_rows(db, ticker):
     fields = ("period_end_date", "filed_date", "as_of", "source", "revenue", "operating_income",
-              "gross_profit", "shares_outstanding", "eps", "net_income", "free_cash_flow", "operating_cash_flow")
+              "gross_profit", "shares_outstanding", "eps", "net_income", "free_cash_flow", "operating_cash_flow",
+              "cash_and_equivalents")
     rows = (await db.execute(select(*(getattr(Financial, field) for field in fields))
             .where(Financial.ticker == ticker).order_by(Financial.period_end_date.desc()).limit(12))).mappings()
     return [dict(r) for r in rows]
@@ -69,6 +70,15 @@ async def before_target(db, ticker, forecast_id, values, judge, at):
     statements(audit, {"financials": rows}, at)
     if forecast_id:
         await forecast_check(db, audit, ticker, forecast_id, rows)
+    for name, case in values["scenarios"].items():
+        reserve = case.get("operating_reserve")
+        if reserve:
+            source = rows[0] if rows else {}
+            if (source.get("source") != "edgar" or reserve.get("period") != str(source.get("period_end_date"))
+                    or reserve.get("filed") != str(source.get("filed_date"))
+                    or (method.get("reserve_tests") or {}).get(name) != reserve):
+                audit.add("block", "reserve_source", "The draw is missing a matching filed cash balance.")
+            audit.compare("reserve_cash", name + " cash", reserve.get("cash"), source.get("cash_and_equivalents"), .01)
     cash_flows(audit, values["scenarios"], at, iso(method["target_date"]))
     pricing(audit, dict(values, scenarios=scenario_summary(values["scenarios"]), as_of=str(at)), judge or {})
     method["reconciliation"] = audit.snapshot()

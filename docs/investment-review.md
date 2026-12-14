@@ -111,7 +111,9 @@ question to resolve for that company. A fictional example follows.
 | subscription | DCF with funded shares and dilution | Own trailing P/S at comparable operating margins |
 | earnings | Comparable forward P/E | Equity DCF |
 | cycle, equipment | Mid-cycle earnings and P/E | Cycle DCF |
-| bank, fund | Residual income or holdings look-through | Unpriced until specialist models and verified inputs are available |
+| bank | Residual income per share | Compare against discounted distributions, research only |
+| foreign listing | Normalized earnings, growth and payout | Translate to the listing currency once, research only |
+| fund | Holdings and currency shocks on NAV | Check sponsor price, separate income, research only |
 
 New names without an assignment use the general economic policy. Changing an
 assignment changes the forecast cache key. The original research history stays
@@ -197,6 +199,31 @@ their own date. References older than 31 days are withheld. These files are
 maintained outside Git and do not refresh automatically. Current reference
 checks never fill in an older report or its return history.
 
+**Specialist scenarios.** An optional private file named
+`<TICKER>.outlook.json` next to the input files supplies dated assumptions for
+`app/valuation_model/specialist_models.py`. Inspect the bear, base and bull
+estimates as alternatives with no assigned probabilities. A fund whose NAV
+predates the latest closing price is a historical illustration. A missing or
+expired plan cannot replace a published forecast. A stale reference or a failed
+calculation never grants permission to enter a position.
+
+**Calculator tests.** The stock page can show a dated, unweighted 12-month
+sensitivity in the research details. The private `<TICKER>.trial.json` and
+`<TICKER>.reconciled.json` must agree on their hash, inputs and displayed
+calculations. A newer report, changed statement period or age over 30 days hides
+the test. It cannot enter forecast history, position sizing or performance scores.
+
+For missing quarterly diluted EPS, the importer recognizes two specific GAAP
+quarterly statement layouts. It checks period, unit scale, revenue, net income,
+diluted shares and EPS before supplementing the forecast packet. It preserves
+the original financial row. An unlinked note is kept apart from guidance evidence.
+Each required guidance item still needs a supported citation.
+
+A reinvestment stress case may draw up to 10% of recently filed cash as a
+sensitivity. Operating shortfalls remain in the cash flows. The balance must
+be restored before the final forecast year, ahead of buybacks. This ceiling is
+a modeling assumption. Any draw blocks publication pending a liquidity review.
+
 **Portfolio risk.** The book uses all positions at the same closing date and
 cash when actual quantities are available. Otherwise a complete set of
 estimated equity weights may be used, excluding cash. The 20% shocks hold
@@ -205,6 +232,36 @@ once at the start of the window and assumes zero interest on cash. The
 calculation requires all 64 matching adjusted closes, including SPY.
 It illustrates sensitivity and opportunity cost. It cannot measure the
 owner's actual past returns. Neither these estimates nor correlations feed sizing.
+
+The heading links to each holding with a triggered thesis risk or an active
+warning in the most recent evaluation. A triggered risk takes precedence.
+A missing warning does not confirm that the company has been evaluated.
+
+## Testing the link between fundamentals and technical entries
+
+The read-only entry study v1 begins with the December 14, 2026 paper 010
+review. Can a prior positive house assessment improve realized dollar profit
+on the same technical calls? Use only the latest eligible house run and report
+recorded before the review day starts in New York. Require a published Buy or
+Strong Buy from the preceding 35 days with a positive 1–3 year thesis, a
+matching reconciled valuation above its dated price and no material disagreement.
+A newer unsuccessful review cannot be replaced by an older success. Show missing
+evidence separately from contrary assessments. The coverage line uses the same
+cutoff across the entire registered stock universe for the latest review, or
+the first scheduled review while the ledger is empty.
+
+Apply this rule to the original AI paper entries. Keep original sizes, costs,
+distributions and exits. A skipped trade contributes zero, with no replacement,
+interest or reinvestment. Count realized outcomes only after matching closed
+trades and reconciling the ledger total. The two results use different capital
+and exposure. This diagnostic cannot measure an executable portfolio's return.
+
+Before using real capital, define a separate forward portfolio test with fixed
+rules for available cash, position sizes, exits and costs. Compare against
+technical-only, fundamental-only, passive and matched-exposure controls. Check
+drawdown, turnover, uncertainty and performance on untouched later periods and
+across different market conditions. Log rule changes as new experiments.
+No part of this study sends orders.
 
 ## Record a review
 

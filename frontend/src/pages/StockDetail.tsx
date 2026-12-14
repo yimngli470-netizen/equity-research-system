@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import type {
   AnalysisReport,
+  KillSignalBuckets,
   Decision,
   ScreenRank,
   Stock,
@@ -11,6 +12,7 @@ import type {
 } from '../api/client';
 import AgentLayoutToggle from '../components/detail/AgentLayoutToggle';
 import AgentReports, { type AgentLayout } from '../components/detail/AgentReports';
+import ResearchBrief, { ScenarioTest } from '../components/detail/ResearchBrief';
 import DecisionPanel from '../components/detail/DecisionPanel';
 import AssessmentHistory from '../components/detail/AssessmentHistory';
 import DetailHeader from '../components/detail/DetailHeader';
@@ -47,6 +49,12 @@ export default function StockDetail() {
   const [valuation, setValuation] = useState<ValuationResponse | null>(null);
   const [reports, setReports] = useState<AnalysisReport[]>([]);
   const [loading, setLoading] = useState(true);
+  const generation = useRef(0);
+  const riskPanel = useRef<HTMLDetailsElement>(null);
+  const [signals, setSignals] = useState<KillSignalBuckets | null>();
+  const risks = signals?.ticker === ticker ? signals : undefined;
+  const tripped = risks?.tripped.length ?? 0;
+  const near = risks?.active.filter(r => r.evaluation?.verdict === 'approaching').length ?? 0;
 
   const { running, message: pipelineMsg, warnings: pipelineWarnings } = usePipelineState(ticker);
   const [dataRefreshKey, setDataRefreshKey] = useState(0);
@@ -79,6 +87,8 @@ export default function StockDetail() {
   }, [running, ticker]);
 
   async function loadAll() {
+    setSignals(undefined);
+    const request = ++generation.current;
     setLoading(true);
     try {
       const [stockData, scoreData, decisionData, valuationData, reportsData, screenData] =
@@ -90,6 +100,7 @@ export default function StockDetail() {
           api.analysis.list(ticker).catch(() => []),
           api.scoring.screen().catch(() => [] as ScreenRank[]),
         ]);
+      if (request !== generation.current) return;
       setStock(stockData);
       setScore(scoreData);
       setDecision(decisionData);
@@ -97,9 +108,9 @@ export default function StockDetail() {
       setReports(reportsData);
       setScreenRank(screenData.find((r) => r.ticker === ticker) ?? null);
     } catch {
-      setStock(null);
+      if (request === generation.current) setStock(null);
     } finally {
-      setLoading(false);
+      if (request === generation.current) setLoading(false);
     }
   }
 
@@ -117,7 +128,7 @@ export default function StockDetail() {
     navigate('/');
   }
 
-  if (loading) {
+  if (loading || (stock && stock.ticker !== ticker)) {
     return <div style={{ color: 'var(--color-ink-3)', fontSize: 13 }}>Loading…</div>;
   }
   if (!stock) {
@@ -191,64 +202,98 @@ export default function StockDetail() {
         </div>
       )}
 
+      <ErrorBoundary label="Current research snapshot">
+        <ResearchBrief ticker={ticker} decision={decision} />
+        {(tripped > 0 || near > 0 || signals === null) &&
+          <button type="button" className="brief-risk" onClick={() => {
+            const panel = riskPanel.current;
+            if (!panel) return;
+            panel.open = true;
+            panel.querySelector('summary')?.focus({preventScroll:true});
+            panel.scrollIntoView({block:'start'});
+          }}>
+            <strong>{signals === null ? 'Risk check unavailable' :
+              [tripped ? tripped+' triggered' : '', near ? near+' approaching' : ''].filter(Boolean).join(' · ')}</strong>
+            <span>Review thesis risks ↓</span>
+          </button>}
+      </ErrorBoundary>
       <ErrorBoundary label="Independent assessment history">
         <AssessmentHistory key={ticker + ':' + dataRefreshKey} ticker={ticker} />
       </ErrorBoundary>
 
-      <ErrorBoundary label="Price chart">
-        <PriceChart ticker={ticker} refreshKey={dataRefreshKey} />
-      </ErrorBoundary>
-
-      {decision && (
-        <ErrorBoundary label="Decision panel">
-          <DecisionPanel decision={decision} />
-        </ErrorBoundary>
-      )}
-
-      <ErrorBoundary label="Research note">
-        <ResearchNotePanel ticker={ticker} refreshKey={dataRefreshKey} />
-      </ErrorBoundary>
-
-      {screenRank && (
-        <ErrorBoundary label="Screen rank">
-          <ScreenRankBar rank={screenRank} />
-        </ErrorBoundary>
-      )}
-
-      {score && (
-        <ErrorBoundary label="Score breakdown">
-          <div className="score-risk-grid">
-            <ScoreBreakdownPanel score={score} />
-            <RiskFlagsPanel flags={decision?.risk_flags || []} />
+      {decision && <ErrorBoundary label="House valuation">
+        <details className="research-fold">
+          <summary><span>House reasoning &amp; valuation</span><small>{decision.date}</small></summary>
+          <div className="fold-body">
+            <DecisionPanel decision={decision} />
           </div>
-        </ErrorBoundary>
-      )}
-
-      {/* Sits with the risk material, above the agent reports: it's the sell discipline, and the
-          judge's proposals land here for review after each run. */}
-      <ErrorBoundary label="Kill signals">
-        <KillSignalsPanel ticker={ticker} refreshKey={dataRefreshKey} />
+        </details>
+      </ErrorBoundary>}
+      <ErrorBoundary label="Model test">
+        <ScenarioTest pt={decision?.price_target}/>
       </ErrorBoundary>
+      <details className="research-fold">
+        <summary><span>Price history</span><small>1 month to 5 years</small></summary>
+        <div className="fold-body">
+          <ErrorBoundary label="Price chart">
+            <PriceChart ticker={ticker} refreshKey={dataRefreshKey} />
+          </ErrorBoundary>
+        </div>
+      </details>
+      <details className="research-fold" ref={riskPanel}>
+        <summary><span>Thesis &amp; risks</span><small>Research note and signals</small></summary>
+        <div className="fold-body">
+          <ErrorBoundary label="Kill signals">
+            <KillSignalsPanel ticker={ticker} refreshKey={dataRefreshKey} onSignals={setSignals} />
+          </ErrorBoundary>
+          <ErrorBoundary label="Research note">
+            <ResearchNotePanel ticker={ticker} refreshKey={dataRefreshKey} />
+          </ErrorBoundary>
 
-      <SectionHeader
-        kicker="Agents"
-        title="AI Research"
-        sub={
-          agentsOrdered.length > 0
-            ? `${agentsOrdered.length} agent${agentsOrdered.length !== 1 ? 's' : ''} reported${agentsOrdered.some((a) => a.agent_type === 'validation') ? ' · validation cross-checked claims against DB' : ''}`
-            : 'No agent reports yet — click Run full pipeline above.'
-        }
-        actions={<AgentLayoutToggle value={agentLayout} onChange={setAgentLayout} />}
-      />
-      <ErrorBoundary label="Agent reports">
-        <AgentReports agents={agentsOrdered} layout={agentLayout} />
-      </ErrorBoundary>
+          {screenRank && (
+            <ErrorBoundary label="Screen rank">
+              <ScreenRankBar rank={screenRank} />
+            </ErrorBoundary>
+          )}
 
-      <div style={{ marginTop: 28 }}>
-        <ErrorBoundary label="Financials table">
-          <FinancialsTable ticker={ticker} refreshKey={dataRefreshKey} />
-        </ErrorBoundary>
-      </div>
+          {score && (
+            <ErrorBoundary label="Score breakdown">
+              <div className="score-risk-grid">
+                <ScoreBreakdownPanel score={score} />
+                <RiskFlagsPanel flags={decision?.risk_flags || []} />
+              </div>
+            </ErrorBoundary>
+          )}
+        </div>
+      </details>
+      <details className="research-fold">
+        <summary><span>House research</span><small>Earnings, industry and debate</small></summary>
+        <div className="fold-body">
+          <SectionHeader
+            kicker="Agents"
+            title="AI Research"
+            sub={
+              agentsOrdered.length > 0
+                ? `${agentsOrdered.length} agent${agentsOrdered.length !== 1 ? 's' : ''} reported${agentsOrdered.some((a) => a.agent_type === 'validation') ? ' · validation cross-checked claims against DB' : ''}`
+                : 'No agent reports yet — click Run full pipeline above.'
+            }
+            actions={<AgentLayoutToggle value={agentLayout} onChange={setAgentLayout} />}
+          />
+          <ErrorBoundary label="Agent reports">
+            <AgentReports agents={agentsOrdered} layout={agentLayout} />
+          </ErrorBoundary>
+        </div>
+      </details>
+      <details className="research-fold">
+        <summary><span>Financial statements</span><small>Quarterly results</small></summary>
+        <div className="fold-body">
+          <div style={{ marginTop: 28 }}>
+            <ErrorBoundary label="Financials table">
+              <FinancialsTable ticker={ticker} refreshKey={dataRefreshKey} />
+            </ErrorBoundary>
+          </div>
+        </div>
+      </details>
     </div>
   );
 }

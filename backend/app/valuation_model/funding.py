@@ -2,7 +2,8 @@
 
 Operating assumptions remain unchanged. When quarterly FCF cannot fund the requested
 gross repurchases, fewer shares are retired; the difference remains in all later quarters.
-No existing cash balance, borrowing, or cash proceeds from issuance are assumed.
+An explicit cash reserve may bridge a temporary operating shortfall on a dated
+reinvestment budget. It cannot fund repurchases or be added to equity value.
 """
 from __future__ import annotations
 
@@ -15,14 +16,14 @@ from app.valuation_model.routes import projected_cash
 
 
 def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: float,
-                      reference_price: float, stock_comp_ratio: float) -> tuple[list[dict], list[dict]]:
+                      reference_price: float, stock_comp_ratio: float, reserve_limit: float = 0.) -> tuple[list[dict], list[dict]]:
     """Return a new funded path and an audit entry for each binding cash constraint.
 
     Requested net issuance is preserved, including issuance beyond the SBC share proxy.
     Net repurchases are reduced only as needed to fit that quarter's modeled cash budget.
     Unchanged paths retain their original EPS precision and all supplied fields exactly.
     """
-    parameters = (shares_now, conversion, reference_price, stock_comp_ratio)
+    parameters = (shares_now, conversion, reference_price, stock_comp_ratio, reserve_limit)
     if any(number(v) is None for v in parameters):
         raise ValueError("Share funding inputs must be finite numbers")
     if shares_now <= 0 or conversion <= 0 or reference_price <= 0 or stock_comp_ratio < 0:
@@ -30,6 +31,9 @@ def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: fl
     if not isinstance(quarters, list) or not quarters:
         raise ValueError("A nonempty quarterly forecast is required for share funding")
 
+    if reserve_limit < 0:
+        raise ValueError("Negative operating reserve")
+    drawn = 0.
     output, adjustments = [], []
     previous_requested = previous_funded = float(shares_now)
     previous_date = None
@@ -51,8 +55,21 @@ def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: fl
         fcf, sbc = projected_cash(row, ni, conversion), revenue * stock_comp_ratio
         if not math.isfinite(fcf) or not math.isfinite(sbc):
             raise ValueError("Projected cash funding amounts must be finite")
-        if fcf < 0:
-            raise ValueError(f"Operating funding gap through {end}: projected FCF is negative; cash reserves and financing are not modeled")
+        if "reserve_drawn" in row or "reserve_change" in row:
+            raise ValueError("Cash reserves must be calculated from the original forecast")
+        if drawn or fcf < 0:
+            # Restore the opening reserve at par first. No new debt, interest,
+            # or surplus cash credited as additional value. Preserve gross FCF.
+            opening = drawn
+            drawn = max(0., opening - fcf)
+            if not reserve_limit or "operating_cash_margin" not in row:
+                raise ValueError(f"Operating funding gap through {end}: projected FCF is negative; cash reserves and financing are not modeled")
+            if drawn > reserve_limit:
+                raise ValueError(f"Operating funding gap through {end}: shortfall exceeds the available reserve")
+            if len(output) >= len(quarters) - 4:
+                raise ValueError("Operating funding gap must clear before the final cash-conversion year")
+            row = dict(row, reserve_change=drawn - opening, reserve_drawn=drawn)
+            fcf = max(0., fcf - opening)
 
         requested_change = requested - previous_requested
         desired = max(0., sbc - requested_change * reference_price)
@@ -97,8 +114,8 @@ def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: fl
                 "additional_shares": (funded - previous_funded) - requested_change,
                 "cumulative_additional_shares": float(carry),
                 "reference_price": reference_price,
-                "reason": "Quarterly FCF limits gross repurchases; unretired shares carry forward. "
-                          "Operating assumptions are unchanged; no cash reserves, borrowing or issuance proceeds are assumed.",
+                "reason": "Only surplus quarterly cash after reserve restoration can fund repurchases. "
+                          "Unretired shares carry forward.",
             })
         output.append(updated)
         previous_requested, previous_funded, previous_date = requested, funded, end

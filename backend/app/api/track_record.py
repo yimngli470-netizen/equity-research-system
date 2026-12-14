@@ -158,3 +158,16 @@ def paper_ledger():
     from pathlib import Path
     path = Path(__file__).resolve().parents[2] / "config/research/paper/dashboard.json"
     return json.loads(path.read_text()) if path.is_file() else {"verified": None}
+
+
+@router.get("/entry-study")
+async def entry_study_results(db: AsyncSession = Depends(get_db)):
+    """This comparison cannot save orders or change the underlying technical study."""
+    from app.assessments.entry_study import entry_study
+    import json
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "config/research/paper/forward-010/manifest.json"
+    try:
+        return await entry_study(db, paper_ledger(), json.loads(path.read_text())["rules"])
+    except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError, OSError):
+        return {"unavailable": True}

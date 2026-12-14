@@ -55,12 +55,20 @@ export default function Portfolio() {
   return (
     <div>
       <h1 style={{ fontSize: 22, fontWeight: 700, color: 'var(--color-ink)', margin: '0 0 4px' }}>Portfolio</h1>
-      <p style={{ fontSize: 13, color: 'var(--color-ink-3)', margin: '0 0 22px', maxWidth: '74ch' }}>
-        The real book the sizing engine reasons about. Weights are fractions of total capital
-        (holdings + cash), so every decision reports the delta against what you actually hold — "add
-        2%" or "trim 1.5%", not just an abstract target.
-      </p>
-
+      {book && <nav className="portfolio-focus" aria-label="Portfolio research">
+        <span>{book.n_positions} {book.n_positions === 1 ? 'holding' : 'holdings'}</span>
+        {book.alerts && (['tripped','approaching'] as const).map(level => {
+          const names = book.alerts![level];
+          return names.length ? <div key={level} className={level}>
+            <strong>{level==='tripped' ? 'Risk triggered' : 'Near threshold'}</strong>
+            {names.map(name => <Link key={name} to={'/stock/'+name}>{name}</Link>)}
+          </div> : null;
+        })}
+        <div className="research-links">
+          <Link to="/track-record#disagreements">Disagreements</Link>
+          <Link to="/track-record#technical">Paper results</Link>
+        </div>
+      </nav>}
       {book && (
         <Card padding={20} style={{ marginBottom: 18 }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 30, alignItems: 'flex-end' }}>

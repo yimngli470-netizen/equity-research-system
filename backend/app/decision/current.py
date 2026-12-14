@@ -40,6 +40,20 @@ async def latest_price_target(db: AsyncSession, ticker: str) -> dict | None:
         route = route_for(ticker)
         check = await specialist_check(db, ticker, route)
         value["reference_check"] = check
-        if check and value["method"].get("status") == "unavailable":
+        if (check or {}).get("outlook"):
+            model = check["outlook"]
+            stale = model["historical"]
+            value["notice"] = dict(
+                title="Historical scenario test" if stale else "Scenario test only",
+                reason=(f"Inputs cover {model['as_of']}. Latest stored close {model['latest_close']}."
+                        if stale else "Three unweighted cases are available. No investment rating follows from them."),
+                action="Updated inputs and model validation are required." if stale else
+                       "The model needs an independent track record before it can inform an entry.")
+        elif check and value["method"].get("status") == "unavailable":
             value["notice"] = valuation_notice(value["method"], current_route=route)
+    if not value.get("reference_check"):
+        from app.valuation_model.trials import current_trial
+        trial = current_trial(ticker, pt.as_of, latest_end)
+        if trial:
+            value["model_trial"] = trial
     return value

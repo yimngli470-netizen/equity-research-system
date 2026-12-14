@@ -88,6 +88,9 @@ def valuation_notice(method, judge=None, *, current_route=None):
     if blocks:
         return notice("Financial checks failed", blocks[0],
                       "The system must reconcile the inputs before it can publish a price.")
+    if status == "review_required" and method.get("reserve_tests") and not blocks:
+        return notice("Liquidity check needed", "One scenario depends on drawing cash during heavy reinvestment.",
+                      "Check available cash and commitments before relying on a price.")
     if status == "review_required" and issue.startswith("Judge challenged the scenario range."):
         explanation = issue.removeprefix("Judge challenged the scenario range.").strip()
         trigger = ((judge or {}).get("investment_action") or {}).get("review_trigger") or method.get("review_trigger")

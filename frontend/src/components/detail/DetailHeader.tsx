@@ -26,7 +26,7 @@ export default function DetailHeader({ stock, valuation, onRunPipeline, onRemove
   if (valuation?.peg_ratio != null) meta.push(`PEG ${valuation.peg_ratio.toFixed(2)}`);
 
   return (
-    <div style={{ marginBottom: 28 }}>
+    <div className="stock-mast">
       <Link
         to="/"
         style={{
@@ -41,14 +41,7 @@ export default function DetailHeader({ stock, valuation, onRunPipeline, onRemove
         ← Coverage
       </Link>
 
-      <div className="detail-heading"
-        style={{
-          display: 'flex',
-          alignItems: 'flex-start',
-          justifyContent: 'space-between',
-          gap: 24,
-        }}
-      >
+      <div className="detail-heading">
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, marginBottom: 6, flexWrap: 'wrap' }}>
             <h1
@@ -82,26 +75,9 @@ export default function DetailHeader({ stock, valuation, onRunPipeline, onRemove
               </span>
             )}
           </div>
-          {meta.length > 0 && (
-            <div
-              style={{
-                display: 'flex',
-                gap: 14,
-                fontSize: 12,
-                color: 'var(--color-ink-3)',
-                flexWrap: 'wrap',
-              }}
-            >
-              {meta.map((m, i) => (
-                <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 14 }}>
-                  {i > 0 && <span style={{ color: 'var(--color-ink-3)' }}>·</span>}
-                  <span>{m}</span>
-                </span>
-              ))}
-            </div>
-          )}
+          {meta.length > 0 && <div className="mast-meta">{meta.join('  ·  ')}</div>}
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
+        <div className="detail-price-actions">
           <div
             style={{
               fontSize: 32,
@@ -116,9 +92,9 @@ export default function DetailHeader({ stock, valuation, onRunPipeline, onRemove
           </div>
           <div style={{ fontSize: 13 }}>
             <ChangePct pct={stock.price_change_pct} />
-            <span style={{ color: 'var(--color-ink-3)', marginLeft: 6 }}>today</span>
+            <span style={{ color: 'var(--color-ink-3)', marginLeft: 6 }}>{stock.price_date ? 'as of '+stock.price_date : 'Date unavailable'}</span>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div className="detail-actions" style={{ display: 'flex', gap: 8 }}>
             <Btn variant="danger" size="md" onClick={onRemove}>
               Remove
             </Btn>

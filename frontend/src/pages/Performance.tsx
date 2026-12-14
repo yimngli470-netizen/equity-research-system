@@ -228,6 +228,38 @@ function PaperBook({book}:{book:Book}){
   </>;
 }
 
+type EntryComparison = {
+  unavailable?: boolean; closed: number; baseline: number; filtered: number; difference: number;
+  coverage:{day:string; universe:number; supported:number; kept:number};
+  groups:Record<'kept'|'skipped'|'missing', {n:number;net:number;wins:number}>;
+  calls:{symbol:string;day:string;reason:string;as_of?:string;report?:string;pnl?:number;exit?:string}[];
+};
+
+function EntryStudy(){
+  const {data:s,error} = useLive<EntryComparison>('entry-study');
+  if(error || !s || s.unavailable) return <p role="status">{error || (s ? 'Entry comparison unavailable. Check the paper ledger.' : 'Checking prior house reports…')}</p>;
+  const groups = {kept:'House buy', skipped:'Other rating', missing:'No qualifying review'};
+  return <section className="entry-study">
+    <header><h3>Does a house buy improve technical entries?</h3><span>Research only · v1</span></header>
+    {s.closed ? <>
+      <div className="entry-pair">{([['All technical entries',s.baseline],['House buys only',s.filtered],['Difference',s.difference]] as const).map(([k,v]) =>
+        <div key={k}>{k}<strong className={tone(v)}>{price(v)}</strong></div>)}</div>
+      <p>Realized P&amp;L on {s.closed} closed trades · {s.groups.kept.n} kept · {s.groups.missing.n} lacked a qualifying review.
+        {!s.groups.kept.n && ' The filter has kept no closed trades. This only compares trading with cash.'}</p>
+    </> : <p>{s.calls.length ? s.calls.length+' technical buy calls. No closed trades to compare.' : 'Waiting for the first technical buy. There is no performance evidence yet.'}</p>}
+    {s.coverage && <p>House coverage at the {s.coverage.day} cutoff · {s.coverage.supported} of {s.coverage.universe} stocks had a qualifying valuation · {s.coverage.kept} met the buy rule.
+      {s.coverage.supported === 0 && ' Missing evidence leaves the filter in cash.'}</p>}
+    <details><summary>Rules and matching reports</summary>
+      <p>For each 010 technical buy from Dec 14, 2026, use the latest house run available before midnight Eastern starting that review day. Keep only a Buy or Strong Buy up to 35 days old with a positive thesis, reconciled upside and no material method disagreement. A failed or missing review skips the trade.</p>
+      <p>Compare only completed trades at their original size and exit, after costs and dividends. Skips earn zero. No new picks or reinvestment. A smaller loss can simply reflect less exposure. This measures closed trades only. Portfolio returns and live execution remain untested.</p>
+      {s.closed > 0 && keys(groups).map(k=><p key={k}>{groups[k]} · {s.groups[k].wins} wins in {s.groups[k].n} closed · {price(s.groups[k].net)}</p>)}
+      {s.calls.slice().reverse().map(c=><p key={c.day+c.symbol}><strong>{c.day} · {c.symbol}</strong> · {c.reason}
+        {c.report && <> · <Link to={'/stock/'+c.symbol+'?assessment='+encodeURIComponent(c.report)+'#assessment-history'}>House run {c.as_of}</Link></>}
+        {' · '}{c.exit ? 'Closed '+c.exit+' at '+price(c.pnl)+' net' : 'No closed trade'}</p>)}
+    </details>
+  </section>;
+}
+
 function Technical(){
   const {data:p,error} = useLive<Paper>('paper');
   if(error||!p?.verified) return <p>{error || (p?'Paper ledger unavailable.':'Loading paper records…')}</p>;
@@ -235,6 +267,7 @@ function Technical(){
     <h2>Forward paper trading <small>010 · {p.through?'Accounted through '+p.through:'First review '+p.first}</small></h2>
     <p>{p.model} reviews the five strongest eligible stocks and open positions before the bell. Simulated orders use the following opening price with gap limits, fees and slippage. Close data arrive the next morning.</p>
     <PaperBook book={p.forward}/>
+    <EntryStudy/>
     <p>{p.through?p.controls.ahead+' of '+p.controls.n+' random portfolios matched or beat AI. Median return '+pct(p.controls.median)+'.':'Waiting for the first eligible session. All simulated accounts start at $100,000.'} Last verified {new Date(p.verified).toLocaleString()}.</p>
     {p.reviews.slice().reverse().map(r=><details className="perf-guide" key={r.review}><summary>{r.review} · {clean(r.status)} · {r.picks.join(', ')||'No eligible entries'}</summary>
       <p>Signals through {r.session}</p>{r.decisions?.map(d=><p key={d.symbol}><strong>{d.symbol} · {d.action}</strong> {d.thesis}</p>)}</details>)}

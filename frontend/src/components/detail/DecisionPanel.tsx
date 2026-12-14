@@ -214,10 +214,11 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
       {notice}
       {pt.method?.assignment && <p>{pt.method.assignment.primary} · {pt.method.assignment.driver}</p>}
       {pt.notice ? <ValuationNotice value={pt.notice}/> : <p>{pt.method?.issues?.join(' ') || 'No house target available.'}</p>}
-      {pt.reference_check && <div className="valuation-reference">
+      {pt.reference_check && !pt.reference_check.outlook && <div className="valuation-reference">
         <strong>{pt.reference_check.title}</strong>
         {pt.reference_check.through && <span> · {pt.reference_check.through} · Reference only</span>}
         <p>{pt.reference_check.summary} {pt.reference_check.detail}</p>
+        {pt.reference_check.outlook_issue && <p>{pt.reference_check.outlook_issue}</p>}
       </div>}
       {pt.method?.status === 'review_required' && pt.scenarios && Object.keys(pt.scenarios).length > 0 &&
         pt.probabilities?.source !== 'financial reconciliation required' &&

@@ -1,0 +1,97 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import type { Decision, PriceTargetInfo } from '../../api/client';
+import './ResearchBrief.css';
+
+const usd = new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'});
+const names = {bear:'Bear',base:'Base',bull:'Bull'};
+const reasons = {
+  adjusted_eps:'Adjusted earnings could not be matched to the issuer’s figures.',
+  financial_reconciliation:'A financial calculation did not reconcile.',
+  valuation:'A reviewed valuation is missing or no longer supports entry.',
+  method_disagreement:'The valuation methods disagree materially.',
+};
+type Review = {review:string; session:string; status:string; decisions?:{symbol:string;action:string;thesis:string}[]};
+type Paper = {verified?:string;first:string;reviews:Review[]};
+
+function PaperRead({ticker}:{ticker:string}) {
+  const [paper,set] = useState<Paper | null>();
+  useEffect(()=>{
+    const ctrl = new AbortController();
+    let busy = false;
+    async function load(){
+      if (busy || document.hidden) return;
+      busy = true;
+      try{
+        const response = await fetch('/api/track-record/paper',{signal:ctrl.signal,cache:'no-store'});
+        if(!response.ok) throw Error();
+        const body = await response.json();
+        if (!ctrl.signal.aborted) set(body?.verified && Array.isArray(body.reviews) ? body : null);
+      } catch { if (!ctrl.signal.aborted) set(null); }
+      finally { busy=false; }
+    }
+    void load();
+    const timer = setInterval(load,60000);
+    document.addEventListener('visibilitychange',load);
+    return ()=>{ctrl.abort();clearInterval(timer);document.removeEventListener('visibilitychange',load);};
+  },[]);
+  const last = paper?.reviews.at(-1);
+  const shot = last?.status === 'accepted' ? last.decisions?.find(d=>d.symbol===ticker) : undefined;
+  const label = !paper ? (paper===null ? 'Unavailable' : 'Checking…') : !last ? 'Awaiting review'
+    : last.status !== 'accepted' ? 'No valid call' : !shot ? 'No assessment'
+    : ({looking:'Watching',hold:'Hold',buy:'Buy call',sell:'Sell call'} as Record<string,string>)[shot.action] ?? 'No assessment';
+  return <div className="brief-paper">
+    <span>Technical AI · paper</span>
+    <Link to="/track-record#technical">{label} <span aria-hidden="true">↗</span></Link>
+    <small>{last ? 'Review '+last.review : paper ? 'Starts '+paper.first : 'Paper study 010'}</small>
+  </div>;
+}
+
+export default function ResearchBrief({decision,ticker}:{decision:Decision|null;ticker:string}) {
+  const pt = decision?.price_target;
+  const view = decision?.house_view;
+  const ready = pt?.method?.status === 'ready' && pt.price_target != null;
+  const test = pt?.reference_check?.outlook;
+  const reason = test?.historical ? pt?.notice?.reason : (view?.review && reasons[view.review])
+    || (pt?.method?.disagreement && reasons.method_disagreement) || pt?.notice?.reason;
+  return <section className="research-brief" aria-label="Current research snapshot">
+    <div className="brief-data">
+      <div>
+        <span>Ownership · 1–3 years</span>
+        <strong>{view?.ownership ?? 'Unrated'}</strong>
+        <small>{view?.review ? 'Provisional' : 'House'} {decision?.date}</small>
+      </div>
+      <div><span>New entry</span>
+        <strong>{view?.entry ?? 'Unrated'}</strong>
+        <small>{view?.review ? 'Review pending' : view?.label ? 'House · '+view.label : 'No current view'}</small>
+      </div>
+      <div><span>{pt?.horizon_months || 12}-month house target</span>
+        <strong>{ready ? usd.format(pt.price_target!) : test ? 'Test only' : pt?.notice ? 'Withheld' : 'Unavailable'}</strong>
+        <small>{ready ? (pt.method.target_date ? 'Due '+pt.method.target_date : 'Published') : test?.historical ? 'Historical inputs' : test ? test.model : pt?.as_of ? 'Reviewed '+pt.as_of : 'No estimate'}</small>
+      </div>
+      <PaperRead key={ticker} ticker={ticker}/>
+    </div>
+    {reason && <div className="brief-why"><b>Key issue</b> <span>{reason}</span></div>}
+  </section>;
+}
+
+export function ScenarioTest({pt}:{pt?:PriceTargetInfo|null}) {
+  const check = pt?.reference_check;
+  const test = check?.outlook || pt?.model_trial;
+  if (!test) return null;
+  return <details className="research-fold test-fold">
+    <summary><span>Model test · {test.model}</span><small>{test.historical ? 'Historical inputs' : 'Research only'} · {test.as_of}</small></summary>
+    <div className="test-body">
+      <p><strong>Three scenarios through {test.through}.</strong> No probabilities or rating. {test.historical && <>Inputs predate the {test.latest_close} close. </>}{check?.summary}</p>
+      <div className="test-grid">{(['bear','base','bull'] as const).map(k=>{
+        const c = test.cases[k];
+        return <article key={k}><span>{names[k]}</span><strong>{usd.format(c.price)}</strong><b>{c.driver}</b><p>{c.detail}</p></article>;
+      })}</div>
+      <p>{test.rationale}</p>
+      {check?.detail && <p>{check.detail}</p>}
+      {!!check?.sources?.length && <details><summary>Inputs and sources</summary>
+        <p>{check.sources.map((src,i)=><a key={src+i} target="_blank" rel="noreferrer" href={src}>{i+1}. {new URL(src).hostname} ↗</a>)}</p>
+      </details>}
+    </div>
+  </details>;
+}

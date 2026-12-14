@@ -72,7 +72,17 @@ def date_from(sample):
     return date.fromisoformat(sample["date"])
 
 
-async def historical_anchor(db, ticker, fins, at, **options):
+async def historical_anchor(db, ticker, fins, at, *, supplement=None, **options):
+    if supplement:
+        # Only use the corrected share base once BOTH filings were public.
+        from datetime import date
+        from types import SimpleNamespace
+        row = fins[0]
+        proxy = SimpleNamespace(period_end_date=row.period_end_date, revenue=row.revenue,
+                                net_income=row.net_income, operating_income=row.operating_income,
+                                filed_date=max(row.filed_date, date.fromisoformat(supplement["released"])),
+                                shares_outstanding=supplement["shares"])
+        fins = [proxy, *fins[1:]]
     prices = (await db.execute(select(DailyPrice.date, DailyPrice.close).where(
         DailyPrice.ticker == ticker, DailyPrice.date <= at, DailyPrice.date >= at - timedelta(days=365*6),
         DailyPrice.volume > 0))).all()

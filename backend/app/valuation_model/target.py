@@ -288,6 +288,11 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         if profile in ("bank", "fund") or (assignment or {}).get("reporting_currency"):
             from app.valuation_model.specialist import specialist_check
             method["reference_check"] = await specialist_check(db, ticker, assignment)
+            reference = method["reference_check"] or {}
+            if reference.get("outlook"):
+                raise ValueError("Specialist scenarios are unweighted research. Model validation is pending.")
+            if reference.get("outlook_issue"):
+                raise ValueError(reference["outlook_issue"])
         if (assignment or {}).get("reporting_currency"):
             raise ValueError("A forward valuation requires verified statements, a currency path and a listing share basis.")
         if profile == "fund":
@@ -314,7 +319,14 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             raise ValueError("The issuer guidance has changed since this forecast. Refresh the forecast before valuation.")
         if not px or not px.close or px.close <= 0 or (at - px.date).days > 7:
             raise ValueError("A market price from the last seven days is required.")
+        from app.forecast.filed_quarter import filed_quarter
+        supplement = await filed_quarter(db, ticker)
+        if (f.input_fingerprint or {}).get("filed_quarter") != supplement:
+            raise ValueError("The filed diluted share evidence changed. Refresh the forecast before valuation.")
         shares = next((r.shares_outstanding for r in fins if r.shares_outstanding and r.shares_outstanding > 0), None)
+        if supplement:
+            method["filed_quarter"] = supplement
+            shares = supplement["shares"]
         shares = shares or (val.shares_outstanding if val else None)
         if not shares or not fins:
             raise ValueError("Missing filed share count or financial history.")
@@ -339,7 +351,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         method["share_funding"] = {"stock_comp_ratio": sbc_ratio, "reference_price": px.close,
             "source": "aggregate filed stock compensation / revenue, latest eight quarters",
             "start": compensation_rows[-1].period_end_date.isoformat(), "end": compensation_rows[0].period_end_date.isoformat(),
-            "assumption": "Repurchases are capped at modeled quarterly FCF, with unmet share retirements carried as additional dilution in EPS and DCF. Funding uses a constant reference price; no cash reserves or financing proceeds are assumed.",
+            "assumption": "Repurchases are capped at modeled quarterly FCF, with unmet share retirements carried as additional dilution in EPS and DCF. Funding uses a constant reference price. Cash reserves and financing proceeds cannot fund repurchases.",
             "adjustments_by_scenario": {}}
         e = forecast_economics(stock, f.projections.get("base") or {}, at, cap, debt)
         if e is None:
@@ -357,7 +369,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         own = profile in ("subscription", "franchise", "reinvestment")
         sales = profile == "subscription"
         if own or profile in CYCLE:
-            anchor = await historical_anchor(db, ticker, fins, at, sales=sales, cycle=cyclical,
+            anchor = await historical_anchor(db, ticker, fins, at, supplement=supplement, sales=sales, cycle=cyclical,
                 margin=ne.midcycle_net_margin if cyclical else e.operating_margin)
             pe = anchor["multiple"]
             method["multiple_basis"] = anchor["source"]
@@ -400,8 +412,23 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                     raise ValueError("Reinvestment requires a positive final-year cash and earnings base.")
                 case_conv = year_cash / year_income
             case_income = ne.ttm_revenue * terms["sustainable_net_margin"] if cycle_paths else normalized_income
-            qs, funding_adjustments = funded_share_path(quarters, shares,
+            # Liquidity stress budget, never an assertion about unrestricted cash.
+            # A draw is research-only until reviewed against actual commitments.
+            reserves = None
+            if reinvest and any(q["capex_margin"] > q["operating_cash_margin"] for q in quarters):
+                row = fins[0]
+                if (row.source == "edgar" and row.filed_date and row.period_end_date <= row.filed_date <= px.date
+                        and (at - row.period_end_date).days <= 150 and number(row.cash_and_equivalents)
+                        and row.cash_and_equivalents > 0):
+                    reserves = dict(period=str(row.period_end_date), filed=str(row.filed_date),
+                                    cash=row.cash_and_equivalents, limit=.10 * row.cash_and_equivalents)
+            qs, funding_adjustments = funded_share_path(quarters, shares, reserve_limit=reserves["limit"] if reserves else 0.,
                 conversion=case_conv, reference_price=px.close, stock_comp_ratio=sbc_ratio)
+            if reserves:
+                reserves["peak"] = max(q.get("reserve_drawn", 0.) for q in qs)
+                method.setdefault("reserve_tests", {})[name] = reserves
+                method["warnings"].append(f"{name.capitalize()} requires a temporary draw of "
+                    f"{reserves['peak'] / reserves['cash']:.1%} of filed cash. Verify available liquidity before publication.")
             funded_projections[name] = qs
             method["share_funding"]["adjustments_by_scenario"][name] = funding_adjustments
             if funding_adjustments:
@@ -440,7 +467,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 "multiple_value": round(multiple, 2) if multiple is not None else None,
                 "multiple_pe": None if sales else mult_pe, "multiple_ps": mult_pe if sales else None,
                 "multiple_type": "P/S" if sales else "P/E", "multiple_adjustment": factor, "eps_at_horizon": eps, "multiple_eps": None if sales else mult_eps, "sales_per_share": mult_eps if sales else None,
-                "valuation_inputs": terms, "cycle_income": case_income,
+                "valuation_inputs": terms, "cycle_income": case_income, "operating_reserve": reserves,
                 "blended_operating": op["price_at_horizon"] if op else None,
                 "revenue_growth": economics.revenue_growth, "operating_margin": economics.operating_margin,
                 "policy": sp.to_dict(), "forecast_adjustments": proj.get("adjustments", []),
@@ -504,7 +531,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         logger.info("[pt] %s unavailable: %s", ticker, exc)
     packet = scenario_packet(method, values["scenarios"], values["price_at"], f.id if f else None)
     method["scenario_packet"] = packet
-    if (persist or judge_report is not None) and method["status"] == "ready":
+    if (persist or judge_report is not None or method.get("reserve_tests")) and method["status"] == "ready":
         report = judge_report or {}
         issue = check_review(report, packet)
         if not issue and report.get("reviewed_scenarios") != packet:

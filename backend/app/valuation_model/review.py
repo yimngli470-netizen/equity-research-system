@@ -39,6 +39,7 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                            dcf_conversion_path=[f.get("cash_conversion") for f in dcf.get("cash_flows", [])
                                                 if f.get("phase") == "cash_settled_tail"])
     return dict(**({"reference_only": method["reference_check"]} if method.get("reference_check") else {}),
+                **({"reserve_tests": method["reserve_tests"]} if method.get("reserve_tests") else {}),
                 assignment=method.get("assignment"), selected=method.get("selected"),
                 disagreement=method.get("disagreement"), explicit_reinvestment=method.get("explicit_reinvestment"),
                 warnings=method.get("warnings") or [], forecast_id=forecast_id, price=price_at, price_date=method.get("price_date"),
@@ -53,6 +54,12 @@ def check_review(report, packet):
     """Keep the qualitative judgment. Admit weights only for three reviewed, reconciled cases."""
     if set(packet["cases"]) != set(CASES):
         return "A complete set of scenario targets is unavailable."
+    if packet.get("reserve_tests"):
+        return "A stress case requires available cash. Verify liquidity and commitments before publishing."
+    targets = [number(case.get("target")) if isinstance(case, dict) else None
+               for case in (packet["cases"][k] for k in CASES)]
+    if None in targets or min(targets) <= 0 or targets != sorted(targets):
+        return "Scenario prices must be positive and ordered from bear through bull."
     bridge = packet.get("next_quarter") or {}
     if bridge.get("unresolved"):
         return "Unexplained next-quarter differences from issuer guidance for " + ", ".join(bridge["unresolved"]) + "."

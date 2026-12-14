@@ -144,7 +144,7 @@ async def build_assumptions_context(db: AsyncSession, ticker: str, drivers: Driv
 
     updates = await later_filings(db, ticker, sources)
     if updates:
-        sections.append("--- SUBSEQUENT ISSUER FILINGS (context for operating and share assumptions) ---\n"
+        sections.append("--- SUBSEQUENT ISSUER FILINGS (context only, never add uncited rows to guidance_review) ---\n"
                         + json.dumps(updates, ensure_ascii=False))
 
     est = (
@@ -183,6 +183,22 @@ def _call_llm(system: str, user: str) -> dict:
     return json.loads(content.strip())
 
 
+def resolve_citations(review, packet):
+    """Separate extra uncited commentary without letting it satisfy a source requirement."""
+    if not isinstance(review, list):
+        return check_guidance(review, packet), []
+    cited, notes = [], []
+    for row in review:
+        if (isinstance(row, dict) and isinstance(row.get("source_id"), str)
+                and row["source_id"] in packet and row.get("passage_ids") == []
+                and isinstance(row.get("application"), str) and row["application"].strip()):
+            notes.append(row["application"])
+        else:
+            cited.append(row)
+    # Reject unknown IDs, bogus passages, or any source with no genuine cited entry.
+    return check_guidance(cited, packet), notes
+
+
 async def generate_assumptions(db: AsyncSession, ticker: str, drivers: DriverHistory) -> dict:
     """One Opus call → the raw assumptions payload (clamping happens in model.ScenarioPath)."""
     sources = await guidance_sources(db, ticker)
@@ -192,7 +208,9 @@ async def generate_assumptions(db: AsyncSession, ticker: str, drivers: DriverHis
             f"Respond with JSON only.")
     out = await asyncio.to_thread(_call_llm, SYSTEM_PROMPT, user)
     packet = guidance_packet(sources)
-    out["guidance_review"] = check_guidance(out.get("guidance_review"), packet)
+    verified, context_notes = resolve_citations(out.get("guidance_review"), packet)
+    out["guidance_review"] = verified
+    out["uncited_context"] = context_notes
     # The controller reads all supplied issuer passages, independent of analyst selection.
     from app.forecast.near_term import bands
     out["quarter_guidance"] = bands(drivers.latest.period,

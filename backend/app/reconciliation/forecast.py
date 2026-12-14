@@ -6,12 +6,37 @@ from app.forecast.near_term import VERSION as BRIDGE_VERSION, quarter_bridge
 from .guidance import compare_guidance
 
 
-def anchors(audit, history, statements, cutoff):
+def anchors(audit, history, statements, cutoff, supplement=None):
     recent = history[-4:]
     if len(recent) < 4:
         audit.add("gap", "anchors_missing", "Four filed quarters are required to replay year-over-year growth.")
         return
     rows = {str(r["period_end_date"]): r for r in statements}
+    if supplement:
+        end = iso(supplement.get("period"))
+        released, filed = iso(supplement.get("released")), iso(supplement.get("filed"))
+        if (not end or not released or not filed or str(recent[-1]["end"]) != str(end)
+                or not end <= released <= cutoff or not end <= filed <= cutoff):
+            audit.add("block", "dilution_date", "Quarterly diluted share evidence has a different date.")
+        quantities = ("original_shares", "diluted", "shares", "eps", "revenue", "net_income")
+        if any(not numeric(supplement.get(k)) or supplement[k] <= 0 for k in quantities):
+            audit.add("block", "dilution_source", "Missing or invalid amounts in the issuer supplement.")
+        elif end and str(end) in rows:
+            r = rows[str(end)]
+            shares = supplement["diluted"]
+            audit.compare("dilution_source", "Original shares", supplement["original_shares"],
+                          r.get("shares_outstanding"), 1.)
+            audit.compare("dilution_source", "Share floor", supplement["shares"],
+                          max(supplement["original_shares"], shares), 1.)
+            for field in ("revenue", "net_income"):
+                audit.compare("dilution_source", field, r.get(field), supplement[field], 1.)
+            audit.compare("dilution_source", "Diluted EPS", supplement["eps"] * shares,
+                          supplement["net_income"], .005 * shares + .5e6 * (1 + supplement["eps"]))
+            audit.compare("dilution_source", "Projection shares", recent[-1]["shares"],
+                          max(supplement["original_shares"], shares), 1.)
+            audit.compare("dilution_source", "Quarter EPS", recent[-1]["eps"], supplement["eps"], .0001)
+            audit.measures["filed_quarter"] = supplement
+            rows[str(end)] = dict(r, shares_outstanding=supplement["shares"])
     last = None
     for driver in recent:
         end = iso(driver.get("end"))
@@ -89,7 +114,7 @@ def compiled(audit, forecast, inputs, statements=()):
         audit.add("gap", "drivers", "Original driver inputs unavailable. Cannot replay the forecast.")
         return
     history = inputs["drivers"]
-    anchors(audit, history, statements, forecast.as_of)
+    anchors(audit, history, statements, forecast.as_of, (inputs.get("fingerprint") or {}).get("filed_quarter"))
     shares = next((q["shares"] for q in reversed(history) if q.get("shares")), None)
     if not numeric(shares) or shares <= 0:
         audit.add("block", "share_count", "The forecast needs a positive initial share count.")

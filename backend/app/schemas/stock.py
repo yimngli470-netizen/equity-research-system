@@ -28,6 +28,7 @@ class StockResponse(BaseModel):
 
 class StockWithLatestPrice(StockResponse):
     latest_price: float | None = None
+    price_date: date | None = None
     price_change_pct: float | None = None
 
 

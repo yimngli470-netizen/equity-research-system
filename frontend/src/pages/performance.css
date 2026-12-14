@@ -105,3 +105,12 @@
   .perf-dispute-ticker > span { font-size: 12px; }
   .perf-comparison { padding-left: 12px; }
 }
+
+.entry-study{margin:18px 0;padding:16px 18px;border:1px solid var(--color-rule);border-radius:11px;background:var(--color-surface);line-height:1.55}
+.entry-study header,.entry-pair{display:flex;gap:8px 24px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.entry-study h3{font-size:15px;margin:0}
+.entry-study header span,.entry-pair>div{color:var(--color-ink-2);font-size:12px}
+.entry-study p{margin:9px 0}
+.entry-study summary{cursor:pointer;font-weight:600}
+.entry-pair{justify-content:start;margin-top:10px}
+.entry-pair strong{display:block;font-size:18px}

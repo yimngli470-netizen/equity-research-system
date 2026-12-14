@@ -89,6 +89,7 @@ export interface Stock {
   active: boolean;
   archetype: string | null;
   latest_price: number | null;
+  price_date?: string | null;
   price_change_pct: number | null;
 }
 
@@ -267,7 +268,12 @@ export interface ResearchNote {
 }
 
 export interface PriceTargetInfo {
-  reference_check?: {title: string; through?: string; summary: string; detail?: string} | null;
+  model_trial?: NonNullable<PriceTargetInfo["reference_check"]>["outlook"];
+  reference_check?: {
+    title: string; through?: string; summary: string; detail?: string; sources?: string[]; outlook_issue?:string;
+    outlook?: {model:string; as_of:string; through:string; latest_close:string; historical:boolean; rationale:string;
+      cases: Record<'bear'|'base'|'bull', {price:number; driver:string; detail:string}>};
+  } | null;
   notice?: ValuationNotice | null;
   as_of: string;
   forecast_as_of: string | null;
@@ -354,6 +360,7 @@ export interface BookPosition {
 }
 
 export interface Book {
+  alerts?: {tripped: string[]; approaching: string[]};
   risk?: {issue: string; basis?: undefined} | {
     issue?: string; basis: 'shares' | 'estimated'; start?: string; end?: string;
     top: string[]; top_weight: number; shock: number; single_shock: number;

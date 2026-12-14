@@ -33,11 +33,13 @@ class CashIn(BaseModel):
 @router.get("/book")
 async def get_book(correlations: bool = True, db: AsyncSession = Depends(get_db)):
     """The full computed book — weights, sector exposure, P&L, portfolio beta, holding correlations."""
+    from app.portfolio.alerts import thesis_alerts
     from app.portfolio.risk import portfolio_risk
     book = await service.compute_book(db, with_correlations=correlations)
     data = book.to_dict()
     if correlations and book.positions:
         data["risk"] = await portfolio_risk(db, book)
+        data["alerts"] = await thesis_alerts(db, [p["ticker"] for p in book.positions])
     return data
 
 

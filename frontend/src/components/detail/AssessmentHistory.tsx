@@ -129,7 +129,7 @@ function Comparison({ run }: { run: AssessmentRunDetail }) {
       {reports.map(r => <Summary key={r.id} report={r} expanded={active === r.id}
         onToggle={() => select(active === r.id ? '' : r.id)}/>)}
     </div>
-    {reports.map(r => r.valuation_notice && <ValuationNotice key={r.id} value={r.valuation_notice} inHistory/>)}
+    {selected?.valuation_notice && <ValuationNotice value={selected.valuation_notice} inHistory/>}
     {run.differences?.map(d => <div key={d} className="assessment-difference">
       <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" fill="none">
         <path d="M2 10h3c4 0 5-6 9-6h4m-3-3 3 3-3 3M5 10c4 0 5 6 9 6h4m-3-3 3 3-3 3"/>

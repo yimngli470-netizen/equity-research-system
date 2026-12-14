@@ -53,14 +53,15 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
         if operating:
             income *= 1 - tax_rate
         reported_fcf = income * conversion if operating else projected_cash(q, income, conversion)
+        available = reported_fcf + (0 if operating else q.get("reserve_change", 0))
         sbc = revenue * stock_comp_ratio
         share_change = shares - previous_shares
         repurchases = max(0., sbc - share_change * reference_price)
         # SBC is already added back in reported FCF. To reach the forecast's NET share
         # path, buybacks must offset any issuance beyond that path, plus net retirements.
-        if end > as_of and repurchases > max(0., reported_fcf) + max(1e-6, abs(reported_fcf) * 1e-9):
+        if end > as_of and repurchases > max(0., available) + max(1e-6, abs(available) * 1e-9):
             raise ValueError(f"Repurchases through {end} cannot be funded by projected quarterly FCF alone; cash reserves and borrowing are not modeled")
-        cash = reported_fcf - repurchases
+        cash = available - repurchases
         streams.append({"start": prev, "end": end, "value": cash, "shares": shares,
                         "per_share": cash / shares, "reported_fcf": reported_fcf,
                         "stock_comp": sbc, "repurchase_cash": repurchases,

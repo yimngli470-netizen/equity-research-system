@@ -7,6 +7,7 @@ import type { KillSignal, KillSignalBuckets, KillSignalSeverity, KillVerdict } f
 interface Props {
   ticker: string;
   refreshKey?: number;
+  onSignals?: (data: KillSignalBuckets | null) => void;
 }
 
 const SEVERITY_COLOR: Record<KillSignalSeverity, string> = {
@@ -45,9 +46,10 @@ const labelStyle = {
  *  the same as deleting it — dismissal is remembered so the next judge run doesn't re-offer it,
  *  which is why the reject button on a candidate dismisses rather than deletes.
  */
-export default function KillSignalsPanel({ ticker, refreshKey }: Props) {
+export default function KillSignalsPanel({ ticker, refreshKey, onSignals }: Props) {
   const [data, setData] = useState<KillSignalBuckets | null>(null);
   const [loading, setLoading] = useState(true);
+  useEffect(() => { if (!loading) onSignals?.(data); }, [data, loading, onSignals]);
   const [busy, setBusy] = useState<number | 'new' | 'generate' | 'evaluate' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);

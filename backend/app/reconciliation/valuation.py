@@ -48,6 +48,8 @@ def cash_flows(audit, scenarios, at, due):
                 if not numeric(rate) or not numeric(growth) or rate <= growth:
                     raise ValueError("discount must exceed terminal growth")
                 ledger = []
+                drawn = peak = 0.
+                reserve = case.get("operating_reserve") or {}
                 for i, row in enumerate(dcf["cash_flows"]):
                     start, stop = iso(row["start"]), iso(row["end"])
                     if stop <= start or ledger and start != ledger[-1][1] or row["shares"] <= 0:
@@ -64,11 +66,29 @@ def cash_flows(audit, scenarios, at, due):
                                                          terms["capex_margin"][i // 4]) - row["repurchase_cash"]
                         else:
                             cash = income * dcf["fcf_conversion"] - row["repurchase_cash"]
+                        if key == "dcf":
+                            gross = cash + row["repurchase_cash"]
+                            opening = drawn
+                            drawn = max(0., drawn - gross)
+                            peak = max(peak, drawn)
+                            if (drawn or opening) and (not reserve or "operating_cash_margin" not in quarter
+                                    or i >= len(funded) - 4 or drawn > reserve["limit"] + .01):
+                                raise ValueError("uncovered or persistent reserve draw")
+                            audit.compare("reserve", label + " balance", quarter.get("reserve_drawn", 0.), drawn, .01)
+                            audit.compare("reserve", label + " change", quarter.get("reserve_change", 0.), drawn - opening, .01)
+                            cash += drawn - opening
+                            if row["repurchase_cash"] < 0 or cash < -.01:
+                                raise ValueError("repurchases exceed free cash after reserve restoration")
                         audit.compare("dcf_cash", label + " available cash", row["value"], cash, .01)
                         audit.compare("dcf_shares", label + " shares", row["shares"], quarter["shares"], .01)
                     per_share = cash / row["shares"]
                     audit.compare("dcf_cash", label + " per share", row["per_share"], per_share, .00001)
                     ledger.append((start, stop, per_share))
+                if key == "dcf" and reserve:
+                    if not iso(reserve["period"]) <= iso(reserve["filed"]) <= at or drawn:
+                        raise ValueError("invalid reserve dates or balance")
+                    audit.compare("reserve", label + " limit", reserve["limit"], .10 * reserve["cash"], .01)
+                    audit.compare("reserve", label + " peak", reserve["peak"], peak, .01)
                 terminal = ledger[-1][2] * (1 + growth) / (rate - growth)
                 audit.compare("terminal", label + " terminal value", dcf["terminal_value_per_share"], terminal, .0001)
                 for day, field in ((at, "fair_value_per_share"), (due, "price_at_horizon")):
@@ -129,7 +149,7 @@ def pricing(audit, value, judge):
                     audit.add("block", "method_legs", "A competing method changed after review.")
         audit.measures["priced_cases"] = len(cases)
         if not cases["bear"]["blended"] <= cases["base"]["blended"] <= cases["bull"]["blended"]:
-            audit.add("review", "case_order", "Scenario prices cross. Inspect margins, dilution and cash conversion.")
+            audit.add("block" if ready else "review", "case_order", "Scenario prices cross. Inspect margins, dilution and cash conversion.")
         if not ready:
             return
         issue = check_review(judge, packet)

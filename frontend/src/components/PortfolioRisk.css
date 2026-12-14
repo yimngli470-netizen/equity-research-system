@@ -26,4 +26,24 @@
   .risk-summary summary { padding-block: 8px; }
   .risk-grid { gap: 13px 9px; }
 }
-@media(max-width: 420px) { .risk-grid { grid-template-columns: 1fr; } }
+@media(max-width: 350px) { .risk-grid { grid-template-columns: 1fr; } }
+
+.portfolio-focus, .portfolio-focus > div {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+}
+.portfolio-focus {
+  margin: 6px 0 16px; color: var(--color-ink-2); font-size: 13px; gap: 4px 20px;
+}
+.portfolio-focus strong { font-weight: 550; }
+.portfolio-focus a { display: inline-block; padding-block: 7px; text-underline-offset: 3px; color: inherit; font-weight: 610; }
+.portfolio-focus .tripped { color: var(--color-neg-fg, #b44132); }
+.portfolio-focus .approaching { color: var(--color-warn-fg, #996717); }
+.portfolio-focus .research-links { margin-left: auto; }
+.portfolio-account > summary {
+  font-weight: 600; cursor: pointer; padding: 15px 0; margin-bottom: 6px;
+  border-top: 1px solid var(--color-rule); color: var(--color-ink);
+}
+@media(max-width: 680px) {
+  .portfolio-focus .research-links { margin-left: 0; width: 100%; }
+  .portfolio-focus { gap: 0 14px; }
+}

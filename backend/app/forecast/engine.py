@@ -44,6 +44,10 @@ async def _fingerprint(db: AsyncSession, ticker: str) -> dict:
         "compiler": COMPILER_VERSION,
         "quarter_policy": BRIDGE_VERSION,
     }
+    from app.forecast.filed_quarter import filed_quarter
+    supplement = await filed_quarter(db, ticker)
+    if supplement:
+        markers["filed_quarter"] = supplement
     instruction = directions(route_for(ticker))
     if instruction:
         markers["house_method"] = instruction
@@ -119,10 +123,16 @@ async def ensure_forecast(db: AsyncSession, ticker: str, mode: str = "smart") ->
         logger.info("[forecast] %s: history too thin to model — skipping", ticker)
         return None, False
 
+    supplement = fingerprint.get("filed_quarter")
+    if supplement:
+        if supplement["period"] != str(drivers.latest.end):
+            raise ValueError("Quarterly diluted-share basis changed while preparing the forecast.")
+        drivers.latest.eps = supplement["eps"]
+        drivers.latest.shares = supplement["shares"]
     from dataclasses import asdict
     history = [{**asdict(q), "end": q.end.isoformat()} for q in drivers.quarters]
     audit = Audit()
-    anchors(audit, history, actuals, date.today())
+    anchors(audit, history, actuals, date.today(), supplement)
     audit.require_consistent()
     previous = dict(previous_fingerprint)
     previous.pop("compiler", None)
@@ -188,11 +198,16 @@ async def ensure_forecast(db: AsyncSession, ticker: str, mode: str = "smart") ->
     )
     inputs = {"fingerprint": fingerprint, "drivers": history,
               "medians": drivers.medians, "street_eps": street}
+    if raw.get("uncited_context"):
+        inputs["uncited_context"] = raw["uncited_context"]
     compiled(audit, SimpleNamespace(as_of=date.today(), **values), inputs, actuals)
     audit.require_consistent()
     inputs["reconciliation"] = audit.snapshot()
     if await guidance_marker(db, ticker) != fingerprint.get("release_guidance"):
         raise ValueError("Issuer guidance changed while generating the forecast. Refresh with the new filing.")
+    from app.forecast.filed_quarter import filed_quarter
+    if await filed_quarter(db, ticker) != supplement:
+        raise ValueError("Diluted share evidence changed while generating the forecast.")
     row = await append_revision(db, Forecast, ticker, values, inputs)
     await db.commit()
 

@@ -47,13 +47,14 @@ async def list_stocks(db: AsyncSession = Depends(get_db)):
 
         latest_price = prices[0].close if prices else None
         change_pct = None
-        if len(prices) >= 2:
+        if len(prices) >= 2 and latest_price and prices[1].close and prices[1].close > 0:
             change_pct = (prices[0].close - prices[1].close) / prices[1].close
 
         enriched.append(
             StockWithLatestPrice(
                 **StockResponse.model_validate(stock).model_dump(),
                 latest_price=latest_price,
+                price_date=prices[0].date if latest_price is not None else None,
                 price_change_pct=change_pct,
             )
         )
@@ -205,12 +206,13 @@ async def get_stock(ticker: str, db: AsyncSession = Depends(get_db)):
 
     latest_price = prices[0].close if prices else None
     change_pct = None
-    if len(prices) >= 2:
+    if len(prices) >= 2 and latest_price and prices[1].close and prices[1].close > 0:
         change_pct = (prices[0].close - prices[1].close) / prices[1].close
 
     return StockWithLatestPrice(
         **StockResponse.model_validate(stock).model_dump(),
         latest_price=latest_price,
+        price_date=prices[0].date if latest_price is not None else None,
         price_change_pct=change_pct,
     )
 

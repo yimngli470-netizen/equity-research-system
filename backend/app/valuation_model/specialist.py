@@ -142,10 +142,14 @@ async def specialist_check(db, ticker, route, today=None):
     if profile not in ("bank", "fund") and not currency:
         return None
     try:
+        if not re.fullmatch(r"[A-Z0-9.-]{1,10}", ticker):
+            raise ValueError("Invalid listing.")
+        item = doc = rows = None
         if profile == "bank":
-            statement = await db.scalar(select(Financial).where(
+            rows = (await db.scalars(select(Financial).where(
                 Financial.ticker == ticker, Financial.source == "edgar", Financial.filed_date <= today,
-                Financial.period_end_date <= Financial.filed_date).order_by(Financial.period_end_date.desc()).limit(1))
+                Financial.period_end_date <= Financial.filed_date).order_by(Financial.period_end_date.desc()).limit(4))).all()
+            statement = rows[0] if rows else None
             doc = await db.scalar(select(Document).where(
                 Document.ticker == ticker, Document.doc_type == "earnings_release", Document.date <= today
             ).order_by(Document.date.desc(), Document.id.desc()).limit(1))
@@ -154,8 +158,6 @@ async def specialist_check(db, ticker, route, today=None):
                 raise ValueError("A filed common-equity table and the matching earnings release are required.")
             day = None
         else:
-            if not re.fullmatch(r"[A-Z0-9.-]{1,10}", ticker):
-                raise ValueError("Invalid listing.")
             path = ROOT / (ticker + ".json")
             if not path.exists():
                 raise ValueError("A dated instrument snapshot with sources is required.")
@@ -170,19 +172,33 @@ async def specialist_check(db, ticker, route, today=None):
             day = item.price_date
         query = select(DailyPrice).where(DailyPrice.ticker == ticker, DailyPrice.date < today,
                                          DailyPrice.volume > 0, DailyPrice.close > 0)
-        if day:
-            query = query.where(DailyPrice.date == day)
-        price = await db.scalar(query.order_by(DailyPrice.date.desc()).limit(1))
+        latest = await db.scalar(query.order_by(DailyPrice.date.desc()).limit(1))
+        price = await db.scalar(query.where(DailyPrice.date == day)) if day else latest
         if not price or not math.isfinite(price.close):
             raise ValueError("A matching completed market close is required.")
         if profile == "bank":
             if (today - price.date).days > 7 or max(doc.date, statement.filed_date) > price.date:
                 raise ValueError("The close must be recent and follow both sources.")
             result = bank(doc.content, statement.period_end_date, statement.total_equity, price.date, price.close)
-            return dict(result, sources=[doc.source_url], filing_date=str(statement.filed_date),
-                        source_hash=hashlib.sha256(doc.content.encode()).hexdigest())
-        result = fund(item, price.close) if profile == "fund" else foreign(item, price.close)
-        return dict(result, captured=str(item.captured), source_hash=hashlib.sha256(raw).hexdigest())
+            result.update(sources=[doc.source_url], filing_date=str(statement.filed_date),
+                          source_hash=hashlib.sha256(doc.content.encode()).hexdigest())
+        else:
+            result = fund(item, price.close) if profile == "fund" else foreign(item, price.close)
+            result.update(captured=str(item.captured), source_hash=hashlib.sha256(raw).hexdigest())
+        path = ROOT / (ticker + ".outlook.json")
+        if path.exists():
+            from .specialist_models import attach
+            try:
+                if currency and await db.scalar(select(Financial.period_end_date).where(
+                        Financial.ticker == ticker, Financial.period_end_date > item.quarters[-1].end,
+                        Financial.period_end_date <= today).limit(1)):
+                    raise ValueError("Refresh the foreign statements for the newest period.")
+                attach(result, path.read_bytes(), "bank" if profile == "bank" else item.kind,
+                       ticker, today, latest.date, item=item, close=price.close, doc=doc, rows=rows)
+            except (ValueError, OSError, ArithmeticError, TypeError) as exc:
+                result["outlook_issue"] = (str(exc) if type(exc) is ValueError and str(exc).endswith(".")
+                                           else "Recheck the scenario inputs and dates.")
+        return result
     except (OSError, ValueError, ArithmeticError, TypeError) as exc:
         # Never expose private paths or raw input records through validation messages.
         detail = str(exc) if type(exc) is ValueError and str(exc).endswith(".") else "Check the dated source inputs."
