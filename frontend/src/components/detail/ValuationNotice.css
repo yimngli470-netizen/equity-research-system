@@ -1,0 +1,30 @@
+.valuation-notice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 28px;
+  background: color-mix(in srgb, var(--color-warn-bg) 34%, var(--color-surface));
+  border-top: 1px solid var(--color-rule-soft);
+  border-inline-start: 3px solid var(--color-warn-fg);
+  color: var(--color-ink-2);
+  font-size: var(--text-body, 14px);
+  line-height: 1.55;
+  padding: 16px var(--assessment-pad, 18px);
+  overflow-wrap: anywhere;
+}
+.valuation-notice strong { display: block; color: var(--color-ink); font-weight: 620; }
+.valuation-notice p { margin: 3px 0 0; white-space: pre-line; }
+.valuation-notice small, .valuation-notice details {
+  grid-column: 1 / -1;
+  font-size: var(--text-small, 13px);
+}
+.valuation-notice summary, .valuation-cases summary {
+  color: var(--color-ink); cursor: pointer; font-weight: 550; padding-block: 4px;
+}
+.valuation-notice details p { max-width: 85ch; }
+.valuation-cases { margin: 8px 0; }
+@media (max-width: 760px) {
+  .valuation-notice { grid-template-columns: 1fr; gap: 12px; }
+  .valuation-notice summary, .valuation-cases summary { padding-block: 10px; }
+}
+.valuation-reference { padding: 12px 16px; margin: 8px 0; border-radius: 8px; background: var(--color-surface-2); }
+.valuation-reference p { margin: 2px 0; color: var(--color-ink-2); }

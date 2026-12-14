@@ -275,7 +275,7 @@ async def run_decision(
     if all_features:
         latest_date = all_features[0].date
         for f in all_features:
-            if f.date == latest_date:
+            if f.date == latest_date and not f.feature_name.startswith("news_"):
                 features[f.feature_name] = f.feature_value
                 feature_count += 1
 

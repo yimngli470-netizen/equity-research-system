@@ -14,6 +14,8 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.fingerprints import ISSUER_POLICY
+
 from app.agents.base import BaseAgent
 from app.agents.synthesis import historical_margins, build_evidence_pack
 from app.models.analysis import AnalysisReport
@@ -28,24 +30,17 @@ class DebateAgent(BaseAgent):
     max_age_days = 1
     tier = "opus"
 
-    # News enters the fingerprint ONLY through the materiality trigger (user decision 2026-06-11):
-    # routine articles must not re-litigate the debate (sentiment ±0.3 band; a NEW high-impact news
-    # report flips the marker). Fundamentals (new analytical reports) invalidate exactly.
-    fingerprint_tolerances = {"news_sentiment": ("abs", 0.3)}
-
     async def build_context(self, db: AsyncSession, ticker: str) -> str:
         return await build_evidence_pack(db, ticker)
 
     async def compute_fingerprint(self, db: AsyncSession, ticker: str) -> dict:
         from app.agents import fingerprints as fp
-        sentiment, high_impact = await fp.news_materiality(db, ticker)
         return {
             "historical_margins": await historical_margins(db, ticker),
             "earnings": await fp.report_marker(db, ticker, "earnings"),
             "industry": await fp.report_marker(db, ticker, "industry"),
             "valuation": await fp.report_marker(db, ticker, "valuation"),
-            "news_sentiment": sentiment,
-            "news_high_impact": high_impact,
+            "issuer_policy": ISSUER_POLICY,
         }
 
     async def run(self, db: AsyncSession, ticker: str, force: bool = False,
@@ -142,6 +137,8 @@ class DebateAgent(BaseAgent):
                 )
             ).scalar_one_or_none()
             if not row or not isinstance(row.report, dict) or "error" in row.report:
+                return None
+            if (row.input_fingerprint or {}).get("issuer_policy") != ISSUER_POLICY:
                 return None
             if (row.input_fingerprint or {}).get("issuer_disclosures", []) != urls:
                 return None

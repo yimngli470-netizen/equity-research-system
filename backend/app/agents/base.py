@@ -223,8 +223,8 @@ class BaseAgent(ABC):
         if disclosures:
             prefix_parts.append(
                 "Dated issuer disclosures follow in filing order. Before using a material premise, "
-                "reconcile later updates on the same matter with the transcript, news, prior forecasts "
-                "and analyst opinions below. Identify the effective date and the latest supported state. "
+                "reconcile later updates on the same matter with the transcript, prior forecasts "
+                "and numerical estimates below. Identify the effective date and the latest supported state. "
                 "An earlier intention can be reversed. A later filing about a separate matter does not "
                 "supersede it. If sources conflict and the current state is unclear, qualify the claim. "
                 "Explain any material impact briefly in your existing conclusion."

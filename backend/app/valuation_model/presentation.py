@@ -4,6 +4,7 @@ from datetime import date
 from app.valuation_model.economics import MODEL_VERSION, ValuationPolicy
 from app.valuation_model.equity import equity_dcf
 from app.valuation_model.target import scenario_summary
+from app.valuation_model.notice import valuation_notice
 
 
 def _date(value):
@@ -93,7 +94,7 @@ def price_target_payload(pt, *, today=None, latest_financial_end=None):
         "price_target": pt.price_target if ready else None, "horizon_months": pt.horizon_months,
         "upside": pt.upside if ready else None, "probabilities": pt.probabilities,
         "scenarios": scenario_summary(pt.scenarios) if ready or method.get("status") == "review_required" else {}, "modes": pt.modes if ready else {},
-        "method": method, "wacc": pt.wacc, "sensitivity": pt.sensitivity if ready else {},
+        "method": method, "notice": valuation_notice(method), "wacc": pt.wacc, "sensitivity": pt.sensitivity if ready else {},
         "street_target_mean": pt.street_target_mean,
     }
 

@@ -62,7 +62,7 @@ class ValidationAgent(BaseAgent):
     async def _fetch_agent_reports(self, db: AsyncSession, ticker: str) -> dict:
         """Latest non-error analytical reports — the claims the deterministic validator checks."""
         agent_reports: dict = {}
-        for agent_type in ["news", "earnings", "industry", "valuation"]:
+        for agent_type in ["earnings", "industry", "valuation"]:
             row = (
                 await db.execute(
                     select(AnalysisReport)

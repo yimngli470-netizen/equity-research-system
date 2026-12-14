@@ -199,7 +199,7 @@ backend/
         repair.py            #     LLM-driven discovery fallback when programmatic strategy breaks
     agents/                  # Layer 2: AI research agents
       base.py                #   BaseAgent ABC: cache check → Claude API call → save JSONB
-      news_agent.py          #   Sonnet tier, daily refresh, news sentiment + impact scoring
+      news_agent.py          #   Optional standalone report, excluded from house decisions
       earnings_agent.py      #   Opus tier, monthly refresh, earnings deep-dive + transcript analysis
       industry_agent.py      #   Opus tier, weekly refresh, cycle position + competitive landscape
       valuation_agent.py     #   Opus tier, explains/challenges deterministic valuation + consensus comparison
@@ -254,7 +254,7 @@ frontend/
 
 2. POST /api/analysis/run {ticker}
    → Build/reuse the cited 12-quarter forecast first (compiler + input fingerprint)
-   → For each agent (news, earnings, industry, valuation):
+   → For each agent (earnings, industry, valuation):
      → Check cache: if analysis_reports row exists and is fresh (within max_age_days), return cached
      → Else: build context from DB → call Claude API → parse JSON → save to analysis_reports (JSONB)
 
@@ -276,11 +276,12 @@ frontend/
 Three run modes (`/analysis/run` `mode` param; `agents/base.py`):
 - **`smart` (default for the pipeline button, 2026-06-11)** — INPUT-fingerprint caching: each report
   stores a fingerprint of the data it was built from (`agents/fingerprints.py`: latest filing,
-  transcript, estimates hash, price ±5% band, news marker… + a hash of the system prompt, so prompt
+  transcript, estimates hash, price ±5% band, evidence policy… + a hash of the system prompt, so prompt
   edits auto-invalidate). Re-run only if the fingerprint changed; otherwise reuse, zero LLM. Cascade
   is automatic: new quarter → earnings re-runs → debate fingerprint (upstream report ids) breaks →
-  judge re-runs. News only re-litigates the debate via a **materiality trigger** (sentiment swing
-  >0.3 or a new high-impact report). Safety ceiling `smart_max_age_days` (35d; news 3d).
+  judge re-runs. News updates no longer refresh the debate. The default house workflow
+  excludes news text, editorial scores and broker price targets from its prompts.
+  See [Investment review](docs/investment-review.md) for cache and publishing rules.
 - **`cache`** — legacy time-based `max_age_days` window.
 - **`force`** — always call the LLM.
 Caching the judge is deliberate: identical bull/bear inputs ⇒ identical verdict; re-rolling adds
@@ -290,7 +291,7 @@ journal a duplicate thesis (would poison calibration with pseudo-replication).
 | Agent | Model | Refresh | Purpose | Data Sources |
 |-------|-------|---------|---------|-------------|
 | Forecast | Opus 5 | Input fingerprint, typically quarterly | Cited assumption paths compiled deterministically | Filed drivers, guidance, dated consensus |
-| News | Sonnet 5 | Daily | Factual news impact scoring | yfinance news |
+| News | Sonnet 5 | Explicit request | Separate from house scoring and debate | yfinance news |
 | Earnings | Opus 5 | Monthly | Quarterly deep-dive + transcript analysis | yfinance financials + transcript (FMP → IR fallback) + FMP surprises |
 | Industry | Opus 5 | Weekly | Cycle position, competitive landscape | yfinance + transcript competitive excerpts (FMP → IR fallback) |
 | Valuation | Opus 5 | Weekly / input fingerprint | Explains and challenges the shared deterministic DCF/target; numeric outputs come from the calculator | Filed financials + own forecasts + eligible peers + dated yfinance consensus + transcript guidance |
@@ -380,7 +381,7 @@ historical review.
 ### Refresh Strategy
 The system is **pull-model for LLM work**: no agent, judge, or scoring run ever fires on a timer (decision 2026-06-11: avoid unattended LLM cost; the old `scheduler` service + `ingestion/scheduler.py` were removed 2026-06-19). The trigger paths:
 
-- **"Run Full Pipeline" button (frontend, `state/pipelineTracker.ts`)** — runs the WHOLE chain for the ticker: `/ingestion/run` (incl. bootstrap, EDGAR financials, consensus, transcript fetch, KPI extraction) → `/analysis/run` with **`mode: "smart"`** → `/scoring/run` → `/decision/run`. Quiet day: ~0 LLM calls (cached agents reused; scoring/decision still recompute fresh from daily prices). News day: ~1 Sonnet. Earnings day: the new filing auto-invalidates the cascade (~6 calls). The UI shows "N re-ran · M reused (inputs unchanged)". (The same chain is also reachable via the API endpoints directly.)
+- **"Run Full Pipeline" button (frontend, `state/pipelineTracker.ts`)** — runs the WHOLE chain for the ticker: `/ingestion/run` (incl. bootstrap, EDGAR financials, consensus, transcript fetch, KPI extraction) → `/analysis/run` with **`mode: "smart"`** → `/scoring/run` → `/decision/run`. Quiet days can reuse house agents. Independent reports run fresh on explicit requests. Earnings day: the new filing auto-invalidates the cascade (~6 calls). The UI shows "N re-ran · M reused (inputs unchanged)". (The same chain is also reachable via the API endpoints directly.)
 
 - **Daily data refresh (`ingestion/daily_job.py`, APScheduler in the FastAPI lifespan)** — the one scheduled job, and it makes **zero LLM calls**: it runs `ingest_ticker(..., data_only=True)`, which skips bootstrap, archetype, transcripts, and KPI extraction. It exists so a company *reporting* is noticed without you clicking anything. Config: `DAILY_DATA_JOB` (default true), `DAILY_DATA_JOB_HOUR` (7), `DAILY_DATA_JOB_TIMEZONE` (America/New_York). Force one with `POST /api/ingestion/daily-refresh`. This is the roadmap:649 carve-out — the no-scheduler rule was about LLM cost, and this job has none.
 - **Post-earnings notification (`earnings_watch.py` → `GET /api/stocks/earnings-alerts`)** — compares the latest reported quarter against the quarter baked into the earnings agent's stored `input_fingerprint`. When the company has reported since the agent ran, the dashboard shows a banner + a dot on the row. It **notifies, never runs** — spending the Opus call stays your click.
@@ -456,7 +457,7 @@ Note: ISRG (like Apple) posts **no text transcript** — its `sources.yaml` stra
 | Profitability (15%) | Margins, margin trends, operating leverage, FCF conversion | hard_features |
 | Event (15%) | Earnings quality, trend signals, forward outlook, management tone, beat/miss history | ai_features (earnings agent + FMP) |
 | Momentum (10%) | 1M, 3M, 12M price returns | hard_features |
-| Sentiment (10%) | News sentiment, industry cycle, indicator signals | ai_features (news + industry) |
+| Sentiment (10%) | Industry cycle, indicator signals | ai_features (industry) |
 | Risk (10%) | Risk severity, moat strength, market share trend | ai_features (earnings + industry) |
 
 **Normalization**: each feature has a (low, high, invert) config. Values are linearly mapped to [0,1] and clamped. `invert=True` for metrics where lower is better (P/E, risk severity).
@@ -502,7 +503,6 @@ Signal ladder: `SELL → REDUCE → HOLD → BUY → STRONG_BUY`
 | WATCH | negative_leverage | profitability | `operating_leverage < 0.2` |
 | WATCH | low_fcf_conversion | quality | `fcf_conversion < 0.1` |
 | WATCH | dead_cat_bounce | momentum | `momentum_1m > 0.7` AND `momentum_12m < 0.3` |
-| WATCH | negative_sentiment | sentiment | `news_sentiment < 0.15` |
 | WATCH | high_industry_risk | sentiment | `industry_risk_avg < 0.2` (inverted: high risk = low score) |
 | WATCH | weak_moat | sentiment | `moat_strength < 0.3` |
 | WATCH | growth_valuation_gap | valuation | growth score `> 0.8` but valuation score `< 0.3` |

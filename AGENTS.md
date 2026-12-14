@@ -11,12 +11,15 @@ This project's canonical documentation for AI coding agents lives in **[`CLAUDE.
 Read those instead of a second copy here — a previous standalone copy of the docs in this file
 had drifted out of date, so it was replaced with this pointer to keep a single source of truth.
 
-## LLM surface (as of 2026-06-12)
+## LLM surface (2026-12-13)
 
-**Per-pipeline LLM tasks: 7 max** — but **smart fingerprint caching (2026-06-11) means a quiet-day
-run costs ~0**: each task re-fires only when its inputs changed. The orchestrated steps
+The default house pipeline has up to six language model tasks, with smart
+caching when unchanged. Explicit runs also request two fresh independent reports
+from Opus and GPT-6.3 Astra. News reports are opt-in and isolated from decisions.
+See [Investment review](docs/investment-review.md) for the valuation safeguards,
+independent calculations and portfolio risk limits. House stages
 (`orchestrator.run_all_agents`): **`forecast`** (Opus, 4.2 — `forecast/assumptions.py`, basis-cited
-assumption paths, ≈once per ticker per QUARTER) → `news` (Sonnet) → `earnings, industry, valuation`
+assumption paths, ≈once per ticker per QUARTER) → `earnings, industry, valuation`
 (Opus, analytical) → the **bull/bear `debate`** (one Opus call in `agents/debate.py::DebateAgent`
 that produces BOTH the `bull` and `bear` report rows — was two calls) → `judge` (Opus) →
 `validation` (**deterministic-only, no LLM** — the pure-Python `decision/deterministic_validator`).

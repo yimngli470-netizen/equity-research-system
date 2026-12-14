@@ -38,7 +38,8 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                            dcf_cash_basis=dcf.get("cash_flow_basis"),
                            dcf_conversion_path=[f.get("cash_conversion") for f in dcf.get("cash_flows", [])
                                                 if f.get("phase") == "cash_settled_tail"])
-    return dict(assignment=method.get("assignment"), selected=method.get("selected"),
+    return dict(**({"reference_only": method["reference_check"]} if method.get("reference_check") else {}),
+                assignment=method.get("assignment"), selected=method.get("selected"),
                 disagreement=method.get("disagreement"), explicit_reinvestment=method.get("explicit_reinvestment"),
                 warnings=method.get("warnings") or [], forecast_id=forecast_id, price=price_at, price_date=method.get("price_date"),
                 next_quarter=method.get("next_quarter"),

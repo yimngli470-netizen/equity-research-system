@@ -296,7 +296,7 @@ async def test_full_backend_workflow(db, client, patch_world):
         select(func.count()).select_from(DailyPrice).where(DailyPrice.ticker == TICKER)
     )).scalar() == 80
 
-    # ========== 2) ANALYZE → all five agents run and persist reports ==========
+    # ========== 2) ANALYZE → the default agents run and persist reports ==========
     from app.agents.orchestrator import run_all_agents
     analysis = await run_all_agents(TICKER, force=True)
     assert analysis.all_succeeded, [r.error for r in analysis.results if not r.success]
@@ -304,8 +304,8 @@ async def test_full_backend_workflow(db, client, patch_world):
     agent_types = set((await db.execute(
         select(AnalysisReport.agent_type).where(AnalysisReport.ticker == TICKER)
     )).scalars())
-    # Four analytical agents + the bull/bear/judge dialectic (2.1) + validation.
-    assert agent_types == {"news", "earnings", "industry", "valuation",
+    # Three analytical agents + the bull/bear/judge dialectic (2.1) + validation.
+    assert agent_types == {"earnings", "industry", "valuation",
                            "bull", "bear", "judge", "validation"}
 
     # --- (b) the DB data actually reached the agent prompt ---
@@ -346,6 +346,7 @@ async def test_full_backend_workflow(db, client, patch_world):
         select(QuantFeature).where(QuantFeature.ticker == TICKER)
     )).scalars()}
     assert feats["valuation_verdict_score"] == 0.0    # deterministic DCF is below the $179 fixture price
+    assert not any(name.startswith("news_") for name in feats)
     assert feats["cycle_position_score"] == 0.6       # "mid_cycle" → 0.6
     assert feats["earnings_quality"] == 0.7           # earnings_quality_score passthrough
 
@@ -415,4 +416,4 @@ async def test_full_backend_workflow(db, client, patch_world):
 
 
 # Golden composite for the fully-deterministic fixture above (see the assertion in stage 3).
-GOLDEN_COMPOSITE = 0.6247
+GOLDEN_COMPOSITE = 0.6263  # Industry indicators only. News is excluded.

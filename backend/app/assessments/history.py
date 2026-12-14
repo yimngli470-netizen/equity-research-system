@@ -130,6 +130,13 @@ async def read_run(db, ticker, key):
                                                   r.body.get("report_markdown"))
                          if r.author == "house" and r.status == "published" else None}
                         for r in rows]}
+    from app.valuation_model.notice import valuation_notice
+    for report in result["reports"]:
+        if report["author"] == "house" and report["status"] == "published" and not report["body"].get("targets"):
+            # The dated analyst record is immutable. Derive the display fields from its own evidence.
+            saved = (await db.get(ResearchEvidence, report["evidence_id"])).payload
+            method = (saved.get("valuation") or {}).get("method") or report["body"]
+            report["valuation_notice"] = valuation_notice(method, saved.get("judge"))
     reference = (result["evidence"].get("prior_daily_close") or {}).get("price")
     result["differences"] = differences(result["reports"], reference) if run.origin != "archived_vintage" else []
     return result

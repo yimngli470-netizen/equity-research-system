@@ -221,18 +221,8 @@ def check_sentiment_flags(
     scores: dict[str, float],
     features: dict[str, float],
 ) -> list[RiskFlag]:
-    """Check for sentiment/news-related risks."""
+    """Check industry and competitive risks."""
     flags = []
-
-    # Very negative news sentiment
-    sentiment = features.get("news_sentiment")
-    if sentiment is not None and sentiment < 0.15:  # normalized: strongly negative
-        flags.append(RiskFlag(
-            level="watch",
-            rule="negative_sentiment",
-            category="sentiment",
-            message="Recent news sentiment is strongly negative",
-        ))
 
     # High industry risk
     ind_risk = features.get("industry_risk_avg")

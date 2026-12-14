@@ -10,6 +10,8 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.fingerprints import ISSUER_POLICY
+
 from app.agents.base import BaseAgent
 from app.agents.transcript_summarizer import format_summary_for_agent
 from app.ingestion.computed_metrics import format_for_llm, get_computed_metrics
@@ -17,7 +19,6 @@ from app.measurement.normalized_earnings import compute_normalized_earnings
 from app.models.estimate import AnalystEstimate
 from app.models.stock import Stock
 from app.models.transcript import EarningsTranscript
-from app.models.valuation import Valuation
 
 logger = logging.getLogger(__name__)
 
@@ -97,11 +98,15 @@ class ValuationAgent(BaseAgent):
             "statement_values": await fp.statement_values(db, ticker),
             "transcript": await fp.transcript_marker(db, ticker),
             "estimates": await fp.estimates_marker(db, ticker),
-            "targets": await fp.price_targets_marker(db, ticker),
+            "issuer_policy": ISSUER_POLICY,
             "price": await fp.price_marker(db, ticker),
             # A new forecast (4.2) re-anchors forward earnings power → re-run the valuation.
             "forecast": f"{f.id}.{f.as_of}" if f is not None else None,
         }
+
+    async def _get_cached(self, db, ticker):
+        # Do not reuse an age-only cache entry that was anchored to a Street target.
+        return await self._get_smart_cached(db, ticker, await self._full_fingerprint(db, ticker))
 
     async def build_context(self, db: AsyncSession, ticker: str) -> str:
         snapshot = await get_computed_metrics(db, ticker)
@@ -157,22 +162,6 @@ class ValuationAgent(BaseAgent):
                 lines.append(" ".join(parts))
             context += "\n\n" + "\n".join(lines)
 
-        # Analyst PRICE TARGET — LOW weight (frequently way off); a loose divergence anchor only.
-        val = (await db.execute(
-            select(Valuation).where(Valuation.ticker == ticker)
-            .order_by(Valuation.date.desc()).limit(1)
-        )).scalar_one_or_none()
-        if val and val.target_mean_price:
-            age = (date.today() - val.date).days if val.date else None
-            stale_pt = " ⚠ STALE (>3 months old)" if age is not None and age > 90 else ""
-            n = f", {val.num_price_target_analysts} analysts" if val.num_price_target_analysts else ""
-            context += (
-                "\n\n--- ANALYST PRICE TARGET (LOW-WEIGHT — these are frequently far off; "
-                "use only as a loose divergence check, never as your target)" + stale_pt + " ---\n"
-                f"  mean=${val.target_mean_price:.0f} median=${val.target_median_price or 0:.0f} "
-                f"low=${val.target_low_price or 0:.0f} high=${val.target_high_price or 0:.0f}{n}"
-            )
-
         # Add guidance excerpts from most recent transcript
         result = await db.execute(
             select(EarningsTranscript)
@@ -192,7 +181,7 @@ class ValuationAgent(BaseAgent):
             )
 
         # OUR MODEL (roadmap 4.2): the driver-based forecast — our own numbers, the primary
-        # anchor for forward earnings power. Triangulate: our model vs street vs your DCF.
+        # anchor for forward earnings power. Price targets stay outside the prompt.
         from app.forecast.engine import _latest_forecast, summarize_forecast
         f = await _latest_forecast(db, ticker)
         if f is not None:
@@ -205,7 +194,7 @@ class ValuationAgent(BaseAgent):
         if not hasattr(self, "_model_values"):
             self._model_values = {}
         self._model_values[ticker] = model
-        context += "\n\n=== DETERMINISTIC VALUATION — THE ONLY SOURCE OF NUMERIC VALUE CLAIMS ===\n" + json.dumps(model)
+        context += "\n\n=== DETERMINISTIC VALUATION — THE ONLY SOURCE OF NUMERIC VALUE CLAIMS ===\n" + json.dumps({k: v for k, v in model.items() if k != "street_target_mean"})
         return context
 
     def get_system_prompt(self) -> str:
@@ -224,8 +213,7 @@ normalized-earnings assumption from the sensitivity that holds each case's final
 through maturity. Explain which business development would support a different long-run earnings level.
 Identify unsupported assumptions honestly.
 Compare like periods and accounting bases: fiscal-year estimates are not NTM; provider-unspecified
-EPS is not GAAP. Explain material disagreement with street targets as a difference in assumptions,
-not proof either number is correct. A large downside gap calls for thesis/assumption review,
+EPS is not GAAP. Do not infer Wall Street price targets or use editorial opinions. A large downside gap calls for thesis/assumption review,
 not an instruction to wait indefinitely for a lower share price. Our base scenario and the judge's
 probability-weighted headline differ by construction; present DCF and future targets have different dates.
 If the model status is unavailable, say why and leave value judgments unknown. Never fill the gap

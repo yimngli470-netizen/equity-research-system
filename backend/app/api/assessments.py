@@ -30,6 +30,7 @@ class ReportSummary(BaseModel):
 
 class ReportDetail(ReportSummary):
     body: dict
+    valuation_notice: dict | None = None
     house_view: dict[str, str | None] | None = None
 
 

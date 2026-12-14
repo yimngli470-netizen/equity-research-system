@@ -3,6 +3,7 @@ import Card from '../primitives/Card';
 import ConfidencePill from '../primitives/ConfidencePill';
 import SignalBadge from '../primitives/SignalBadge';
 import type { Decision } from '../../api/client';
+import ValuationNotice from './ValuationNotice';
 import './DecisionPanel.css';
 
 type PtBasis = 'gaap' | 'operating';
@@ -212,10 +213,17 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
     <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--color-rule-soft)', fontSize: 'var(--text-small, 12px)', lineHeight: 1.6 }}>
       {notice}
       {pt.method?.assignment && <p>{pt.method.assignment.primary} · {pt.method.assignment.driver}</p>}
-      <strong>{pt.method?.status === 'review_required' ? 'House target under review' : pt.method?.status === 'refresh_required' ? 'Valuation needs a refresh' : 'Valuation unavailable'}</strong>
-      <p style={{ margin: '4px 0', color: 'var(--color-ink-2)' }}>{pt.method?.issues?.join(' ') || 'Run analysis to build dated scenarios with the current model.'}</p>
-      {pt.method?.status === 'review_required' && pt.scenarios && <ScenarioLegsTable scenarios={pt.scenarios} probabilities={{}} basis="gaap" />}
-      {!notice && <p>{['bank','fund'].includes(pt.method?.assignment?.profile || '') ? 'Model coverage gap · Specialist inputs required. No manual update needed.' : pt.method?.status === 'review_required' ? 'The price stays unpublished pending a supported assessment.' : 'The next full run rechecks source data. No manual update needed.'}</p>}
+      {pt.notice ? <ValuationNotice value={pt.notice}/> : <p>{pt.method?.issues?.join(' ') || 'No house target available.'}</p>}
+      {pt.reference_check && <div className="valuation-reference">
+        <strong>{pt.reference_check.title}</strong>
+        {pt.reference_check.through && <span> · {pt.reference_check.through} · Reference only</span>}
+        <p>{pt.reference_check.summary} {pt.reference_check.detail}</p>
+      </div>}
+      {pt.method?.status === 'review_required' && pt.scenarios && Object.keys(pt.scenarios).length > 0 &&
+        pt.probabilities?.source !== 'financial reconciliation required' &&
+        <details className="valuation-cases"><summary>Inspect unpublished scenarios</summary>
+          <ScenarioLegsTable scenarios={pt.scenarios} probabilities={{}} basis="gaap" />
+        </details>}
       <span style={{ color: 'var(--color-ink-3)' }}>Last calculation {pt.as_of} · forecast {pt.forecast_as_of || 'unavailable'}</span>
     </div>
   );

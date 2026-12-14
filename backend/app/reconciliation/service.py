@@ -150,10 +150,19 @@ def verify_receipt(audit, report, request, receipt):
         audit.add("gap", "receipt", "Unable to decode the original analyst response.")
         return
     body = report.body
-    targets = [] if answer["target_usd"] is None else [answer["target_usd"]]
+    from app.assessments.scenario_math import calculate
+    price, calculation = calculate(answer.get("scenarios_36m"), answer["target_usd"])
+    # Undated legacy receipts can only verify the amount. For dated requests, bind the horizon too.
+    targets = [] if price is None else [price]
+    published = body.get("targets") or []
+    dates_match = "target_date" not in prompt or all(t.get("date") == prompt["target_date"] for t in published)
+    if body.get("scenario_calculation") != calculation:
+        audit.add("block", "receipt", "Scenario calculation differs from the saved response.")
+        return
     fields = ("quote_usd", "quote_date", "required_return_pct", "report_markdown")
     near = dict(answer["outlook_12m"], date=prompt["outlook_date"]) if "outlook_date" in prompt else None
-    if (body.get("outlook_12m") != near or report.verdict != answer["stance"] or [t.get("usd") for t in body.get("targets", [])] != targets
+    if (body.get("outlook_12m") != near or report.verdict != answer["stance"] or not dates_match
+            or [t.get("usd") for t in published] != targets
             or any(body.get(k) != answer.get(k) for k in fields)):
         audit.add("block", "receipt", "Published report differs from the original analyst response.")
     else:

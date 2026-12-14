@@ -6,13 +6,14 @@ import re
 from urllib.parse import urlsplit
 
 from app.llm.astra_host import INDEPENDENT_MODEL
+from app.assessments.scenario_math import INSTRUCTION, SCENARIOS
 
 STANCES = ["Strong Buy", "Buy", "Hold", "Sell", "Strong Sell", "Insufficient evidence"]
 QUESTION = """Make your own long-term investment decision for this company's stock at today's valuation,
 with a three-year horizon. You decide which questions to ask, sources to investigate, valuation
 method to use and how to weigh the evidence. You have live public web research. Investigate
 current material facts and the reference price as needed. The supplied dated financials are a
-starting point. Distinguish facts from assumptions and form your own view. Explain the investment
+starting point. Verify reporting currency, listing share basis and any USD conversions. Distinguish facts from assumptions and form your own view. Explain the investment
 case, what the price implies, key uncertainties and what would change your mind. Cite the actual
 public sources you used. Identify any material data-access limits. Write a standalone report for an
 investor. Give your own rating and, if defensible, your estimated nominal USD per-share price at the
@@ -38,8 +39,9 @@ OUTLOOK = {
 }
 FIELDS_V2 = {**FIELDS, "outlook_12m": {"type": "object", "properties": OUTLOOK,
              "required": list(OUTLOOK), "additionalProperties": False}}
-SCHEMA = {"type": "object", "properties": {**FIELDS_V2, **MEASURES},
-          "required": list(FIELDS_V2) + list(MEASURES), "additionalProperties": False}
+OUTPUT_FIELDS = {**FIELDS_V2, **MEASURES, "scenarios_36m": SCENARIOS}
+SCHEMA = {"type": "object", "properties": OUTPUT_FIELDS,
+          "required": list(OUTPUT_FIELDS), "additionalProperties": False}
 
 
 def make_request(run, author, facts, opus_model):
@@ -48,11 +50,11 @@ def make_request(run, author, facts, opus_model):
     horizon = _add_months(day, 36)
     return {"kind": "independent-web-v1", "run_id": run.id, "author": author,
             "model": INDEPENDENT_MODEL if author == "astra" else opus_model, "effort": "high",
-            "schema": SCHEMA, "prompt": {"assignment": QUESTION, "as_of": str(day),
+            "schema": SCHEMA, "prompt": {"assignment": QUESTION + " " + INSTRUCTION, "as_of": str(day),
             "target_date": str(horizon), "outlook_date": str(_add_months(day, 12)), "starting_facts": facts,
             "output": "Return one JSON object with stance, report_markdown, target_usd, sources (public URLs), "
                       "quote_usd and quote_date (USD reference used in your analysis and its YYYY-MM-DD date), "
-                      "and required_return_pct (your own annual hurdle in percentage points if used). "
+                      "required_return_pct (your own annual hurdle in percentage points if used) and scenarios_36m. "
                       "Top-level stance and target_usd are for target_date (36 months). Include "
                       "outlook_12m as a nested object with stance, target_usd and driver (text) for outlook_date. "
                       "Use null for any inapplicable or unknown measurement. "
@@ -86,6 +88,9 @@ def decode_answer(raw, *, require_outlook=False):
     # or within report_markdown. Never infer citations from ordinary prose.
     if isinstance(raw, dict):
         raw = dict(raw)
+    # Legacy requests have no scenario field. Preserve the submitted distribution for audit.
+    has_cases = isinstance(raw, dict) and "scenarios_36m" in raw
+    distribution = raw.pop("scenarios_36m") if has_cases else None
     fields = FIELDS_V2 if require_outlook or isinstance(raw, dict) and "outlook_12m" in raw else FIELDS
     if (isinstance(raw, dict) and set(raw) - set(MEASURES) == set(fields) - {"sources"}
             and isinstance(raw.get("report_markdown"), str)):
@@ -128,4 +133,6 @@ def decode_answer(raw, *, require_outlook=False):
             date.fromisoformat(raw["quote_date"])
         except (TypeError, ValueError):
             raw.pop("quote_date")
+    if has_cases:
+        raw["scenarios_36m"] = distribution
     return raw

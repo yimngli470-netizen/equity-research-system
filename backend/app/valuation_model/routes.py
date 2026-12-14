@@ -32,7 +32,15 @@ def route_for(ticker):
             not isinstance(row.get("driver"), str) or not row["driver"].strip()):
         raise ValueError(f"Invalid house valuation assignment for {name}")
     primary, check = PROFILES[row["profile"]]
-    return dict(version=1, profile=row["profile"], driver=row["driver"], primary=primary, check=check)
+    route = dict(version=1, profile=row["profile"], driver=row["driver"], primary=primary, check=check)
+    if "reporting_currency" in row:
+        currency = row["reporting_currency"]
+        if (not isinstance(currency, str) or not currency.isascii() or len(currency) != 3
+                or not currency.isalpha() or currency.upper() != currency or currency == "USD"
+                or row["profile"] in ("fund", "bank")):
+            raise ValueError(f"Invalid foreign statement currency for {name}")
+        route["reporting_currency"] = currency
+    return route
 
 
 def directions(route):
@@ -41,6 +49,10 @@ def directions(route):
     profile = route["profile"]
     base = (f"House methodology · {route['primary']}. Check against {route['check']}. "
             f"{route['driver']} Use only supplied evidence. Never select the most favorable method.")
+    if route.get("reporting_currency"):
+        return (base + f" Statements are reported in {route['reporting_currency']}. Verify the units of each "
+                "source, exchange rate and listing share basis before comparing to a USD price. "
+                "Do not assume vendor fields are USD or issue an unverified target.")
     if profile in ("bank", "fund"):
         return base + " Report missing inputs. Do not issue an industrial cash-flow valuation."
     extra = ""

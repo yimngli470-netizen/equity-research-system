@@ -285,6 +285,11 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         from app.forecast.issuer_guidance import guidance_marker, check_forecast_period
         if not stock:
             raise ValueError("No company record available for this ticker.")
+        if profile in ("bank", "fund") or (assignment or {}).get("reporting_currency"):
+            from app.valuation_model.specialist import specialist_check
+            method["reference_check"] = await specialist_check(db, ticker, assignment)
+        if (assignment or {}).get("reporting_currency"):
+            raise ValueError("A forward valuation requires verified statements, a currency path and a listing share basis.")
         if profile == "fund":
             raise ValueError("Fund look-through requires dated holdings, NAV, FX and distributions. Company valuation disabled.")
         if profile == "bank":
@@ -510,6 +515,10 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             values.update(price_target=None, fair_value=None, upside=None, modes={},
                           probabilities={"source": "awaiting reconciled scenario review"})
     if persist:
+        if judge_report and judge_report.get("reviewed_scenarios") == packet:
+            trigger = (judge_report.get("investment_action") or {}).get("review_trigger")
+            if isinstance(trigger, str) and trigger.strip():
+                method["review_trigger"] = trigger.strip()
         from app.reconciliation.service import before_target
         await before_target(db, ticker, f.id if f else None, values, judge_report, at)
     if method["status"] == "unavailable" and persist:

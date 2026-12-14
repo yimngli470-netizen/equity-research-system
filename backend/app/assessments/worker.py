@@ -126,8 +126,12 @@ def collect(proposed):
         for field in ("quote_usd", "quote_date", "required_return_pct"):
             if field in answer:
                 body[field] = answer[field]
-        if answer["target_usd"] is not None:
-            body["targets"].append({"date": job["prompt"]["target_date"], "usd": answer["target_usd"]})
+        from app.assessments.scenario_math import calculate
+        target, calculation = calculate(answer.get("scenarios_36m"), answer["target_usd"])
+        if calculation:
+            body["scenario_calculation"] = calculation
+        if target is not None:
+            body["targets"].append({"date": job["prompt"]["target_date"], "usd": target})
         if "outlook_date" in job["prompt"]:
             body["outlook_12m"] = dict(answer["outlook_12m"], date=job["prompt"]["outlook_date"])
         from app.reconciliation.service import analyst_check

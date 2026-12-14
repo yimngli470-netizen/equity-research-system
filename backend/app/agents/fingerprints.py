@@ -24,6 +24,9 @@ from app.models.stock import Stock
 from app.models.transcript import EarningsTranscript
 from app.models.valuation import Valuation
 
+# Older reports could include editorial summaries or broker price targets.
+ISSUER_POLICY = "exclude-editorial-v1"
+
 
 async def financial_marker(db: AsyncSession, ticker: str) -> str | None:
     """Latest reported quarter — a new filing is the single biggest invalidator."""

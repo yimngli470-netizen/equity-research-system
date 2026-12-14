@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import type { Book } from '../api/client';
 import Card from '../components/primitives/Card';
+import PortfolioRisk from '../components/PortfolioRisk';
 
 /** Portfolio (roadmap 6.2) — the real book the sizing engine reasons about. Manual CRUD over
  * holdings + cash; the computed view shows weights of total capital, sector exposure, unrealized
@@ -87,6 +88,8 @@ export default function Portfolio() {
       )}
 
       {/* Holdings */}
+      {book?.risk && <PortfolioRisk risk={book.risk}/>}
+
       <Card padding={0} style={{ marginBottom: 18, overflow: 'hidden' }}>
         <SectionHead>Holdings</SectionHead>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
@@ -134,38 +137,6 @@ export default function Portfolio() {
         )}
       </Card>
 
-      {/* Sector + correlation */}
-      {book && book.n_positions > 0 && (
-        <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap' }}>
-          <Card padding={20} style={{ flex: '1 1 320px' }}>
-            <SectionHead bare>Sector exposure</SectionHead>
-            {Object.entries(book.sector_weights).map(([s, w]) => (
-              <div key={s} style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '7px 0' }}>
-                <span style={{ fontSize: 12, color: 'var(--color-ink-2)', width: 150 }}>{s}</span>
-                <div style={{ flex: 1, height: 6, background: 'var(--color-rule)', borderRadius: 3, overflow: 'hidden' }}>
-                  <div style={{ width: `${Math.min(w * 100, 100)}%`, height: '100%', background: 'var(--color-ink-2)' }} />
-                </div>
-                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--color-ink)', width: 44, textAlign: 'right' }}>
-                  {pct(w)}
-                </span>
-              </div>
-            ))}
-          </Card>
-          <Card padding={20} style={{ flex: '1 1 320px' }}>
-            <SectionHead bare>Most-correlated holdings</SectionHead>
-            {book.top_correlations.length === 0 ? (
-              <p style={{ fontSize: 12, color: 'var(--color-ink-3)', margin: 0 }}>Need ≥2 holdings with overlapping history.</p>
-            ) : book.top_correlations.map((c, i) => (
-              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, margin: '6px 0', color: 'var(--color-ink-2)' }}>
-                <span style={{ fontFamily: 'var(--font-mono)' }}>{c.a} · {c.b}</span>
-                <span style={{ fontFamily: 'var(--font-mono)', color: c.corr > 0.5 ? 'var(--color-neg-fg)' : 'var(--color-ink)' }}>
-                  {c.corr.toFixed(2)}
-                </span>
-              </div>
-            ))}
-          </Card>
-        </div>
-      )}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../../api/client';
 import type { AssessmentAuthor, AssessmentRunDetail, AssessmentRunSummary } from '../../api/client';
 import Markdown from '../primitives/Markdown';
+import ValuationNotice from './ValuationNotice';
 import './AssessmentHistory.css';
 
 type Report = AssessmentRunDetail['reports'][number];
@@ -64,7 +65,7 @@ function Summary({ report, expanded, onToggle }: { report: Report; expanded: boo
     <span className="assessment-value">
       {target ? <><strong>{usd.format(target.usd)}</strong>
         <span>by <time dateTime={target.date}>{calendarDay(target.date)}</time></span></>
-        : <span className="assessment-unpriced">{body.status === 'review_required' ? 'Target under review' : 'No published target'}</span>}
+        : <span className="assessment-unpriced">{report.valuation_notice?.title ?? 'No published target'}</span>}
     </span>
     {near && <span className="assessment-near"><span>12 months</span><Rating value={near.stance}/>
       <strong>{near.target_usd == null ? 'Unpriced' : usd.format(near.target_usd)}</strong></span>}
@@ -76,6 +77,7 @@ function Reader({ report, onClose }: { report: Report; onClose: () => void }) {
   const b = report.body;
   const cases = b.parameters ?? b.valuation?.parameters;
   const opinion = b.original_verdict;
+  const math = b.scenario_calculation;
   const view = report.house_view;
   const reader = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -90,6 +92,14 @@ function Reader({ report, onClose }: { report: Report; onClose: () => void }) {
     <article className="assessment-prose">
       {view && <p className="assessment-note">Ownership · {view.ownership ?? 'Unrated'}{view.review && ' (provisional)'} &nbsp; · &nbsp; Entry · {view.entry}</p>}
       {b.outlook_12m && <p className="assessment-note"><strong>Outlook to {calendarDay(b.outlook_12m.date)}</strong> · {b.outlook_12m.driver}</p>}
+      {math?.status === 'calculated' && <details className="assessment-note">
+        <summary>3-year weighted {math.basis === 'weighted' ? 'target' : 'cross-check'} · {usd.format(math.weighted_usd)}</summary>
+        {math.cases.map(c => <div key={c.name}>{c.name} · {c.probability_pct}% × {usd.format(c.price_usd)}</div>)}
+        {math.basis === 'discretionary' ? <p>The analyst chose a separate point estimate.</p> :
+          math.reported_usd != null && Math.abs(math.reported_usd - math.weighted_usd) > .01 &&
+          <p>The submitted price was {usd.format(math.reported_usd)}. The published target uses the calculated mean.</p>}
+      </details>}
+      {math?.status === 'invalid' && <p className="assessment-note">Weighted estimate unavailable. {math.reason}</p>}
       {b.report_markdown && <Markdown source={b.report_markdown}/>}
       {opinion?.thesis && <p>{opinion.thesis}</p>}
       {opinion?.valuation && <p>{opinion.valuation}</p>}
@@ -119,6 +129,7 @@ function Comparison({ run }: { run: AssessmentRunDetail }) {
       {reports.map(r => <Summary key={r.id} report={r} expanded={active === r.id}
         onToggle={() => select(active === r.id ? '' : r.id)}/>)}
     </div>
+    {reports.map(r => r.valuation_notice && <ValuationNotice key={r.id} value={r.valuation_notice} inHistory/>)}
     {run.differences?.map(d => <div key={d} className="assessment-difference">
       <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" fill="none">
         <path d="M2 10h3c4 0 5-6 9-6h4m-3-3 3 3-3 3M5 10c4 0 5 6 9 6h4m-3-3 3 3-3 3"/>

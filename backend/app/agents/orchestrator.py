@@ -173,14 +173,17 @@ async def run_all_agents(
 
     Args:
         ticker: Stock ticker.
-        agent_types: Specific agents to run. None = all agents.
+        agent_types: Specific agents to run. None runs the default house steps.
         force: Legacy flag — True ⇒ mode "force", else "cache" (ignored if mode given).
         mode: "force" | "cache" | "smart" — smart re-runs an agent only when its INPUTS changed
-            (new filing/transcript/estimates/material news), so a quiet-day pipeline run costs
+            (new filing/transcript/estimates), so a quiet-day pipeline run costs
             ~0 LLM calls while scoring/decision still recompute fresh.
     """
     mode = mode or ("force" if force else "cache")
+    # A standalone news report is opt-in. Even a quota failure there must not gate a full run.
     requested = set(agent_types or _ALL_STEPS)
+    if not agent_types:
+        requested.discard("news")
 
     # Validate requested steps
     for t in requested:

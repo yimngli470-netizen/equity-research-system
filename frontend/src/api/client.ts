@@ -31,7 +31,15 @@ export function newRequestId(): string {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
+export type ValuationNotice = {
+  title: string; reason: string; action: string; evidence?: string | null; detail?: string | null;
+};
+
 export interface AssessmentBody {
+  scenario_calculation?: {status: 'invalid'; reason: string} | {
+    status: 'calculated'; basis: 'weighted' | 'discretionary'; weighted_usd: number;
+    reported_usd?: number|null; cases: {name: string; probability_pct: number; price_usd: number}[];
+  };
   status?: string;
   outlook_12m?: { date: string; target_usd: number|null; stance: string; driver: string };
   report_markdown?: string;
@@ -48,7 +56,7 @@ export interface AssessmentBody {
 export interface AssessmentRunDetail extends AssessmentRunSummary {
   differences?: string[];
   evidence: Record<string, unknown>;
-  reports: (AssessmentReportSummary & { body: AssessmentBody })[];
+  reports: (AssessmentReportSummary & { body: AssessmentBody; valuation_notice?: ValuationNotice | null })[];
 }
 
 const API_BASE = '/api';
@@ -259,6 +267,8 @@ export interface ResearchNote {
 }
 
 export interface PriceTargetInfo {
+  reference_check?: {title: string; through?: string; summary: string; detail?: string} | null;
+  notice?: ValuationNotice | null;
   as_of: string;
   forecast_as_of: string | null;
   price_at: number | null;
@@ -344,6 +354,12 @@ export interface BookPosition {
 }
 
 export interface Book {
+  risk?: {issue: string; basis?: undefined} | {
+    issue?: string; basis: 'shares' | 'estimated'; start?: string; end?: string;
+    top: string[]; top_weight: number; shock: number; single_shock: number;
+    sector_weights: Record<string, number>; mix: number; benchmark: number; gap?: number;
+    pairs?: {a: string; b: string; weight: number; corr: number}[];
+  };
   positions: BookPosition[];
   cash: number;
   total_invested: number;

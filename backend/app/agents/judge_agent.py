@@ -10,6 +10,8 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.fingerprints import ISSUER_POLICY
+
 from app.agents.base import BaseAgent
 from app.agents.synthesis import historical_margins, build_judge_context, numeric_disagreements
 
@@ -59,6 +61,7 @@ class JudgeAgent(BaseAgent):
         self._prepared_packet = (db, ticker, packet)
         return {
             "scenario_packet": packet,
+            "issuer_policy": ISSUER_POLICY,
             "eps_evidence_policy": "same-period-table-and-explicit-abstention-v2",
             "historical_margins": await historical_margins(db, ticker),
             "valuation": await fp.report_marker(db, ticker, "valuation"),
@@ -228,6 +231,7 @@ HOW TO SET CONVICTION — do this in ORDER, do not skip steps:
      Only accept when the priced range and resulting weighted target are defensible. If you
      disagree, test whether your initial view should change. If a documented input or method
      problem remains material, choose challenged, identify the evidence and omit weights.
+     A reference_only check is a dated diagnostic. Never treat it as a target or entry signal.
      If the packet has no cases, choose unavailable and omit weights. Never count debate arguments
      to obtain probabilities. Accepted weights are judgmental and must sum to one.
 
@@ -236,7 +240,7 @@ Respond with valid JSON only, this exact schema:
   "ticker": "string",
   "leaning": "strong_bull | bull | neutral | bear | strong_bear",
   "adjusted_eps_comparisons": [{"issuer_quote": "verbatim issuer EPS comparison with numbers, on a common definition; use [] when none"}],
-  "investment_action": {"entry": "eligible | wait | insufficient", "review_trigger": "one specific observable business condition for revisiting entry",
+  "investment_action": {"entry": "eligible | wait | insufficient", "review_trigger": "one short sentence naming the next observable evidence for revisiting entry or a challenged valuation",
       "exit_basis": "none | business_impairment | valuation", "mechanism": "one sentence explaining why value per share changes or why entry should wait",
       "issuer_quote": "for business impairment, exact contiguous text from a dated issuer disclosure supporting the mechanism; otherwise empty"},
   "synthesis": "string — 3-5 sentences: what the debate comes down to and where you land",

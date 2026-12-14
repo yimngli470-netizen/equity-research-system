@@ -162,11 +162,60 @@ enabled, a weekday price refresh at 17:30 New York time updates SPY and evaluate
 Use the displayed settled date and actual matched observation dates to check freshness.
 This is end-of-day measurement. Provider revisions can change reconstructed returns.
 
+## Why a house price is missing
+
+The stock page and dated assessment explain why the price is withheld and what
+the next full review needs. A judge can reject an entire scenario range. In that
+case the displayed assumptions are diagnostic and carry no assigned odds.
+A failed financial check, missing specialist inputs and a stale valuation each
+have different explanations. No manual sign-off is required. An older daily
+calculation may only use a review trigger from a unique matching ticker, date,
+scenario packet and issue list. A dated report always uses its own evidence.
+
+**Independent scenario math.** Both analysts can return a 36-month distribution
+with distinct named outcomes, nonnegative USD prices per listed share and
+percentage probabilities totaling 100. Python computes the mean in decimal
+arithmetic and rounds once to cents. It becomes the published price only when
+the analyst chooses the weighted basis. A discretionary target remains separate.
+Invalid weighted cases withhold that price and retain the report and one-year
+outlook. Receipts replay the calculation. Historical reports are unchanged.
+
+**Specialist checks.** These are dated comparisons only. They cannot approve a
+target, a rating or a position. Bank common book value must reconcile a filed
+balance sheet with the issuer's reported period-end common shares and book value.
+The implied sustained ROE assumes unchanged book value, full payout and a 10%
+cost of equity solely as a sensitivity. See the [residual income model](https://www.cfainstitute.org/insights/professional-learning/refresher-readings/2026/residual-income-valuation).
+
+For a foreign listing, set the non-USD statement currency in the local route's
+`reporting_currency` field. Supply an ignored, dated
+`backend/config/research/specialist-inputs/<TICKER>.json` matching the
+`Foreign` or `Fund` schema in `app/valuation_model/specialist.py`. Foreign
+checks total four reported EPS observations on a common basis, apply the
+listing ratio and translate at the dated reference exchange rate. A fund uses
+a sponsor price matched to a stored close and same-day NAV. The weights have
+their own date. References older than 31 days are withheld. These files are
+maintained outside Git and do not refresh automatically. Current reference
+checks never fill in an older report or its return history.
+
+**Portfolio risk.** The book uses all positions at the same closing date and
+cash when actual quantities are available. Otherwise a complete set of
+estimated equity weights may be used, excluding cash. The 20% shocks hold
+every other price fixed. The 63-session comparison applies the current mix
+once at the start of the window and assumes zero interest on cash. The
+calculation requires all 64 matching adjusted closes, including SPY.
+It illustrates sensitivity and opportunity cost. It cannot measure the
+owner's actual past returns. Neither these estimates nor correlations feed sizing.
+
 ## Record a review
 
 Full pipeline requests on an individual company or in a batch link the house conclusion,
 Opus and GPT-6.3 Astra to a run ID. The independent analysts start fresh and may use the
-public web. The house uses its own specialist cache and still includes a news stage.
+public web. Full house runs skip the news agent. Editorial text and news scores are
+excluded from the debate, its cache keys and new scores. The sentiment field now
+measures industry indicators and cycle position. Earlier cached debate and valuation
+reports do not qualify for reuse under this policy. Standalone news requests remain
+available. The house still receives numerical revenue and earnings consensus.
+Broker price targets are for comparison outside the valuation prompt.
 A quiet data refresh does not issue a fresh opinion. Attempts, source snapshots and
 publications live in the research database. Read them through
 `/api/independent-assessments/{ticker}/runs` and `/api/track-record/performance`.

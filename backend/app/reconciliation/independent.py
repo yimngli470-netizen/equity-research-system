@@ -109,6 +109,15 @@ def weighted(audit, markdown):
 
 
 def independent(audit, body, verdict, target_date, issued, facts):
+    calculation = body.get("scenario_calculation")
+    if calculation:
+        if calculation.get("status") == "calculated":
+            audit.measures["scenario_calculation"] = calculation
+            if calculation["basis"] == "weighted" and calculation.get("reported_usd") is not None:
+                audit.compare("weighted_claim", "Submitted versus calculated USD price",
+                              calculation["reported_usd"], calculation["weighted_usd"], .01, "review")
+        else:
+            audit.add("review", "scenario_inputs", "Invalid independent scenario prices or probabilities.")
     targets = body.get("targets") or []
     if not targets:
         audit.add("gap", "no_target", "Analyst withheld a price.")
@@ -118,7 +127,8 @@ def independent(audit, body, verdict, target_date, issued, facts):
         audit.add("review", "target_basis", "Check target amount or requested horizon.")
         return
     text = body.get("report_markdown") or ""
-    weighted(audit, text)
+    if not calculation:
+        weighted(audit, text)
     quote = body.get("quote_usd")
     at = iso(body.get("quote_date"))
     hurdle = body.get("required_return_pct")

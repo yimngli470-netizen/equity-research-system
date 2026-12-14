@@ -10,6 +10,8 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.fingerprints import ISSUER_POLICY
+
 from app.models.analysis import AnalysisReport
 
 logger = logging.getLogger(__name__)
@@ -29,34 +31,11 @@ async def _get_latest_report(
         .limit(1)
     )
     row = result.scalar_one_or_none()
+    if row and agent_type == "valuation" and (row.input_fingerprint or {}).get("issuer_policy") != ISSUER_POLICY:
+        return None
     if row and "error" not in row.report:
         return row.report
     return None
-
-
-def _extract_news_features(report: dict) -> dict[str, float | None]:
-    """Extract features from news agent report."""
-    features: dict[str, float | None] = {}
-
-    # Overall sentiment: -1.0 to 1.0 → we store raw, normalize later
-    features["news_sentiment"] = report.get("overall_sentiment")
-
-    # Average impact score of news items
-    items = report.get("items", [])
-    if items:
-        scores = [it.get("impact_score", 0) for it in items if it.get("impact_score") is not None]
-        features["news_avg_impact"] = sum(scores) / len(scores) if scores else None
-
-        # Count of positive vs negative items
-        pos = sum(1 for it in items if it.get("impact_direction") == "positive")
-        neg = sum(1 for it in items if it.get("impact_direction") == "negative")
-        total = pos + neg
-        features["news_positive_ratio"] = pos / total if total > 0 else None
-    else:
-        features["news_avg_impact"] = None
-        features["news_positive_ratio"] = None
-
-    return features
 
 
 def _extract_earnings_features(report: dict) -> dict[str, float | None]:
@@ -239,19 +218,17 @@ async def extract_all_ai_features(
 
     Returns:
         Dict keyed by category: {
-            "sentiment": {...},  (from news + industry)
+            "sentiment": {...},  (industry indicators and cycle position only)
             "event": {...},      (from earnings)
             "risk": {...},       (from all agents)
             "ai_valuation": {...}, (from valuation agent)
         }
     """
-    news_report = await _get_latest_report(db, ticker, "news")
     earnings_report = await _get_latest_report(db, ticker, "earnings")
     industry_report = await _get_latest_report(db, ticker, "industry")
     valuation_report = await _get_latest_report(db, ticker, "valuation")
     validation_report = await _get_latest_report(db, ticker, "validation")
 
-    news_feats = _extract_news_features(news_report) if news_report else {}
     earnings_feats = _extract_earnings_features(earnings_report) if earnings_report else {}
     industry_feats = _extract_industry_features(industry_report) if industry_report else {}
     valuation_feats = _extract_valuation_agent_features(valuation_report) if valuation_report else {}
@@ -259,9 +236,6 @@ async def extract_all_ai_features(
 
     # Organize into scoring categories
     sentiment = {
-        "news_sentiment": news_feats.get("news_sentiment"),
-        "news_avg_impact": news_feats.get("news_avg_impact"),
-        "news_positive_ratio": news_feats.get("news_positive_ratio"),
         "indicator_signal_avg": industry_feats.get("indicator_signal_avg"),
         "cycle_position_score": industry_feats.get("cycle_position_score"),
     }

@@ -1,7 +1,6 @@
 """Shared context builders for the bull / bear / judge dialectic (roadmap 2.1).
 
-The dialectic is a *synthesis* layer: it reasons over the analytical agents' outputs (news,
-earnings, industry, valuation) plus the financial spine and the archetype, rather than re-deriving
+The dialectic is a *synthesis* layer: it reasons over the analytical agents' outputs (earnings, industry, valuation) plus the financial spine and the archetype, rather than re-deriving
 them. Bull and bear both see the same evidence pack; the judge sees the bull case and the bear case
 and must reconcile them. Keeping the context assembly here ensures bull and bear argue from an
 identical evidence base — the disagreement should come from interpretation, not different inputs.
@@ -13,17 +12,17 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.fingerprints import ISSUER_POLICY
+
 from app.ingestion.computed_metrics import format_for_llm, get_computed_metrics
 from app.models.analysis import AnalysisReport
 from app.models.financial import Financial
-from app.models.score import StockScore
 from app.models.stock import Stock
 
 logger = logging.getLogger(__name__)
 
 # The analytical agents the dialectic synthesizes, and the fields worth carrying forward.
 _CONDENSE: dict[str, list[str]] = {
-    "news": ["overall_sentiment", "summary"],
     "earnings": ["earnings_quality_score", "trend_analysis", "forward_outlook", "risks",
                  "beat_miss_history", "summary"],
     "industry": ["demand_cyclicality", "cycle_position", "cycle_assessment", "competitive_position",
@@ -42,6 +41,8 @@ async def _latest_report(db: AsyncSession, ticker: str, agent_type: str) -> dict
             .limit(1)
         )
     ).scalar_one_or_none()
+    if row and agent_type in {"bull", "bear", "valuation"} and (row.input_fingerprint or {}).get("issuer_policy") != ISSUER_POLICY:
+        return None
     if row and isinstance(row.report, dict) and "error" not in row.report:
         return row.report
     return None
@@ -62,23 +63,13 @@ def _condense(agent_type: str, report: dict) -> dict:
     return findings
 
 
-async def _archetype_and_screen(db: AsyncSession, ticker: str) -> str:
+async def _archetype(db: AsyncSession, ticker: str) -> str:
     stock = await db.get(Stock, ticker)
     parts = []
     if stock and stock.archetype:
         parts.append(f"Business-model archetype: {stock.archetype}"
                      + (f" — {stock.archetype_rationale}" if stock.archetype_rationale else ""))
-    score = (
-        await db.execute(
-            select(StockScore).where(StockScore.ticker == ticker)
-            .order_by(StockScore.date.desc()).limit(1)
-        )
-    ).scalar_one_or_none()
-    if score:
-        parts.append(
-            f"Quant SCREEN (a peer-relative rank, NOT a verdict): composite={score.composite_score:.2f} "
-            f"signal={score.signal}. Treat this as one input, not the answer."
-        )
+    # Older composite scores include editorial sentiment. Keep them outside the debate.
     return "\n".join(parts)
 
 
@@ -108,13 +99,13 @@ async def build_evidence_pack(db: AsyncSession, ticker: str) -> str:
     financials = format_for_llm(snapshot)
 
     sections = [financials, await historical_margins(db, ticker), ""]
-    meta = await _archetype_and_screen(db, ticker)
+    meta = await _archetype(db, ticker)
     if meta:
         sections += [meta, ""]
 
     sections.append("=== ANALYST AGENT FINDINGS (synthesize these — do not re-derive) ===")
     any_report = False
-    for agent_type in ("news", "earnings", "industry", "valuation"):
+    for agent_type in _CONDENSE:
         report = await _latest_report(db, ticker, agent_type)
         if report is None:
             sections.append(f"\n[{agent_type}] — no report available")
@@ -132,7 +123,7 @@ async def numeric_disagreements(db, ticker):
     """Return the specific claims that conflict with stored numbers, for the judge to resolve."""
     from app.decision.deterministic_validator import run_deterministic_validation
     reports = {}
-    for kind in ("news", "earnings", "industry", "valuation"):
+    for kind in _CONDENSE:
         report = await _latest_report(db, ticker, kind)
         if report:
             reports[kind] = report
@@ -148,7 +139,7 @@ async def build_judge_context(db: AsyncSession, ticker: str) -> str:
     last one scored."""
     bull = await _latest_report(db, ticker, "bull")
     bear = await _latest_report(db, ticker, "bear")
-    meta = await _archetype_and_screen(db, ticker)
+    meta = await _archetype(db, ticker)
     record = await _own_track_record(db, ticker)
 
     sections = [await historical_margins(db, ticker)]
