@@ -42,6 +42,17 @@ def test_specific_notice_and_precedence():
     assert valuation_notice(dict(status="ready")) is None
 
 
+def test_specialist_explanation_follows_live_route_and_leaves_history_alone():
+    legacy = {"status": "unavailable", "issues": ["No company forecast available."]}
+    for route, phrase in (({"profile":"fund"}, "holdings"), ({"profile":"bank"}, "Book value"),
+                          ({"profile":"equipment", "reporting_currency":"EUR"}, "exchange rates")):
+        current = valuation_notice(legacy, current_route=route)
+        assert current["title"] == "Specialist valuation needed" and phrase in current["reason"]
+        assert valuation_notice(legacy)["title"] == "Forecast missing"
+        failure = dict(legacy, reconciliation={"findings":[{"level":"block", "detail":"Conflicting inputs."}]})
+        assert valuation_notice(failure, current_route=route)["title"] == "Financial checks failed"
+
+
 def test_unpriced_range_explains_shared_inputs_and_specific_evidence():
     m = challenged()
     m["issues"] = ["Judge challenged the scenario range. I cannot accept these weights. "

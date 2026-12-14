@@ -68,7 +68,7 @@ def _next_evidence(trigger):
     return text or None
 
 
-def valuation_notice(method, judge=None):
+def valuation_notice(method, judge=None, *, current_route=None):
     """Never let an entry opinion, stale data or failed arithmetic impersonate a challenged range."""
     status = method.get("status")
     if status not in {"review_required", "unavailable", "refresh_required"}:
@@ -102,6 +102,14 @@ def valuation_notice(method, judge=None):
     if status == "review_required":
         return notice("Target withheld", issue or "The scenario review was incomplete.",
                       "The system needs a matching review of all three prices and probabilities.")
+    # Only the live decision may explain a coverage gap using a newly assigned method.
+    if current_route and (current_route.get("profile") in {"bank", "fund"} or current_route.get("reporting_currency")):
+        reason = {
+            "bank": "Book value alone cannot establish future profitability or credit losses.",
+            "fund": "This fund needs a holdings-based return estimate, including fees and distributions.",
+        }.get(current_route.get("profile"), "The model needs consistent financial statements, listing units and exchange rates.")
+        return notice("Specialist valuation needed", reason,
+                      "The system needs verified inputs for this method. No manual approval is needed.")
     if profile in {"bank", "fund"} or (method.get("assignment") or {}).get("reporting_currency"):
         return notice("Specialist valuation needed", issue or "Required model inputs are missing.",
                       "The system needs verified inputs for this method. No manual approval is needed.")
