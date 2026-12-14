@@ -65,9 +65,9 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
         <strong>{view?.entry ?? 'Unrated'}</strong>
         <small>{view?.review ? 'Review pending' : view?.label ? 'House · '+view.label : 'No current view'}</small>
       </div>
-      <div><span>{pt?.horizon_months || 12}-month house target</span>
+      <div><span>{pt?.horizon_months || 12}-month house {ready && pt.method?.disagreement ? 'reference' : 'target'}</span>
         <strong>{ready ? usd.format(pt.price_target!) : test ? 'Test only' : pt?.notice ? 'Withheld' : 'Unavailable'}</strong>
-        <small>{ready ? (pt.method.target_date ? 'Due '+pt.method.target_date : 'Published') : test?.historical ? 'Historical inputs' : test ? test.model : pt?.as_of ? 'Reviewed '+pt.as_of : 'No estimate'}</small>
+        <small>{ready && pt.method?.disagreement ? 'Entry deferred' : ready ? (pt.method.target_date ? 'Due '+pt.method.target_date : 'Published') : test?.historical ? 'Historical inputs' : test ? test.model : pt?.as_of ? 'Reviewed '+pt.as_of : 'No estimate'}</small>
       </div>
       <PaperRead key={ticker} ticker={ticker}/>
     </div>

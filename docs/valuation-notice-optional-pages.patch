@@ -1,7 +1,7 @@
 diff --git a/backend/app/portfolio/research.py b/backend/app/portfolio/research.py
 --- a/backend/app/portfolio/research.py
 +++ b/backend/app/portfolio/research.py
-@@ -52,8 +52,14 @@
+@@ -52,10 +52,17 @@
 
      targets = await db.execute(select(PriceTarget.ticker, PriceTarget.as_of, PriceTarget.horizon_months,
 -                                      PriceTarget.price_target, PriceTarget.street_target_mean)
@@ -17,7 +17,11 @@ diff --git a/backend/app/portfolio/research.py b/backend/app/portfolio/research.
 +            if notice:
 +                rows[ticker]["house_notice"] = dict(title=notice["title"], reason=notice["reason"], months=months)
          if target is not None:
-             rows[ticker]["house"].append(estimate(months, day, usd=target))
+-            rows[ticker]["house"].append(estimate(months, day, usd=target))
++            rows[ticker]["house"].append(estimate(months, day, usd=target,
++                source="Reference only · entry deferred" if (method or {}).get("disagreement") else None))
+         if street is not None:
+             rows[ticker]["street"].append(estimate(12, day, usd=street))
 diff --git a/frontend/src/components/detail/CompanyResearch.tsx b/frontend/src/components/detail/CompanyResearch.tsx
 --- a/frontend/src/components/detail/CompanyResearch.tsx
 +++ b/frontend/src/components/detail/CompanyResearch.tsx
