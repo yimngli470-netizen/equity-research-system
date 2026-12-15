@@ -62,7 +62,7 @@ class JudgeAgent(BaseAgent):
         return {
             "scenario_packet": packet,
             "issuer_policy": ISSUER_POLICY,
-            "eps_evidence_policy": "same-period-table-and-explicit-abstention-v2",
+            "eps_evidence_policy": "scoped-issuer-comparisons-v3",
             "historical_margins": await historical_margins(db, ticker),
             "valuation": await fp.report_marker(db, ticker, "valuation"),
             "numeric_disagreements": await numeric_disagreements(db, ticker),

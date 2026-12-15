@@ -34,7 +34,7 @@ _GUIDED_RANGE = re.compile(rf"{_CURRENCY}\s*[\d.,]+\s+to\s+{_CURRENCY}\s*[\d.,]+
 _UP = re.compile(r"\b(?:growth|growing|grows?|grew|gain(?:ed)?|rose|rising|increas\w*|up)\b", re.I)
 _DOWN = re.compile(r"\b(?:fell|fall(?:ing)?|down|declin\w*|decreas\w*|contract(?:ed|ion|ing)?)\b", re.I)
 _COMPARISON = re.compile(r"year.over.year|\byoy\b|prior.year|last year|versus|\bvs\b|compar(?:ed|able)|\bfrom\b|accelerat|decelerat", re.I)
-_CLAUSE_BREAK = re.compile(r"(?<=[.!?])\s+|[;•\n]+")
+_CLAUSE_BREAK = re.compile(r"(?<!\bvs\.)(?<=[.!?])\s+|[;•\n]+", re.I)
 _UNKNOWN_EPS_GROWTH = re.compile(rf"(?:{EPS.pattern})\s+growth\s+(?:is|was|remains)\s+"
                                  r"(?:unknown|unavailable|undisclosed|unverified)\b", re.I)
 # A single disclosed ex-charge figure or a labeled tax rate can explain why a comparison is
@@ -162,6 +162,28 @@ def historical_eps_rule(text):
     return bool(EPS.search(text) and _compares(text))
 
 
+# A price scenario can name a level of EPS and a change in a *different*
+# quantity in the same sentence. Remove only a change with an explicit
+# non-EPS subject, never a comparator, historical anchor or second EPS claim.
+_HYPOTHESIS = re.compile(r"\b(?:assum(?:e[ds]?|ing|ptions?)|hypothesis|scenario|(?:bear|base|bull) case)\b", re.I)
+_EPS_LEVEL = re.compile(
+    rf"(?:{_CURRENCY}\s*\d+(?:\.\d+)?(?:{_RANGE}{_CURRENCY}?\s*\d+(?:\.\d+)?)?\s+(?:of\s+)?{EPS.pattern}"
+    rf"|{EPS.pattern}\s+(?:of\s+)?{_CURRENCY}\s*\d+)", re.I)
+_OTHER_TREND = re.compile(
+    r"\b(?:conversion|revenues?|sales|margins?|capex|operating income|cash flow)\s+"
+    rf"(?:{_UP.pattern}|{_DOWN.pattern})(?:\s+(?:by\s+)?{_PERCENT.pattern})?", re.I)
+
+
+def _scenario_level_only(clause):
+    if not _HYPOTHESIS.search(clause) or len(EPS.findall(clause)) != 1:
+        return False
+    if not _EPS_LEVEL.search(clause) or re.search(
+            r"\b(?:historical|reported|prior|previous|last|sequential(?:ly)?|qoq|[qy]/[qy])\b", clause, re.I):
+        return False
+    rest, removed = _OTHER_TREND.subn("", clause)
+    return bool(removed and not _compares(rest) and not _PERCENT.search(rest))
+
+
 def _adjusted_passages(quote, facts):
     """Restrict number matching to the adjusted EPS sentence or the labeled table cell."""
     ranges = _GUIDED_RANGE.findall(quote)
@@ -228,6 +250,8 @@ def unsupported_claims(lines, quotes, facts, *, table_matches=None):
         for clause in _CLAUSE_BREAK.split(line):
             if not historical_eps_rule(clause) or not re.search(r"\d", clause):
                 continue
+            if _scenario_level_only(clause):
+                continue
             denial = _NO_ISSUER_COMPARISON.search(clause)
             if denial:
                 before, tail = clause[:denial.start()], clause[denial.end():]
@@ -263,3 +287,20 @@ def unsupported_claims(lines, quotes, facts, *, table_matches=None):
                 if not matched:
                     unverified.append(clause.strip())
     return unverified
+
+
+def recheck_saved_judge(report, fingerprint, facts):
+    """Recheck only the blocked claims on the exact issuer evidence seen by this judge."""
+    claims = report.get("unsupported_adjusted_eps_claims")
+    if (not report.get("adjusted_eps_review_required") or not isinstance(claims, list) or not claims
+            or not all(isinstance(c, str) and historical_eps_rule(c) and re.search(r"\d", c) for c in claims)
+            or not isinstance(fingerprint, dict) or fingerprint.get("adjusted_eps") != facts.marker()):
+        return report
+    quotes = [c.get("issuer_quote") for c in (report.get("adjusted_eps_comparisons") or [])
+              if isinstance(c, dict)]
+    matches = []
+    if unsupported_claims(claims, quotes, facts, table_matches=matches):
+        return report
+    # Attach proof to the new decision without editing the saved assessment.
+    return {**report, "adjusted_eps_review_required": False, "unsupported_adjusted_eps_claims": [],
+            "adjusted_eps_table_matches": [*(report.get("adjusted_eps_table_matches") or []), *matches]}

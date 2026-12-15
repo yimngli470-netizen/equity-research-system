@@ -40,6 +40,15 @@ The live stock and portfolio views flag a dated Buy when its matching valuation
 is missing, stale or unsupported. Historical decisions and their scores keep the
 originally published values.
 
+The adjusted EPS check distinguishes a hypothetical earnings level from a
+reported change in earnings. A decline in cash conversion in the same sentence
+does not establish an EPS decline. Reported growth can be verified against one
+dated, unambiguous issuer row with comparable quarterly adjusted EPS columns.
+Any quoted amounts must agree in order, and the printed year-over-year growth
+must be consistent with rounding. A new decision can recheck a previously
+flagged claim only if the original evidence fingerprint still matches. Other
+review reasons, including valuation disagreements, remain in force.
+
 The history filter isolates these deferrals. The headline and matched results
 retain all originally issued ratings under the existing score rules, including
 precautionary Holds. A separate house score excludes these deferrals and shows

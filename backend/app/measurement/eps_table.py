@@ -97,11 +97,74 @@ def comparisons(facts):
                 yield current, prior, growth, gaap, m[0]
 
 
+# Recognize the change with its own amounts. A sentence may also quote
+# backlog, revenue, GAAP growth or a valuation range in different units.
+_LABEL = r"(?:non[- ]GAAP|adjusted)(?: diluted)? EPS"
+_GROWTH_FIRST = re.compile(
+    rf"\b{_LABEL}\s+(?:grew|rose|increased)\s+(?:by\s+)?\+?{_RATE}"
+    rf"\s*\({_MONEY}\s+(?:vs\.?|versus)\s+{_MONEY}\)", re.I)
+_ATTRIBUTED_RATE = re.compile(
+    rf"\+?{_RATE}\s+(?:(?P<defined>(?:issuer|company)[- ]defined)\s+)?{_LABEL} growth\b"
+    r"(?P<reported>\s+the (?:issuer|company) (?:itself )?reports?\b)?", re.I)
+_DIFFERENT_SCOPE = re.compile(
+    r"\b(?:annual|full.year|year.ended|year.to.date|ytd|ttm|trailing|sequential(?:ly)?|qoq|q/q|"
+    r"quarter.over.quarter|constant.currency|guidance|forecast|expects?|expected|projected|basic|"
+    r"exclud\w+|fiscal|FY\s*\d+|F?Q[1-4]\w*|20\d\d|months?|(?:prior|last|previous|next) (?:quarter|year)|"
+    r"EUR|GBP|CAD|JPY|CNY|AUD|CHF|HKD|TWD|INR)\b", re.I)
+_CLAIM_START = re.compile(r"(?:^|[,(:]|\b(?:and|but|with))\s*(?:the\s+)?$", re.I)
+_NEW_SUBJECT = re.compile(
+    r"\)?\s*,?\s*\b(?:yet|but|with|while|and)\s+(?:the\s+)?(?:entire\s+)?(?:\$\d+(?:\.\d+)?\s+)?"
+    r"(?:cash|operating|revenue|sales|GAAP|margins?|backlog|price|gap|valuation|capex)\b", re.I)
+
+
+def _consistent_growth(current, prior, rate):
+    """Allow rounding of both EPS amounts as well as the printed percentage."""
+    def half_unit(value):
+        return Decimal("0.5").scaleb(value.as_tuple().exponent)
+
+    a, b, pct = map(Decimal, (current, prior, rate))
+    if not a > b > 0:
+        return False
+    low = ((a - half_unit(a)) / (b + half_unit(b)) - 1) * 100
+    high = ((a + half_unit(a)) / (b - half_unit(b)) - 1) * 100
+    return low <= pct + half_unit(pct) and high >= pct - half_unit(pct)
+
+
+def _reported_change(claim, facts):
+    """Accept a reported YoY comparison only against one unambiguous printed row."""
+    pair = _GROWTH_FIRST.search(claim)
+    match = pair or _ATTRIBUTED_RATE.search(claim)
+    if not match or (not pair and not (match["defined"] or match["reported"])):
+        return None
+    before, after = claim[:match.start()], claim[match.end():]
+    # Do not strip an attached period, change of basis, sign, or a second comparison.
+    if re.search(r"\bEPS\b|earnings per share|per diluted share", before + " " + after, re.I):
+        return None
+    if _DIFFERENT_SCOPE.search(before) or not _CLAIM_START.search(before):
+        return None
+    # Preserve all qualifiers up to the next named financial metric.
+    tail = _NEW_SUBJECT.split(after, maxsplit=1)[0].strip()
+    if tail and not re.fullmatch(r"(?:is (?:real|confirmed|verified))?\)?\.?", tail, re.I):
+        return None
+    rows = list(comparisons(facts))
+    if len(rows) != 1:
+        return None
+    current, prior, rate, _, excerpt = rows[0]
+    if Decimal(match[1]) != Decimal(rate) or not _consistent_growth(current, prior, rate):
+        return None
+    if pair and (Decimal(match[2]), Decimal(match[3])) != (Decimal(current), Decimal(prior)):
+        return None
+    return excerpt
+
+
 def verified_comparison(claim, facts):
     """Narrow fallback for explicit year-over-year diluted EPS growth in USD."""
     quarterly = _quarterly_claim(claim, facts)
     if quarterly:
         return quarterly
+    reported = _reported_change(claim, facts)
+    if reported:
+        return reported
     if re.search(r"quarter.over.quarter|sequential|q/q|qoq|constant currency|(?<!capex )guidance|forecast|"
                  r"year.ended|annual|full.year|FY\s*\d|\bQ[1-4]\b|\b20\d\d\b|"
                  r"declin|decreas|fell|down|negative|loss|from\s+\$|[-−]\s*(?:\$|\d)|[€£¥]", claim, re.I):

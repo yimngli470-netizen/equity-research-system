@@ -296,16 +296,9 @@ async def run_decision(
     ).scalar_one_or_none()
     judge_report = judge.report if judge and isinstance(judge.report, dict) and "error" not in judge.report else None
 
-    # A validation correction can apply to a saved assessment only on its original evidence.
-    # Preserve the analyst's saved report and the review findings that accompanied it.
     if judge_report and judge_report.get("adjusted_eps_review_required"):
-        from app.measurement.adjusted_eps import latest_issuer_eps, unsupported_claims
-        claims = judge_report.get("unsupported_adjusted_eps_claims")
-        eps = await latest_issuer_eps(db, ticker)
-        if isinstance(claims, list) and claims and (judge.input_fingerprint or {}).get("adjusted_eps") == eps.marker():
-            quotes = [c.get("issuer_quote") for c in judge_report.get("adjusted_eps_comparisons", []) if isinstance(c, dict)]
-            if all(isinstance(c, str) for c in claims) and not unsupported_claims(claims, quotes, eps):
-                judge_report = {**judge_report, "adjusted_eps_review_required": False}
+        from app.measurement.adjusted_eps import latest_issuer_eps, recheck_saved_judge
+        judge_report = recheck_saved_judge(judge_report, judge.input_fingerprint, await latest_issuer_eps(db, ticker))
 
     judge_leaning = judge_conviction = None
     if judge_report:
