@@ -86,7 +86,7 @@ def price_target_payload(pt, *, today=None, latest_financial_end=None):
         if past:
             method["cash_stress"] = past
     if method.get("disagreement"):
-        check = explain_gap(method, pt.scenarios, pt.price_at)
+        check = explain_gap(method, pt.scenarios, pt.price_at, as_of=pt.as_of)
         if check:
             method["disagreement"]["check"] = check
     ready = method.get("status") == "ready"

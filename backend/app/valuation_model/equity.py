@@ -14,6 +14,20 @@ from app.forecast.model import _add_months
 from app.valuation_model.economics import ValuationPolicy, number
 
 
+class TailFundingGap(ValueError):
+    """Unfunded cash-settlement path. Never turn a shortfall into a price."""
+    def __init__(self, deficits, before_comp, compensation):
+        first = deficits[0]
+        self.details = dict(
+            shortfalls=deficits, shortfall=sum(x["deficit"] for x in deficits),
+            final_explicit_year_cash=before_comp, final_explicit_year_compensation=compensation,
+            basis="Undiscounted shortfalls after the explicit share path, with compensation settled in cash.",
+        )
+        super().__init__(f"Operating funding gap in cash-settled tail through {first['end']}. "
+                         f"Cash flow is negative by ${first['deficit']:,.0f}. "
+                         "The model assumes no additional financing.")
+
+
 def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: ValuationPolicy,
                as_of: date, target_date: date, shares_now: float, *, reference_price: float,
                stock_comp_ratio: float, operating=False,
@@ -92,7 +106,7 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
     if not operating and "operating_cash_margin" in qs[0]:
         conversion = sum(s["reported_fcf"] for s in streams[-4:]) / latest_income
     cash_settlement_conversion = conversion - sum(stock_comp[-4:]) / latest_income
-    annual_incomes = []
+    annual_incomes, deficits = [], []
     cycle_start = latest_income
     cycle_terminal = normalized_income * (1 + policy.terminal_growth) ** policy.maturity_year if normalized_income else None
     for i in range(1, tail_years + 1):
@@ -105,12 +119,14 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
         end = _add_months(prev, 12)
         cash = latest_income * c
         if cash < 0:
-            raise ValueError(f"Operating funding gap in cash-settled tail through {end}: cash flow is negative by ${-cash:,.0f}. Cash reserves and financing are not modeled")
+            deficits.append(dict(end=str(end), deficit=-cash))
         streams.append({"start": prev, "end": end, "value": cash, "shares": previous_shares,
                         "per_share": cash / previous_shares, "cash_conversion": c,
                         "phase": "cash_settled_tail"})
         annual_incomes.append(latest_income)
         prev = end
+    if deficits:
+        raise TailFundingGap(deficits, conversion * cycle_start, sum(stock_comp[-4:]))
     terminal_value_per_share = streams[-1]["per_share"] * (1 + policy.terminal_growth) / (rate - policy.terminal_growth)
 
     def pv(at):

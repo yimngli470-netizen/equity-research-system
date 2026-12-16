@@ -41,6 +41,12 @@ def test_outlooks_are_distinct_and_replayable(author, tmp_path, monkeypatch):
     for value in (True, -1, float("inf")):
         with pytest.raises(ValueError):
             decode_answer(dict(answer, outlook_12m=dict(near, target_usd=value)))
+    annotated = dict(answer, outlook_12m=dict(near, _note=None))
+    assert decode_answer(annotated, require_outlook=True) == dict(answer, outlook_12m=near)
+    assert "_note" in annotated["outlook_12m"]
+    for extra in ({"_note": "override"}, {"unknown": None}):
+        with pytest.raises(ValueError):
+            decode_answer(dict(answer, outlook_12m=dict(near, **extra)))
     answer["outlook_12m"] = near
     result = dict(at=now.isoformat(), job_id=worker.digest(job), response=dict(answer=answer))
     monkeypatch.setattr(worker, "queue_root", lambda: tmp_path)
@@ -82,7 +88,7 @@ async def test_real_calculator_uses_one_method_across_cases(db, tmp_path, monkey
     path = tmp_path / "assignments.json"
     path.write_text(json.dumps({"SAMPLE":dict(profile=profile, driver="Check demand.")}))
     monkeypatch.setattr(routes, "CONFIG", path)
-    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: .04)
+    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: {date.today()-timedelta(days=1): .04})
     at = date.today()
     f = await seed_model(db, "SAMPLE", at)
     terms = {"basis":"Multi-year customer contracts", "maturity_year":9}

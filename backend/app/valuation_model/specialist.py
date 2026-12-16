@@ -144,7 +144,7 @@ async def specialist_check(db, ticker, route, today=None):
     try:
         if not re.fullmatch(r"[A-Z0-9.-]{1,10}", ticker):
             raise ValueError("Invalid listing.")
-        item = doc = rows = None
+        item = doc = rows = matched = None
         if profile == "bank":
             rows = (await db.scalars(select(Financial).where(
                 Financial.ticker == ticker, Financial.source == "edgar", Financial.filed_date <= today,
@@ -165,14 +165,20 @@ async def specialist_check(db, ticker, route, today=None):
             item = (Fund if profile == "fund" else Foreign).model_validate_json(raw)
             if item.ticker != ticker or not item.price_date <= item.captured <= today:
                 raise ValueError("The snapshot belongs to a different listing or date.")
-            if (today - item.price_date).days > 31:
-                raise ValueError("The stored market reference is over 31 days old.")
             if profile != "fund" and item.currency != currency:
                 raise ValueError("Snapshot and configured statement currencies differ.")
             day = item.price_date
         query = select(DailyPrice).where(DailyPrice.ticker == ticker, DailyPrice.date < today,
                                          DailyPrice.volume > 0, DailyPrice.close > 0)
         latest = await db.scalar(query.order_by(DailyPrice.date.desc()).limit(1))
+        if (isinstance(item, Foreign) and currency == "EUR" and latest
+                and day < latest.date and (today-latest.date).days <= 7):
+            from app.ingestion.reference_fx import matched_rate
+            matched = matched_rate(ROOT, latest.date, today)
+            if matched:
+                day = latest.date
+        if day and (today-day).days > 31:
+            raise ValueError("The stored market reference is over 31 days old.")
         price = await db.scalar(query.where(DailyPrice.date == day)) if day else latest
         if not price or not math.isfinite(price.close):
             raise ValueError("A matching completed market close is required.")
@@ -183,7 +189,17 @@ async def specialist_check(db, ticker, route, today=None):
             result.update(sources=[doc.source_url], filing_date=str(statement.filed_date),
                           source_hash=hashlib.sha256(doc.content.encode()).hexdigest())
         else:
-            result = fund(item, price.close) if profile == "fund" else foreign(item, price.close)
+            # Preserve the financial snapshot date and the separate observation
+            # time of the new FX rate. Neither changes the plan's review date.
+            reference = item
+            if matched:
+                if item.price_date != item.fx_date:
+                    raise ValueError("Verify the original currency reference.")
+                reference = item.model_copy(update=dict(price_date=day, fx_date=day,
+                    usd_per_local=matched["usd_per_local"], fx_source=matched["source"]))
+            result = fund(item, price.close) if profile == "fund" else foreign(reference, price.close)
+            if matched:
+                result["matched_fx"] = matched
             result.update(captured=str(item.captured), source_hash=hashlib.sha256(raw).hexdigest())
         path = ROOT / (ticker + ".outlook.json")
         if path.exists():

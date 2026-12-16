@@ -263,6 +263,10 @@ def attach(result, raw, kind, ticker, today, latest_day, *, item=None, close=Non
     if kind == "bank":
         title, cases, extra, detail = bank_cases(plan, result, doc, rows)
     elif kind == "foreign":
+        if quote := result.get("matched_fx"):
+            if item.currency != "EUR" or quote["date"] != str(start):
+                raise ValueError("The listing and exchange rate dates must match.")
+            item = item.model_copy(update=dict(usd_per_local=quote["usd_per_local"]))
         title, cases, extra, detail = foreign_cases(plan, item)
     else:
         title, cases, extra, detail = fund_cases(plan, item, close)

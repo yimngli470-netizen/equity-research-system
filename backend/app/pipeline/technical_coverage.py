@@ -14,7 +14,8 @@ from app.assessments.history import HOUSE_ONLY
 from app.assessments.portfolio_audit import export
 from app.database import async_session
 from app.models.accountability import ResearchEvidence
-from app.models.assessment import AssessmentRun
+from app.ingestion.prices import ingest_prices
+from app.models.assessment import AssessmentReport, AssessmentRun
 from app.models.financial import Financial
 from app.models.portfolio import PortfolioPosition
 from app.models.price import DailyPrice
@@ -27,7 +28,7 @@ MANIFEST = Path(__file__).resolve().parents[2] / "config/research/paper/forward-
 SPECIAL = {"bank", "fund", "utility", "reit"}
 
 
-def selection(universe, held, dates, profiles, today):
+def selection(universe, held, dates, profiles, today, *, allow_quote_refresh=False):
     queue, blocked = [], {}
     for t in sorted(set(universe) - held):
         period, price, run = dates[t]
@@ -35,12 +36,34 @@ def selection(universe, held, dates, profiles, today):
             blocked[t] = "Specialist inputs or model needed"
         elif not period or not 0 <= (today-period).days <= 150:
             blocked[t] = "Missing or stale reporting period"
-        elif not price or not 0 <= (today-price).days <= 7:
+        elif ((price and price > today)
+              or (not allow_quote_refresh and (not price or (today-price).days > 7))):
             blocked[t] = "Missing or stale quote"
         elif not run or (today-run).days >= 28:
             queue.append(t)
     queue.sort(key=lambda t: (dates[t][2] or date.min, t))
     return queue, blocked
+
+
+async def coverage_usage(db, today):
+    """Count completed house coverage conservatively, with no inferred token cost."""
+    rows = (await db.execute(
+        select(AssessmentRun.id, AssessmentRun.ticker, AssessmentReport.author, AssessmentReport.status)
+        .select_from(AssessmentRun)
+        .join(ResearchEvidence, AssessmentRun.evidence_id == ResearchEvidence.id)
+        .outerjoin(AssessmentReport, AssessmentReport.run_id == AssessmentRun.id)
+        .where(AssessmentRun.origin == "batch_pipeline",
+               AssessmentRun.as_of.between(today - timedelta(days=27), today),
+               ResearchEvidence.payload["coverage_mode"].astext == HOUSE_ONLY)
+    )).all()
+    started = {key for key, _, _, _ in rows}
+    published = {key: t for key, t, a, s in rows if a == "house" and s == "published"}
+    failed = {key for key, _, a, s in rows if a == "house" and s == "failed"} - published.keys()
+    unexpected = [key for key, _, a, _ in rows if a in {"opus", "astra"}]
+    covered = sorted({published[key] for key in published.keys() - set(unexpected)})
+    return dict(started=len(started), house_published=len(published), house_failed=len(failed),
+                pending=len(started - published.keys() - failed), independent_attempts=len(unexpected),
+                covered=covered, independent_requests_skipped=2 * len(covered))
 
 
 async def plan(db, today, run=False, manifest=MANIFEST):
@@ -56,11 +79,15 @@ async def plan(db, today, run=False, manifest=MANIFEST):
             .where(model.ticker.in_(universe), *conditions).group_by(model.ticker))).all())
     periods = await latest(Financial, Financial.period_end_date, Financial.source == "edgar",
                            Financial.filed_date <= today)
-    prices = await latest(DailyPrice, DailyPrice.date, DailyPrice.date <= today, DailyPrice.close > 0)
+    async def completed_prices():
+        return await latest(DailyPrice, DailyPrice.date, DailyPrice.date <= today,
+                            DailyPrice.close > 0, DailyPrice.close < float("inf"), DailyPrice.volume > 0)
+    prices = await completed_prices()
     runs = await latest(AssessmentRun, AssessmentRun.as_of, AssessmentRun.origin != "archived_vintage")
     profiles = {t:(route_for(t) or {}).get("profile") for t in universe}
     dates = {t:(periods.get(t), prices.get(t),runs.get(t)) for t in universe}
-    due, blocked = selection(universe, held, dates, profiles, today)
+    # Rank by review age before refreshing. The final eligibility check stays strict.
+    due, _ = selection(universe, held, dates, profiles, today, allow_quote_refresh=True)
     saved = (await db.scalars(select(ResearchEvidence.payload).where(
         ResearchEvidence.payload["kind"].astext == KIND,
         ResearchEvidence.payload["day"].astext == str(today)))).all()
@@ -69,11 +96,30 @@ async def plan(db, today, run=False, manifest=MANIFEST):
     assigned = saved[0]["symbols"] if saved else due[:2]
     if len(set(assigned)) != len(assigned) or len(assigned) > 2 or set(assigned) - set(universe):
         raise ValueError("Invalid pair")
+    refresh = [] if saved else [t for t in assigned if not prices.get(t) or (today-prices[t]).days > 7]
+    if run and refresh:
+        for ticker in refresh:
+            try:
+                async with db.begin_nested():
+                    await asyncio.wait_for(ingest_prices(db, ticker, lookback_days=14,
+                                                       append_in_transaction=True), timeout=45)
+            except Exception:
+                logging.exception("Coverage quote refresh failed for %s", ticker)
+        prices = await completed_prices()
+        dates = {t: (periods.get(t), prices.get(t), runs.get(t)) for t in universe}
+    _, blocked = selection(universe, held, dates, profiles, today)
+    excluded = set(assigned) & (held | set(blocked))
+    if saved:
+        # A later data import must not re-open a slot rejected at reservation.
+        excluded.update(saved[0].get("excluded", []))
     if run and not saved:
-        await save_evidence(db, dict(kind=KIND, day=str(today), symbols=assigned, coverage_mode=HOUSE_ONLY))
+        await save_evidence(db, dict(kind=KIND, day=str(today), symbols=assigned, coverage_mode=HOUSE_ONLY,
+                                     quote_refresh_attempted=refresh, excluded=sorted(excluded)))
     mode = saved[0].get("coverage_mode", "legacy_full") if saved else HOUSE_ONLY
     return dict(day=str(today), coverage_mode=mode, reserved=bool(saved or run), symbols=assigned,
-        excluded=sorted(set(assigned) & (held | set(blocked))), blocked=blocked,
+        excluded=sorted(excluded), blocked=blocked, usage_28d=await coverage_usage(db, today),
+        quotes_to_refresh=[] if run else refresh,
+        quote_refresh_attempted=saved[0].get("quote_refresh_attempted", []) if saved else (refresh if run else []),
         outside=len(set(universe)-held), remaining=[s for s in due if s not in assigned],
         latest={t:dict(profile=profiles[t], filed_period=str(periods.get(t)), close=str(prices.get(t)),
                        last_review=str(runs.get(t))) for t in universe})
@@ -96,8 +142,8 @@ async def execute(run):
     if run and active and info["coverage_mode"] == HOUSE_ONLY:
         # Release the shared coordinator before the Monday portfolio window. Do not sleep through a weekly reset.
         end = min(datetime.combine(today, time(16, 30), PACIFIC), datetime.now(PACIFIC)+timedelta(minutes=55))
-        await pair(batch, active, info["symbols"], until=end, house_only=True)
-        await export(batch, info["symbols"])
+        await pair(batch, active, active, until=end, house_only=True)
+        await export(batch, active)
     async with async_session() as db:
         print(json.dumps(await results(db, batch, info["symbols"]),indent=2))
 

@@ -20,6 +20,8 @@ async def ingest_prices(
     db: AsyncSession,
     ticker: str,
     lookback_days: int = 400,
+    *,
+    append_in_transaction: bool = False,
 ) -> int:
     """Fetch daily prices for a ticker and upsert into the database.
 
@@ -28,6 +30,8 @@ async def ingest_prices(
         ticker: Stock ticker symbol.
         lookback_days: How many calendar days of history to fetch.
             Default 400 gives ~1 year of trading days plus buffer.
+        append_in_transaction: For queue preflight only, append missing closed
+            observations and leave the transaction under the caller's control.
 
     Returns:
         Number of rows upserted.
@@ -83,6 +87,10 @@ async def ingest_prices(
 
     # Upsert: insert or update on conflict
     stmt = insert(DailyPrice).values(rows)
+    if append_in_transaction:
+        written = await db.scalars(stmt.on_conflict_do_nothing(
+            constraint="uq_price_ticker_date").returning(DailyPrice.date))
+        return len(written.all())
     stmt = stmt.on_conflict_do_update(
         constraint="uq_price_ticker_date",
         set_={

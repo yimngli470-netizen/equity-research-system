@@ -59,6 +59,25 @@ def test_explicit_same_context_minority_deduction_is_valid_without_eps():
     assert edgar._reconciled_net_income_records(data) == []
 
 
+@pytest.mark.parametrize("value,expected", [(100, 100), (99, None)])
+def test_proxy_without_fiscal_labels_cannot_mask_annual_profit_or_silently_conflict(value, expected):
+    year = dict(start="2025-01-01", end="2025-12-31", fy=2025, fp="FY")
+    proxy = dict(record(value, **year), fy=None, fp=None, accn="other", form="DEF 14A")
+    data = facts(NetIncomeLoss=("USD", [proxy]),
+                 ProfitLoss=("USD", [dict(record(98, **year), form="10-K")]),
+                 NetIncomeLossAttributableToNoncontrollingInterest=("USD", [record(-2, **year)]))
+    annual = edgar._annual_map(edgar._reconciled_net_income_records(data))
+    assert annual.get(2025, {}).get("val") == expected
+
+
+def test_q4_requires_three_contiguous_quarters_within_the_same_year():
+    rows = [record(100, "2025-01-01", "2025-12-31", "FY", fy=2025),
+            record(1, "2025-01-01", "2025-03-31", "Q1", fy=2025),
+            record(2, "2024-04-01", "2024-06-30", "Q2", fy=2025),
+            record(3, "2025-07-01", "2025-09-30", "Q3", fy=2025)]
+    assert (2025, "Q4") not in edgar._quarterly_from_records([dict(r, _rank=0) for r in rows])
+
+
 def test_q4_earnings_from_reconciled_annual_total_not_eps_subtraction(monkeypatch):
     spans = [("2025-01-01", "2025-03-31", "Q1", 110, 11),
              ("2025-04-01", "2025-06-30", "Q2", 240, 12),

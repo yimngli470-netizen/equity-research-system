@@ -137,6 +137,10 @@ def decode_answer(raw, *, require_outlook=False):
         raise ValueError("Invalid three-year target")
     if fields is FIELDS_V2:
         near = raw["outlook_12m"]
+        # A null formatting annotation has no investment content. Preserve
+        # the original receipt and accept no other extra fields or values.
+        if isinstance(near, dict) and "_note" in near and near["_note"] is None:
+            near = raw["outlook_12m"] = {k: v for k, v in near.items() if k != "_note"}
         if (not isinstance(near, dict) or set(near) != set(OUTLOOK) or near["stance"] not in STANCES
                 or not isinstance(near["driver"], str) or not near["driver"].strip()):
             raise ValueError("Missing or invalid 12-month outlook")

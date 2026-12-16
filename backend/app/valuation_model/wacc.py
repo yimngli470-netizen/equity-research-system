@@ -11,6 +11,9 @@ Every component is measured or a declared constant — never LLM-emitted:
 import asyncio
 import logging
 from dataclasses import asdict, dataclass
+from datetime import date, datetime, timedelta
+import math
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,28 +44,61 @@ class WaccInputs:
     wacc: float
     beta_source: str  # "regression" | "fallback"
     risk_free_source: str  # "^TNX" | "fallback"
+    risk_free_date: str | None = None
 
     def to_dict(self) -> dict:
         return {k: (round(v, 4) if isinstance(v, float) else v) for k, v in asdict(self).items()}
 
 
-def _fetch_risk_free() -> float | None:
-    """Latest 10Y Treasury yield from yfinance (^TNX quotes in percent)."""
+def _fetch_risk_free() -> dict[date, float]:
+    """Dated Treasury observations. Selection is bounded by the stock close."""
     import yfinance as yf
-    h = yf.Ticker("^TNX").history(period="5d")
+    h = yf.Ticker("^TNX").history(period="1mo", auto_adjust=False)
     if h is None or h.empty:
-        return None
-    v = float(h["Close"].iloc[-1]) / 100.0
-    return v if 0.0 < v < 0.15 else None
+        return {}
+    return {stamp.date(): float(value) / 100 for stamp, value in h["Close"].items()}
 
 
-async def compute_beta(db: AsyncSession, ticker: str, weeks: int = 104) -> float | None:
+def _valid(rate):
+    return type(rate) in (float, int) and math.isfinite(rate) and 0 < rate < .15
+
+
+async def risk_free(close_day, reviewed=None):
+    # Exclude the live daily yield even if the equity market has just closed.
+    yesterday = datetime.now(ZoneInfo("America/New_York")).date() - timedelta(days=1)
+    cutoff = min(close_day, yesterday)
+    if reviewed is not None:
+        if not isinstance(reviewed, dict):
+            raise ValueError("Invalid reviewed Treasury observation.")
+        value = reviewed.get("rate")
+        if reviewed == dict(rate=RISK_FREE_FALLBACK, source="fallback", day=None) and _valid(value):
+            return value, "fallback", None
+        try:
+            observed = date.fromisoformat(reviewed["day"])
+        except (ValueError, KeyError, TypeError):
+            raise ValueError("Missing reviewed Treasury date.") from None
+        if (reviewed.get("source") != "^TNX" or not _valid(value)
+                or not 0 <= (cutoff - observed).days <= 7):
+            raise ValueError("Reviewed Treasury rate or observation date is invalid.")
+        return value, "^TNX", str(observed)
+    try:
+        yields = await asyncio.to_thread(_fetch_risk_free)
+        dates = [d for d, v in yields.items() if 0 <= (cutoff - d).days <= 7 and _valid(v)]
+        if dates:
+            day = max(dates)
+            return yields[day], "^TNX", str(day)
+    except Exception:
+        logger.warning("Treasury history unavailable. Using the declared fallback.", exc_info=True)
+    return RISK_FREE_FALLBACK, "fallback", None
+
+
+async def compute_beta(db: AsyncSession, ticker: str, weeks: int = 104, *, through: date | None = None) -> float | None:
     """OLS slope of the ticker's weekly returns on SPY's, from our own price history."""
     async def closes(t: str) -> dict:
         rows = (
             await db.execute(
                 select(DailyPrice.date, DailyPrice.close)
-                .where(DailyPrice.ticker == t)
+                .where(DailyPrice.ticker == t, DailyPrice.date <= (through or date.today()))
                 .order_by(DailyPrice.date.desc())
                 .limit(weeks * 5 + 10)
             )
@@ -91,15 +127,10 @@ async def compute_beta(db: AsyncSession, ticker: str, weeks: int = 104) -> float
 
 
 async def build_wacc(db: AsyncSession, ticker: str,
-                     market_cap: float | None, total_debt: float | None) -> WaccInputs:
-    try:
-        rf = await asyncio.to_thread(_fetch_risk_free)
-    except Exception:
-        rf = None
-    rf_source = "^TNX" if rf is not None else "fallback"
-    rf = rf if rf is not None else RISK_FREE_FALLBACK
-
-    beta_raw = await compute_beta(db, ticker)
+                     market_cap: float | None, total_debt: float | None, *,
+                     close_day: date | None = None, reviewed_rate=None) -> WaccInputs:
+    rf, rf_source, observed = await risk_free(close_day or date.today(), reviewed_rate)
+    beta_raw = await compute_beta(db, ticker, through=close_day)
     beta_source = "regression(Blume-adj)" if beta_raw is not None else "fallback"
     if beta_raw is not None:
         beta = BLUME_WEIGHT * beta_raw + (1 - BLUME_WEIGHT) * 1.0
@@ -116,4 +147,4 @@ async def build_wacc(db: AsyncSession, ticker: str,
     wacc = ew * coe + (1 - ew) * cod
     return WaccInputs(risk_free=rf, beta=beta, erp=EQUITY_RISK_PREMIUM, cost_of_equity=coe,
                       cost_of_debt_after_tax=cod, equity_weight=ew, wacc=wacc,
-                      beta_source=beta_source, risk_free_source=rf_source)
+                      beta_source=beta_source, risk_free_source=rf_source, risk_free_date=observed)

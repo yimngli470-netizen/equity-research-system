@@ -40,10 +40,12 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                            dcf_conversion_path=[f.get("cash_conversion") for f in dcf.get("cash_flows", [])
                                                 if f.get("phase") == "cash_settled_tail"])
     gap = explain_gap(method, scenarios, price_at)
-    return dict(**({"multiple_check": gap} if gap else {}),
+    return dict(**({"treasury": method["treasury"]} if method.get("treasury") else {}),
+                **({"multiple_check": gap} if gap else {}),
                 **({"compensation_evidence": method["compensation_evidence"]} if method.get("compensation_evidence") else {}),
                 **({"reference_only": method["reference_check"]} if method.get("reference_check") else {}),
                 **({"reserve_tests": method["reserve_tests"]} if method.get("reserve_tests") else {}),
+                **({"tail_funding_gap": method["tail_funding_gap"]} if method.get("tail_funding_gap") else {}),
                 **({"cash_stress": method["cash_stress"]} if method.get("cash_stress") else {}),
                 assignment=method.get("assignment"), selected=method.get("selected"),
                 disagreement=method.get("disagreement"), explicit_reinvestment=method.get("explicit_reinvestment"),

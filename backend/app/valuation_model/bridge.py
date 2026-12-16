@@ -34,7 +34,35 @@ def _history(anchor, price_date):
     return [r["ratio"] for r in samples]
 
 
-def explain_gap(method, scenarios, close):
+def _interim_cash(dcf, at, end):
+    """Reconcile the two values using the actual cash dates and partial periods."""
+    try:
+        at, end = date.fromisoformat(str(at)), date.fromisoformat(str(end))
+        rate = dcf["discount_rate"]
+        today, horizon = dcf["fair_value_per_share"], dcf["price_at_horizon"]
+        if not (at < end and all(_positive(v) for v in (rate, today, horizon))):
+            return
+        prior, interim = None, 0.
+        for row in dcf["cash_flows"]:
+            start, stop = date.fromisoformat(row["start"]), date.fromisoformat(row["end"])
+            if (start >= stop or (prior is not None and start != prior)
+                    or (prior is None and start > at) or number(row["per_share"]) is None):
+                return
+            prior = stop
+            elapsed = max(0, (min(stop, end) - max(start, at)).days)
+            interim += row["per_share"] * elapsed / (stop-start).days * (1+rate)**((end-stop).days/365.25)
+        factor = (1+rate)**((end-at).days/365.25)
+        # The two published prices are rounded to cents independently.
+        if (not prior or prior < end or not _positive(interim)
+                or abs(today * factor - interim - horizon) > .005001 * (factor + 1)):
+            return
+        return dict(as_of=str(at), end=str(end), fair_value=today, price_at_horizon=horizon,
+                    discount_rate=rate, interim_cash_at_horizon=round(interim, 2))
+    except (TypeError, ValueError, KeyError, ArithmeticError):
+        return
+
+
+def explain_gap(method, scenarios, close, *, as_of=None):
     """Only attribute a gap after reproducing its reported historical P/E leg."""
     gap = method.get("disagreement")
     base = (scenarios or {}).get("base") or {}
@@ -90,6 +118,14 @@ def explain_gap(method, scenarios, close):
         info["cash_after_capex_margins"] = margins
         lines.append("Operating cash less capital spending, before buybacks, as a share of sales by year is "
                      + ", ".join(f"{x:.1%}" for x in margins) + ".")
+    timing = _interim_cash(base.get("dcf") or {}, as_of or method.get("valuation_date"), method.get("target_date"))
+    if timing and timing["price_at_horizon"] == gap.get("dcf"):
+        info["dcf_timing"] = timing
+        lines.append(f"Base DCF fair value on {timing['as_of']} is ${timing['fair_value']:,.2f}. "
+                     f"Carrying that forward at {timing['discount_rate']:.2%} and subtracting "
+                     f"${timing['interim_cash_at_horizon']:,.2f} per share of modeled interim cash "
+                     f"in target-date dollars gives ${timing['price_at_horizon']:,.2f} on {timing['end']}. "
+                     "The model assumes this cash leaves the business. Actual payouts could differ.")
     stress = method.get("cash_stress") or {}
     if _positive(stress.get("low")) and _positive(stress.get("high")):
         lines.append(f"Changing one cash-flow assumption at a time gives a DCF range of "

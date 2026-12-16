@@ -507,6 +507,26 @@ reports. The page requires aligned dates and a matching 010 account. Changes to
 registered code need a separately reviewed continuation. No real execution path
 is part of these studies.
 
+### Dated inputs and valuation disagreements
+
+The judge and publisher share a single dated Treasury observation when the
+forecast, listing price, close date and horizon match. The calculator uses
+completed daily observations through the listing close and discloses a
+fallback when none qualify. The remaining inputs and the full scenario
+packet are checked again before accepting weights. A challenged range
+still needs review.
+
+For a reconciled base DCF, the disagreement detail also explains how the
+model gets from present value to its future price. It subtracts the assumed
+interim cash distributions after carrying both amounts to the horizon.
+These cash flows are modeling assumptions. No dividend is promised.
+
+For supported EUR reporters, price ingestion can save the corresponding
+[ECB observation](https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml)
+under the local specialist inputs. Reads check the captured source, date
+and digest. A missing exact-date match leaves the original dated reference.
+An FX update neither extends the plan expiry nor grants an investment rating.
+
 ### Coverage and sensitivity
 
 The coverage queue is separate from the four-week holdings rotation. Preview
@@ -516,6 +536,17 @@ most two non-holdings with a supported model, a recent filed period and a quote.
 The first pair is a Monday launch exception. Oldest reviews go first. A name
 becomes due after 28 days. The shared coordinator lock and per-day identifiers
 prevent a duplicate assignment. New holdings leave this queue.
+
+Preview is read-only. If `quotes_to_refresh` lists assigned symbols, the
+scheduled run first tries to append missing completed daily prices for those
+symbols. A quote must have positive volume, a finite positive close and be at
+most seven calendar days old. An unavailable quote blocks that slot for the
+day, even on resume. There are no substitute names or independent calls.
+`usage_28d` counts runs started, pending, failed and published, and reports
+any unexpected independent attempts. The skipped-request count credits two
+per distinct ticker with a published house-only run and no independent
+attempt for that run. It measures requests avoided relative to full coverage.
+It does not estimate tokens or imply that a published rating is actionable.
 
 Each new scheduled non-holding assignment records `technical_house_only_v1`
 before work begins. Only the house assessment runs. Both independent workers

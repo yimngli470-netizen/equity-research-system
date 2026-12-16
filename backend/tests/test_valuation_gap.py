@@ -34,6 +34,21 @@ def test_median_and_cash_budgets_are_audited_without_changing_targets():
     assert before == (m, s)
 
 
+def test_interim_cash_reconciles_the_horizon_price_including_partial_quarters():
+    m, s = example()
+    m.update(valuation_date="2025-01-01", target_date="2026-01-01")
+    streams = [dict(start="2024-12-01", end="2025-06-01", per_share=3.),
+               dict(start="2025-06-01", end="2026-02-01", per_share=9.)]
+    cash = 3 * 151/182 * 1.1**(214/365.25) + 9 * 214/245 * 1.1**(-31/365.25)
+    fair = (40+cash) / 1.1**(365/365.25)
+    s["base"]["dcf"].update(discount_rate=.1, fair_value_per_share=round(fair,2), cash_flows=streams)
+    check = scenario_packet(m,s,100,2)["multiple_check"]
+    assert check["dcf_timing"]["interim_cash_at_horizon"] == round(cash, 2)
+    assert check["dcf_timing"]["price_at_horizon"] == 40
+    streams[1]["per_share"] += 1.
+    assert "dcf_timing" not in explain_gap(m, s, 100)
+
+
 def test_change_in_margin_is_a_separate_sensitivity():
     m, s = example()
     m["comparable_anchor"]["source"] = "Own post-filing closes at the historical mid-cycle margin"

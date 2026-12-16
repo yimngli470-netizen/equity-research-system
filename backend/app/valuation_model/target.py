@@ -22,7 +22,7 @@ from app.models.stock import Stock
 from app.models.valuation import Valuation
 from app.valuation_model.economics import (MODEL_VERSION, adjusted_multiple, comparable_weight,
     forecast_economics, number, select_policy, weighted_median, window_total)
-from app.valuation_model.equity import equity_dcf
+from app.valuation_model.equity import TailFundingGap, equity_dcf
 from app.valuation_model.funding import funded_share_path
 from app.valuation_model.wacc import build_wacc
 from app.valuation_model.review import scenario_packet, check_review
@@ -268,7 +268,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
     profile = assignment["profile"] if assignment else None
     probs, prob_source = scenario_probabilities(judge_report)
     method = {"version": MODEL_VERSION, "assignment": assignment, "status": "unavailable", "issues": [], "warnings": [],
-        "target_date": target_date.isoformat(), "earnings_start": target_date.isoformat(), "earnings_end": end.isoformat(),
+        "valuation_date": at.isoformat(), "target_date": target_date.isoformat(),
+        "earnings_start": target_date.isoformat(), "earnings_end": end.isoformat(),
         "earnings_basis": "GAAP", "price_date": px.date.isoformat() if px else None,
         "street_as_of": val.date.isoformat() if val else None,
         "financial_end": fins[0].period_end_date.isoformat() if fins else None,
@@ -405,7 +406,17 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             method["warnings"].append("Growth duration falls back to the forecast growth policy where missing.")
         if val and (at - val.date).days > 30:
             method["warnings"].append("Street target snapshot is more than 30 days old; compare its date before drawing conclusions.")
-        discount = await build_wacc(db, ticker, cap, debt)
+        # JudgeAgent writes reviewed_scenarios from the calculator, overriding
+        # any model-supplied copy. Reuse just that dated rate for this exact
+        # review. Recompute beta and every other input and compare the packet.
+        reviewed = (judge_report or {}).get("reviewed_scenarios") or {}
+        same_basis = (isinstance(reviewed, dict) and reviewed.get("forecast_id") == f.id and reviewed.get("price") == px.close
+                      and reviewed.get("price_date") == str(px.date)
+                      and reviewed.get("target_date") == str(target_date))
+        discount = await build_wacc(db, ticker, cap, debt, close_day=px.date,
+                                    reviewed_rate=reviewed.get("treasury") if same_basis else None)
+        method["treasury"] = dict(rate=discount.risk_free, source=discount.risk_free_source,
+                                  day=discount.risk_free_date)
         values["wacc"] = {**discount.to_dict(), "applied_discount_rate": "cost_of_equity"}
         scenarios, funded_projections, funding_notes = {}, {}, []
         for name in ("base", "bull", "bear"):
@@ -450,8 +461,19 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             if profile in CYCLE:
                 economics = replace(economics, archetype="cyclical-commodity")
             sp = duration(select_policy(economics), terms)
-            dcf = equity_dcf(qs, case_conv, discount.cost_of_equity, sp, at, target_date, shares,
-                             normalized_income=case_income, reference_price=px.close, stock_comp_ratio=sbc_ratio)
+            try:
+                dcf = equity_dcf(qs, case_conv, discount.cost_of_equity, sp, at, target_date, shares,
+                                 normalized_income=case_income, reference_price=px.close, stock_comp_ratio=sbc_ratio)
+            except TailFundingGap as exc:
+                details = dict(exc.details, scenario=name)
+                # Scale only. Gross cash is not verified unencumbered liquidity.
+                row = fins[0]
+                if (row.source == "edgar" and row.filed_date and row.period_end_date <= row.filed_date <= at
+                        and (at-row.period_end_date).days <= 150 and (number(row.cash_and_equivalents) or 0) > 0):
+                    details.update(cash_period=str(row.period_end_date), filed_cash=row.cash_and_equivalents,
+                                   fraction_of_filed_cash=details["shortfall"] / row.cash_and_equivalents)
+                method["tail_funding_gap"] = details
+                raise
             if name == "base":
                 from app.valuation_model.stress import conversion_history, stress_cash
                 stress = stress_cash(quarters, case_conv, discount.cost_of_equity, sp, at, target_date,

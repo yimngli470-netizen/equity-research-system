@@ -108,6 +108,13 @@ async def ingest_ticker(ticker: str, *, data_only: bool = False) -> IngestionRes
         # Prices
         try:
             result.prices = await ingest_prices(db, ticker)
+            try:
+                from app.ingestion.reference_fx import refresh_euro_reference
+                await refresh_euro_reference(db, ticker)
+            except Exception as exc:
+                await db.rollback()
+                logger.warning("EUR listing check failed for %s: %s", ticker, exc)
+                result.warnings.append("Exchange rate unavailable. Check the dated listing reference.")
         except Exception as e:
             logger.exception("Price ingestion failed for %s", ticker)
             result.errors.append(f"prices: {e}")

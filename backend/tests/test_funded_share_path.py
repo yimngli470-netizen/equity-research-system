@@ -129,8 +129,21 @@ def test_funded_explicit_path_does_not_hide_an_unfunded_cash_settled_tail():
     raw = quarters([1000. + 15 * (i + 1) for i in range(12)])
     funded, changes = fund(raw, sbc=.25)
     assert funded == raw and changes == []
-    with pytest.raises(ValueError, match="Operating funding gap in cash-settled tail"):
+    from app.valuation_model.equity import TailFundingGap
+    from app.valuation_model.notice import valuation_notice
+    from app.valuation_model.review import scenario_packet, check_review
+    with pytest.raises(TailFundingGap, match="Operating funding gap in cash-settled tail") as err:
         dcf(funded, sbc=.25)
+    gap = dict(err.value.details, scenario="bear")
+    assert gap["final_explicit_year_cash"] == 400
+    assert gap["final_explicit_year_compensation"] == 1000
+    assert gap["shortfall"] == sum(x["deficit"] for x in gap["shortfalls"]) > 0
+    method = dict(status="unavailable", issues=[str(err.value)], tail_funding_gap=gap)
+    assert "bear" in valuation_notice(method)["reason"]
+    gap.update(cash_period="2026-01-01", fraction_of_filed_cash=.15)
+    assert "15.0%" in valuation_notice(method)["detail"]
+    packet = scenario_packet(method, {}, 10, 1)
+    assert packet["tail_funding_gap"] == gap and check_review({}, packet)
 
 
 @pytest.mark.parametrize("case", ["empty", "missing_income", "bad_shares", "bad_eps", "missing_date", "gap", "reverse"])

@@ -194,7 +194,7 @@ def _annual_map(records: list[dict]) -> dict[int, dict]:
     buckets: dict[int, list[dict]] = {}
     for r in records:
         d = _dur_days(r)
-        if d is None or not (350 <= d <= 380) or r.get("fp") != "FY":
+        if d is None or not (350 <= d <= 380) or r.get("fp") != "FY" or r.get("fy") is None:
             continue
         buckets.setdefault(r["fy"], []).append(r)
     return {k: _pick(v) for k, v in buckets.items()}
@@ -296,6 +296,13 @@ def _quarterly_from_records(recs: list[dict], *, derive_q4: bool = True) -> dict
             continue
         parts = [q.get((fy, fp)) for fp in ("Q1", "Q2", "Q3")]
         if all(parts):
+            # Comparative amounts may carry the filing's fiscal year rather
+            # than the year of the observation. Require contiguous periods.
+            if (parts[0]["start"] != arec["start"]
+                    or any((date.fromisoformat(b["start"]) - date.fromisoformat(a["end"])).days != 1
+                           for a, b in zip(parts, parts[1:]))
+                    or not 80 <= (date.fromisoformat(arec["end"]) - date.fromisoformat(parts[-1]["end"])).days <= 101):
+                continue
             q[(fy, "Q4")] = {
                 "val": arec["val"] - sum(p["val"] for p in parts),
                 "end": arec["end"],
@@ -313,7 +320,18 @@ def _reconciled_net_income_records(facts: dict) -> list[dict]:
     also prevents mixing annual/quarterly contexts or pre/post-split share bases.
     """
     direct = _concept_facts(facts, "net_income", "USD")
-    direct_periods = {(r.get("start"), r.get("end")) for r in direct}
+    # A proxy may repeat annual profit with no fiscal labels. It cannot
+    # supply a fiscal quarter or suppress a reconcilable annual filing.
+    direct_periods, unlabeled = set(), {}
+    for r in direct:
+        span = (r.get("start"), r.get("end"))
+        duration = _dur_days(r)
+        if (r.get("fy") is not None and duration is not None
+                and ((r.get("fp") == "FY" and 350 <= duration <= 380)
+                     or (r.get("fp") in _QTR_ORDER and 80 <= duration <= 100))):
+            direct_periods.add(span)
+        else:
+            unlabeled.setdefault(span, set()).add(r.get("val"))
 
     def index(concept: str, unit: str) -> dict:
         return {(r.get("start"), r.get("end"), r.get("accn")): r
@@ -331,12 +349,17 @@ def _reconciled_net_income_records(facts: dict) -> list[dict]:
         if not isinstance(profit, (int, float)) or not math.isfinite(profit):
             continue
         nci = minority.get(key)
+        repeated = unlabeled.get(key[:2], set())
         if nci is not None and math.isfinite(nci["val"]):
+            if repeated and repeated != {profit - nci["val"]}:
+                continue
             result.append({**r, "val": profit - nci["val"], "_derived": True,
                            "_basis": "ProfitLoss minus explicit minority net income"})
             continue
         ep, sh = eps.get(key), shares.get(key)
         if ep is None or sh is None or not math.isfinite(ep["val"]) or not math.isfinite(sh["val"]) or sh["val"] <= 0:
+            continue
+        if repeated and repeated != {profit}:
             continue
         if abs(profit / sh["val"] - ep["val"]) <= .005000001:
             result.append({**r, "_derived": True,

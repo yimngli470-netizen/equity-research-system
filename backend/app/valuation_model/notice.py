@@ -123,6 +123,18 @@ def valuation_notice(method, judge=None, *, current_route=None):
                       "Past earnings are an unreliable guide to cash flow while investment spending is changing.",
                       "The next forecast needs separate estimates for operating cash flow and capital spending.")
     if issue.startswith("Operating funding gap in cash-settled tail"):
+        gap = method.get("tail_funding_gap")
+        if gap:
+            detail = (f"The last explicit year generates ${gap['final_explicit_year_cash']:,.0f} before "
+                      f"replacing share compensation of ${gap['final_explicit_year_compensation']:,.0f} with cash. "
+                      "The model phases in a mature payout rate. Annual shortfalls follow. "
+                      + ", ".join(f"{item['end']} (${item['deficit']:,.0f})" for item in gap["shortfalls"]) + ".")
+            if "fraction_of_filed_cash" in gap:
+                detail += (f" The total equals {gap['fraction_of_filed_cash']:.1%} of cash reported on "
+                           f"{gap['cash_period']}. Future cash availability and commitments are unverified.")
+            return notice("Funding gap", f"The {gap['scenario']} case needs ${gap['shortfall']:,.0f} "
+                          "of cash after the model stops issuing shares for compensation.",
+                          "The model needs evidence for future dilution, available cash or financing.", detail=detail)
         return notice("Funding gap", "The later years assume cash instead of new shares for compensation. "
                       "Projected cash flow cannot cover that cost.",
                       "Check sustainable cash generation and dilution before relying on a target.", detail=issue)

@@ -136,7 +136,7 @@ async def seed_model(db, ticker, at, *, growth=.2, margin=.3, industry="Semis", 
 
 async def test_target_uses_valid_gaap_peers_and_shared_agent_calculator(db, monkeypatch):
     at = date.today()
-    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: .04)
+    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: {date.today()-timedelta(days=1): .04})
     await seed_model(db, "SUBJECT", at, growth=.35)
     await seed_model(db, "PEER1", at)
     await seed_model(db, "PEER2", at, growth=.15)
@@ -156,7 +156,16 @@ async def test_target_uses_valid_gaap_peers_and_shared_agent_calculator(db, monk
     assert unreviewed.price_target is None and unreviewed.method["status"] == "review_required"
     stale = await compute_price_target(db, "SUBJECT", {**report, "reviewed_scenarios": {**packet, "forecast_id": -1}})
     assert stale.price_target is None
+    assert packet["treasury"]["source"] == "^TNX" and packet["treasury"]["rate"] == .04
+    calls = []
+    def different_rate():
+        calls.append(True)
+        return {at-timedelta(days=1): .055}
+    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", different_rate)
     pt = await compute_price_target(db, "SUBJECT", report)
+    assert not calls and pt.method["scenario_packet"] == packet
+    later = await compute_price_target(db, "SUBJECT", None, persist=False)
+    assert calls == [True] and later.method["treasury"]["rate"] == .055
     assert pt.method["status"] == "ready", pt.method
     constituents = pt.method["comparable_anchor"]["constituents"]
     assert {c["ticker"] for c in constituents} == {"PEER1", "PEER2"}
@@ -192,7 +201,7 @@ async def test_target_uses_valid_gaap_peers_and_shared_agent_calculator(db, monk
 
 async def test_missing_forecast_coverage_and_stale_artifacts_are_not_buy_prices(db, monkeypatch):
     at = date.today()
-    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: .04)
+    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: {date.today()-timedelta(days=1): .04})
     f = await seed_model(db, "STALE", at)
     f.input_fingerprint = {}
     await db.commit()
@@ -248,7 +257,7 @@ async def test_consensus_without_financial_calendar_or_provider_date_is_skipped(
 
 async def test_optional_operating_failure_preserves_gaap_target(db, monkeypatch):
     at = date.today()
-    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: .04)
+    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: {date.today()-timedelta(days=1): .04})
     await seed_model(db, "GAAP", at)
     real_dcf = equity_dcf
     def fail_operating(*args, **kwargs):
@@ -303,7 +312,7 @@ async def test_forecast_cache_reuses_compiler_inputs_but_invalidates_archetype(d
 
 async def test_target_reconciles_requested_buybacks_to_cash_and_carries_dilution_into_eps(db, monkeypatch):
     at = date.today()
-    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: .04)
+    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: {date.today()-timedelta(days=1): .04})
     f = await seed_model(db, "FUNDED", at)
     f.projections = {s: {"quarters": quarters(_add_months(at, -1), .2, .3, dilution=-.05)}
                      for s in ("base", "bull", "bear")}
@@ -369,3 +378,20 @@ def test_cyclical_sensitivity_reuses_the_same_cash_flows_when_the_terminal_ancho
     alternative = _cycle_sensitivity(pt, method)["targets"]
     assert set(alternative.values()) == {price(anchor)["price_at_horizon"]}
     assert alternative["base"] > sc["dcf"]["price_at_horizon"]
+
+
+async def test_treasury_observation_must_match_the_quote_window(monkeypatch):
+    from app.valuation_model import wacc
+    at = date(2025, 1, 16)
+    history = {at+timedelta(days=1): .12, at: float("nan"), at-timedelta(days=1): .04321,
+               at-timedelta(days=8): .055}
+    monkeypatch.setattr(wacc, "_fetch_risk_free", lambda: history)
+    assert await wacc.risk_free(at) == (.04321, "^TNX", "2025-01-15")
+    del history[at-timedelta(days=1)]
+    assert await wacc.risk_free(at) == (wacc.RISK_FREE_FALLBACK, "fallback", None)
+    for invalid in (dict(rate=.055, source="^TNX", day="2025-01-08"),
+                    dict(rate=.055, source="^TNX", day="2025-01-17"),
+                    dict(rate=.12, source="fallback", day=None),
+                    dict(rate=.055, source="custom", day="2025-01-16"), "rate"):
+        with pytest.raises(ValueError):
+            await wacc.risk_free(at, invalid)
