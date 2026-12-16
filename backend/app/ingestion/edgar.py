@@ -298,13 +298,36 @@ def _quarterly_from_records(recs: list[dict], *, derive_q4: bool = True) -> dict
         if all(parts):
             # Comparative amounts may carry the filing's fiscal year rather
             # than the year of the observation. Require contiguous periods.
-            if (parts[0]["start"] != arec["start"]
-                    or any((date.fromisoformat(b["start"]) - date.fromisoformat(a["end"])).days != 1
-                           for a, b in zip(parts, parts[1:]))
-                    or not 80 <= (date.fromisoformat(arec["end"]) - date.fromisoformat(parts[-1]["end"])).days <= 101):
+            last = date.fromisoformat(parts[-1]["end"])
+            if (any((date.fromisoformat(b["start"]) - date.fromisoformat(a["end"])).days != 1
+                    for a, b in zip(parts, parts[1:]))
+                    or not 80 <= (date.fromisoformat(arec["end"]) - last).days <= 101):
                 continue
+            value = arec["val"] - sum(p["val"] for p in parts)
+            if parts[0]["start"] != arec["start"]:
+                # Some filings date annual flows from the preceding balance
+                # sheet date. Require a Q4 in that filing or a corroborating
+                # annual fact with the exact period. Never import a different
+                # amount from a later comparative into this observation.
+                if ((date.fromisoformat(parts[0]["start"]) - date.fromisoformat(arec["start"])).days != 1
+                        or not arec.get("accn")):
+                    continue
+                explicit = [r for r in recs if r.get("fy") == fy and r.get("fp") == "FY"
+                            and r.get("accn") == arec["accn"] and r["_rank"] == arec["_rank"]
+                            and r.get("end") == arec["end"] and r.get("start")
+                            and (date.fromisoformat(r["start"]) - last).days == 1]
+                if explicit:
+                    if all(r["val"] == value for r in explicit):
+                        q[(fy, "Q4")] = _pick(explicit)
+                    continue
+                matches = [r for r in recs if r.get("form") in ("10-K", "10-K/A")
+                           and r.get("fp") == "FY" and r.get("accn") and r["accn"] != arec["accn"]
+                           and r["_rank"] == arec["_rank"] and r.get("end") == arec["end"]
+                           and r.get("start") == parts[0]["start"]]
+                if not matches or any(r["val"] != arec["val"] for r in matches):
+                    continue
             q[(fy, "Q4")] = {
-                "val": arec["val"] - sum(p["val"] for p in parts),
+                "val": value,
                 "end": arec["end"],
                 "_derived": True,
             }

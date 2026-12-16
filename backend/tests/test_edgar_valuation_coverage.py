@@ -78,6 +78,33 @@ def test_q4_requires_three_contiguous_quarters_within_the_same_year():
     assert (2025, "Q4") not in edgar._quarterly_from_records([dict(r, _rank=0) for r in rows])
 
 
+@pytest.mark.parametrize("fourth,accession,accepted", [
+    (968, "year", True), (969, "year", False), (968, "other", False), (None, "year", False),
+])
+def test_annual_start_on_prior_balance_date_needs_explicit_matching_q4(fourth, accession, accepted):
+    rows = [record(2700, "2009-12-31", "2010-12-31", "FY", "year", fy=2010),
+            record(233, "2010-01-01", "2010-03-31", "Q1", fy=2010),
+            record(707, "2010-04-01", "2010-06-30", "Q2", fy=2010),
+            record(792, "2010-07-01", "2010-09-30", "Q3", fy=2010)]
+    if fourth is not None:
+        rows.append(record(fourth, "2010-10-01", "2010-12-31", "FY", accession, fy=2010))
+    q = edgar._quarterly_from_records([dict(r, _rank=0) for r in rows])
+    assert ((2010, "Q4") in q) == accepted
+    if accepted:
+        assert q[2010, "Q4"]["val"] == 968 and not q[2010, "Q4"].get("_derived")
+
+
+@pytest.mark.parametrize("confirmation,expected", [(3963, 1291), (3964, None)])
+def test_balance_date_start_needs_identical_annual_confirmation_without_q4(confirmation, expected):
+    rows = [record(3963, "2009-12-31", "2010-12-31", "FY", "year", fy=2010),
+            record(508, "2010-01-01", "2010-03-31", "Q1", fy=2010),
+            record(977, "2010-04-01", "2010-06-30", "Q2", fy=2010),
+            record(1187, "2010-07-01", "2010-09-30", "Q3", fy=2010),
+            dict(record(confirmation, "2010-01-01", "2010-12-31", "FY", "later", fy=2011), form="10-K")]
+    q = edgar._quarterly_from_records([dict(r, _rank=0) for r in rows])
+    assert q.get((2010,"Q4"), {}).get("val") == expected
+
+
 def test_q4_earnings_from_reconciled_annual_total_not_eps_subtraction(monkeypatch):
     spans = [("2025-01-01", "2025-03-31", "Q1", 110, 11),
              ("2025-04-01", "2025-06-30", "Q2", 240, 12),
