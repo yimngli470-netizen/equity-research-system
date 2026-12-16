@@ -192,7 +192,11 @@ async def replay_run(db, run):
         chosen.setdefault(report.author, report)
     result = dict(ticker=run.ticker, run_id=run.id, as_of=str(run.as_of), evidence_id=run.evidence_id,
                   inputs=common.snapshot(), reports={})
+    from app.assessments.history import requested_authors
     for author in AUTHORS:
+        if author not in requested_authors(facts):
+            result["reports"][author] = {"status": "not_requested"}
+            continue
         report = chosen.get(author)
         if not report or report.status != "published":
             result["reports"][author] = {"status": report.status if report else "missing"}

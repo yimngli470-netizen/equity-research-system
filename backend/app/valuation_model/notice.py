@@ -122,6 +122,10 @@ def valuation_notice(method, judge=None, *, current_route=None):
         return notice("Cash flow assumptions needed",
                       "Past earnings are an unreliable guide to cash flow while investment spending is changing.",
                       "The next forecast needs separate estimates for operating cash flow and capital spending.")
+    if issue.startswith("Operating funding gap in cash-settled tail"):
+        return notice("Funding gap", "The later years assume cash instead of new shares for compensation. "
+                      "Projected cash flow cannot cover that cost.",
+                      "Check sustainable cash generation and dilution before relying on a target.", detail=issue)
     if issue.startswith("Operating funding gap"):
         return notice("Funding gap", "Projected cash flow falls below zero and the model cannot cover the shortfall.",
                       "The model needs cash reserves or financing assumptions before it can value these scenarios.")

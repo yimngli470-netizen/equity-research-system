@@ -60,5 +60,8 @@
 }
 
 .brief-risk{width:100%;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;color:var(--color-ink);border:1px solid var(--color-rule);border-radius:10px;padding:10px 15px;background:var(--color-surface);font-size:13px;cursor:pointer;margin:-5px 0 16px}
+.brief-method{padding:10px 15px;border-top:1px solid var(--color-rule);font-size:13px;line-height:1.5}
+.brief-method summary{cursor:pointer;font-weight:600}
+.brief-method p{margin:8px 0;max-width:75ch;font-variant-numeric:tabular-nums}
 .brief-risk strong{color:var(--color-neg-fg)}
 .brief-risk:hover span{text-decoration:underline}

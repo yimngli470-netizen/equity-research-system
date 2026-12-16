@@ -166,7 +166,8 @@ async def process_next(author, limit=1):
             AssessmentReport.run_id == AssessmentRun.id, AssessmentReport.author == author).exists()
         rows = (await db.execute(select(AssessmentRun, ResearchEvidence.payload)
             .join(ResearchEvidence, ResearchEvidence.id == AssessmentRun.evidence_id)
-            .where(AssessmentRun.origin.in_(("company_pipeline", "batch_pipeline")), ~recorded)
+            .where(AssessmentRun.origin.in_(("company_pipeline", "batch_pipeline")), ~recorded,
+                   ResearchEvidence.payload["coverage_mode"].astext.is_(None))
             .order_by(AssessmentRun.recorded_at, AssessmentRun.id).limit(limit))).all()
         jobs = [make_request(run, author, facts, settings.opus_model) for run, facts in rows]
     return any(await asyncio.gather(*(collect_and_save(job) for job in jobs)))

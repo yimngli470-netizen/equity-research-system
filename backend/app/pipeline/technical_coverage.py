@@ -10,6 +10,7 @@ from uuid import NAMESPACE_URL, uuid5
 from sqlalchemy import func, select
 
 from app.accountability.store import lock, save_evidence
+from app.assessments.history import HOUSE_ONLY
 from app.assessments.portfolio_audit import export
 from app.database import async_session
 from app.models.accountability import ResearchEvidence
@@ -69,8 +70,9 @@ async def plan(db, today, run=False, manifest=MANIFEST):
     if len(set(assigned)) != len(assigned) or len(assigned) > 2 or set(assigned) - set(universe):
         raise ValueError("Invalid pair")
     if run and not saved:
-        await save_evidence(db, dict(kind=KIND, day=str(today), symbols=assigned))
-    return dict(day=str(today), reserved=bool(saved or run), symbols=assigned,
+        await save_evidence(db, dict(kind=KIND, day=str(today), symbols=assigned, coverage_mode=HOUSE_ONLY))
+    mode = saved[0].get("coverage_mode", "legacy_full") if saved else HOUSE_ONLY
+    return dict(day=str(today), coverage_mode=mode, reserved=bool(saved or run), symbols=assigned,
         excluded=sorted(set(assigned) & (held | set(blocked))), blocked=blocked,
         outside=len(set(universe)-held), remaining=[s for s in due if s not in assigned],
         latest={t:dict(profile=profiles[t], filed_period=str(periods.get(t)), close=str(prices.get(t)),
@@ -80,7 +82,7 @@ async def plan(db, today, run=False, manifest=MANIFEST):
 async def execute(run):
     today = datetime.now(PACIFIC).date()
     if run:
-        require_workers()
+        require_workers(house_only=True)
         if today.weekday() >= 5:
             raise ValueError("No weekend batches")
     async with async_session.begin() as db:
@@ -90,10 +92,11 @@ async def execute(run):
     if not info["reserved"] or not info["symbols"]:
         return
     active = [s for s in info["symbols"] if s not in info["excluded"]]
-    if run and active:
+    # Pre-change assignments keep their original receipts. Do not resubmit them.
+    if run and active and info["coverage_mode"] == HOUSE_ONLY:
         # Release the shared coordinator before the Monday portfolio window. Do not sleep through a weekly reset.
         end = min(datetime.combine(today, time(16, 30), PACIFIC), datetime.now(PACIFIC)+timedelta(minutes=55))
-        await pair(batch, active, info["symbols"], until=end)
+        await pair(batch, active, info["symbols"], until=end, house_only=True)
         await export(batch, info["symbols"])
     async with async_session() as db:
         print(json.dumps(await results(db, batch, info["symbols"]),indent=2))

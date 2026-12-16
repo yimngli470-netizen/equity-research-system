@@ -351,9 +351,14 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         elif conv is None:
             raise ValueError(conv_meta["reason"])
         compensation_rows = fins[:8]
-        sbc_ratio = _stock_comp_ratio(compensation_rows)
+        from .compensation import supplement as compensation_supplement
+        calculation_rows, compensation_proof = compensation_supplement(ticker, compensation_rows, at)
+        sbc_ratio = _stock_comp_ratio(calculation_rows)
+        if compensation_proof:
+            method["compensation_evidence"] = compensation_proof
         method["share_funding"] = {"opening_shares": shares, "stock_comp_ratio": sbc_ratio, "reference_price": px.close,
-            "source": "aggregate filed stock compensation / revenue, latest eight quarters",
+            "source": ("Reconciled allocated stock compensation / revenue, eight quarters" if compensation_proof else
+                       "aggregate filed stock compensation / revenue, latest eight quarters"),
             "start": compensation_rows[-1].period_end_date.isoformat(), "end": compensation_rows[0].period_end_date.isoformat(),
             "assumption": "Repurchases are capped at modeled quarterly FCF, with unmet share retirements carried as additional dilution in EPS and DCF. Funding uses a constant reference price. Cash reserves and financing proceeds cannot fund repurchases.",
             "adjustments_by_scenario": {}}

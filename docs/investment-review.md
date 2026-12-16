@@ -515,9 +515,33 @@ Tuesday and Thursday at 09:00 Pacific, the scheduled task adds `--run` for at
 most two non-holdings with a supported model, a recent filed period and a quote.
 The first pair is a Monday launch exception. Oldest reviews go first. A name
 becomes due after 28 days. The shared coordinator lock and per-day identifiers
-prevent a duplicate assignment. New holdings leave this queue. Quotas can reduce
-coverage. A completed refresh does not guarantee a qualifying valuation. Specialist
+prevent a duplicate assignment. New holdings leave this queue.
+
+Each new scheduled non-holding assignment records `technical_house_only_v1`
+before work begins. Only the house assessment runs. Both independent workers
+skip these IDs, including on restart. History labels their work as unrequested
+and omits it from failure counts. Explicit full-pipeline runs, the holdings
+rotation and the separate Arena keep their original analyst coverage. Do not
+relabel older assignments. Study 012 uses only the dated house assessment.
+Quotas can reduce coverage. A completed refresh does not guarantee a qualifying valuation. Specialist
 requirements for banks, utilities and property trusts remain explicit.
+
+When DCF and a historical P/E disagree, the judge and stock detail page can
+inspect the original filing dates, median, EPS basis and cash budget. The
+diagnostic separates the latest four observations and tests a constant
+mid-cycle margin if the last comparison uses the same trailing sales. A
+sensitivity cannot change the saved target, probability or entry decision.
+
+For an issuer with eight missing compensation amounts, an optional local
+`config/research/specialist-inputs/TICKER.compensation.json` can support a
+current calculation. Store the capture day, ticker, Companyfacts source and
+USD fact rows for both ShareBasedCompensation and
+AllocatedShareBasedCompensationExpense. The latter is usable only when two
+annual totals, period dates, accession numbers and interim changes reconcile.
+Never replace a reported series. Store the source hash and quarterly proof
+with the new calculation and refresh the capture after a new filing.
+Diagnostic checks for financial institutions, foreign shares and funds
+stay separate from ratings and trade eligibility.
 
 For new base DCFs, reconstruct the original funded share path and rerun the
 equity model. Hold sales, earnings and duration constant. Vary cost of equity by

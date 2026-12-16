@@ -105,14 +105,23 @@ def bank_cases(plan, result, doc, rows):
             capital += (earnings - payout) * shares
             b += earnings - payout
             ledger.append(dict(year=i + 1, roe=roe, book=b, payout=payout, cet1_ratio=capital / rwa))
+        # Book and RWA grow at g in perpetuity. The dollar difference
+        # between book and capital stays fixed, so CET1 / RWA
+        # converges monotonically to terminal book / RWA.
+        long_run = b * shares / rwa
+        minimum = min(plan.cet1 / plan.rwa, long_run, *(x["cet1_ratio"] for x in ledger))
+        if minimum + 1e-10 < floor:
+            raise ValueError("Terminal dividends would require additional regulatory capital.")
         price = ledger[0]["book"] + residual + b * (s.mature_roe - k) / (k - g) / (1 + k) ** 4
         check = dividends + b * (s.mature_roe - g) / (k - g) / (1 + k) ** 4
         if not math.isclose(price, check, abs_tol=.00001):
             raise ValueError("Dividend and residual-income estimates disagree.")
         output[name] = dict(price=price, ledger=ledger, shock=shock, earnings=income, cross_check=check,
+            terminal_cet1_ratio=long_run, minimum_headroom=minimum-floor,
             driver=f"{year_one:.1%} first-year ROE → {s.mature_roe:.1%} mature · {k:.1%} required return",
             detail=f"Extra losses {s.extra_loss_rate*10000:.0f} bp. First-year book " + "$" +
-                   f"{ledger[0]['book']:.2f} per share. Lowest projected CET1 {min(x['cet1_ratio'] for x in ledger):.1%}.")
+                   f"{ledger[0]['book']:.2f} per share. Minimum CET1 {minimum:.1%} including the terminal path, "
+                   f"{(minimum-floor)*10000:.0f} bp above the modeled floor.")
     return ("Residual income", output, [],
             f"Filed book at {plan.period} held flat to the start. Four quarters of GAAP income include booked losses. "
             f"Only additional losses are deducted. Fixed shares, {floor:.1%} CET1 test and {plan.growth:.1%} perpetual growth. "
@@ -171,11 +180,26 @@ def foreign_cases(plan, item):
         sales *= 1 + s.sales_growth
         eps = sales * margin / estimates[-1]
         fx = item.usd_per_local * (1 + s.fx_change)
-        output[name] = dict(price=eps * pe * item.ordinary_per_listing * fx, sales_m=sales, local_eps=eps,
+        # Discount total distributable profit in local currency before
+        # converting to one listed share. Cross-check the per-share formula.
+        profit = sales * margin
+        distributions = 0.
+        for year in range(1, plan.years + 1):
+            profit *= 1 + h
+            retained = profit * h / s.reinvestment_return
+            distributions += (profit - retained) / (1 + k) ** year
+        terminal = profit * (1 + g) * (1 - g / plan.terminal_return) / (k - g) / (1 + k) ** plan.years
+        check = (distributions + terminal) / (estimates[-1] / item.ordinary_per_listing) * fx
+        price = eps * pe * item.ordinary_per_listing * fx
+        if not math.isclose(price, check, abs_tol=.00001):
+            raise ValueError("Local distributions and listing valuation differ.")
+        output[name] = dict(price=price, sales_m=sales, local_eps=eps, cross_check=check,
+            terminal_fraction=terminal / (distributions + terminal),
             margin=margin, implied_pe=pe, usd_per_local=fx, shares_m=estimates[-1],
             driver=f"{margin:.1%} normalized net margin · {pe:.1f}× earnings · {fx:.3f} USD/{item.currency}",
             detail=f"Next fiscal sales {s.sales_growth:+.0%}. {eps:.2f} {item.currency} per ordinary share. "
-                   f"Growth {h:.0%} at a {s.reinvestment_return:.0%} reinvestment return, discounted at {k:.1%}.")
+                   f"Growth {h:.0%} at a {s.reinvestment_return:.0%} reinvestment return, discounted at {k:.1%}. "
+                   f"Value after year {plan.years} accounts for {terminal / (distributions + terminal):.0%} of the estimate.")
     return ("Normalized local earnings", output, [str(plan.history_source)],
             f"Annual and quarterly sales guidance overlap at {lo/1000:.3f}–{hi/1000:.3f} billion {item.currency}. "
             f"Five historical margins set the range. Fixed shares inferred from the latest profit and {item.eps_basis} EPS. "
@@ -200,7 +224,8 @@ class FundPlan(Plan):
 def fund_cases(plan, item, close):
     weights = {k: v / 100 for k, v in item.top_issuers_pct.items()}
     rest = 1 - sum(weights.values()) - plan.cash_weight
-    if plan.period != item.weights_date or rest < 0 or plan.expense >= 1:
+    if (plan.period != item.weights_date or rest < 0 or plan.expense >= 1 or not close
+            or not math.isfinite(close) or close <= 0):
         raise ValueError("Verify portfolio weights and expenses against the same fund report.")
     output = {}
     for name, s in plan.scenarios.items():
@@ -209,7 +234,14 @@ def fund_cases(plan, item, close):
         local = rest * (1 + s.rest_move) + sum(w * (1 + s.price_moves[k]) for k, w in weights.items())
         price = item.nav_usd * (local * (1 + s.fx_change) + plan.cash_weight) * (1 - plan.expense)
         income = item.nav_usd * s.cash_distribution_yield
+        # Include the starting NAV spread in changes from the market price.
+        moves = dict(nav_spread=item.nav_usd - close, equities=item.nav_usd * (local + plan.cash_weight - 1),
+                     currency=item.nav_usd * local * s.fx_change,
+                     expenses=-price * plan.expense / (1 - plan.expense), distributions=income)
+        if not math.isclose(sum(moves.values()), price + income - close, abs_tol=.00001):
+            raise ValueError("Fund price and total return do not reconcile.")
         output[name] = dict(price=price, distribution=income, total_return=(price + income) / close - 1,
+            change_per_share=moves,
             driver=f"Currency {s.fx_change:+.0%} · cash income " + "$" + f"{income:.2f} · total return {(price + income)/close-1:+.1%}",
             detail=", ".join(f"{k} {v:+.0%}" for k, v in s.price_moves.items()) + f", other stocks {s.rest_move:+.0%}.")
     return ("Fund holdings and NAV", output, [],

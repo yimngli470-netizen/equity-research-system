@@ -33,7 +33,7 @@ _PERCENT = re.compile(r"([+-]?\d+(?:\.\d+)?)\s*\)?\s*(?:%|percent)", re.I)
 _GUIDED_RANGE = re.compile(rf"{_CURRENCY}\s*[\d.,]+\s+to\s+{_CURRENCY}\s*[\d.,]+\s+\(?[+-]?[\d.]+\)?%\s+to\s+\(?[+-]?[\d.]+\)?%", re.I)
 _UP = re.compile(r"\b(?:growth|growing|grows?|grew|gain(?:ed)?|rose|rising|increas\w*|up)\b", re.I)
 _DOWN = re.compile(r"\b(?:fell|fall(?:ing)?|down|declin\w*|decreas\w*|contract(?:ed|ion|ing)?)\b", re.I)
-_COMPARISON = re.compile(r"year.over.year|\byoy\b|prior.year|last year|versus|\bvs\b|compar(?:ed|able)|\bfrom\b|accelerat|decelerat", re.I)
+_COMPARISON = re.compile(r"year.over.year|\byoy\b|prior.year|last year|versus|\bvs\b|compar(?:ed|able|ison is (?:positive|negative))|\bfrom\b|accelerat|decelerat", re.I)
 _CLAUSE_BREAK = re.compile(r"(?<!\bvs\.)(?<=[.!?])\s+|[;•\n]+", re.I)
 _UNKNOWN_EPS_GROWTH = re.compile(rf"(?:{EPS.pattern})\s+growth\s+(?:is|was|remains)\s+"
                                  r"(?:unknown|unavailable|undisclosed|unverified)\b", re.I)
@@ -132,7 +132,8 @@ class IssuerEps:
 def extract_issuer_eps(content, url, filed):
     text = " ".join(content.split())
     from app.measurement.eps_table import quarterly_tables
-    spans = [m.span() for m in quarterly_tables(text)]
+    from . import eps_periods
+    spans = [m.span() for m in quarterly_tables(text)] + list(eps_periods.spans(text))
     for pattern, before, after, limit in [(_BASIS, 120, 450, 5), (EPS, 110, 200, 10), (_TABLE, 650, 125, 7)]:
         for i, m in enumerate(pattern.finditer(text)):
             if i >= limit:
@@ -145,7 +146,7 @@ def extract_issuer_eps(content, url, filed):
             merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
         else:
             merged.append((start, end))
-    return IssuerEps(url, str(filed), tuple(text[a:b] for a, b in merged))
+    return IssuerEps(url, str(filed) if filed else None, tuple(text[a:b] for a, b in merged))
 
 
 async def latest_issuer_eps(db, ticker):
@@ -170,11 +171,19 @@ _EPS_LEVEL = re.compile(
     rf"(?:{_CURRENCY}\s*\d+(?:\.\d+)?(?:{_RANGE}{_CURRENCY}?\s*\d+(?:\.\d+)?)?\s+(?:of\s+)?{EPS.pattern}"
     rf"|{EPS.pattern}\s+(?:of\s+)?{_CURRENCY}\s*\d+)", re.I)
 _OTHER_TREND = re.compile(
-    r"\b(?:conversion|revenues?|sales|margins?|capex|operating income|cash flow)\s+"
+    r"\b(?:debt|conversion|revenues?|sales|margins?|capex|operating income|cash flow)\s+"
     rf"(?:{_UP.pattern}|{_DOWN.pattern})(?:\s+(?:by\s+)?{_PERCENT.pattern})?", re.I)
 
 
 def _scenario_level_only(clause):
+    # EPS used as the denominator of a hypothetical valuation is not a
+    # historical comparison. Never exempt an attached growth or period claim.
+    level = re.search(r"\b\d+(?:\.\d+)?(?:[-–]\d+(?:\.\d+)?)?[x×] (?:roughly |about |estimated )?"
+                      r"\$[\d.]+ of adjusted EPS(?: \(about \$[\d.]+[-–]\$?[\d.]+\))?,", clause, re.I)
+    if (level and len(EPS.findall(clause)) == 1 and not _compares(_OTHER_TREND.sub("", clause[:level.end()]))
+            and re.match(r"\s*(?:today's |the )?(?:package|business|company|equity) is worth", clause[level.end():], re.I)
+            and not re.search(r"\b(?:last|prior|reported|YoY|grew|growth|declined|down|up|vs|versus)\b|%", clause, re.I)):
+        return True
     if not _HYPOTHESIS.search(clause) or len(EPS.findall(clause)) != 1:
         return False
     if not _EPS_LEVEL.search(clause) or re.search(
@@ -280,11 +289,16 @@ def unsupported_claims(lines, quotes, facts, *, table_matches=None):
                     periods = re.findall(r"\b(?:Q[1-4]|FY\s*\d{2,4}|(?:full[- ]year|annual))\b", before, re.I)
                     claim = " ".join([*periods, after.strip()])
             if not any(_quote_supports_claim(claim, q, facts) for q in quotes):
+                from .eps_periods import matched_passages, rounding_note
                 matched = verified_comparison(clause.strip(), facts)
-                if matched and table_matches is not None:
-                    table_matches.append({"claim": clause.strip(), "issuer_quote": matched,
+                passages = [matched] if matched else matched_passages(clause.strip(), facts)
+                if passages and table_matches is not None:
+                    note = rounding_note(passages, facts)
+                    table_matches.append({"claim": clause.strip(), "issuer_quote": passages[0],
+                                          **({"note": note} if note else {}),
+                                          **({"additional_quotes": passages[1:]} if len(passages) > 1 else {}),
                                           "source": facts.url, "filed": facts.filed})
-                if not matched:
+                if not passages:
                     unverified.append(clause.strip())
     return unverified
 

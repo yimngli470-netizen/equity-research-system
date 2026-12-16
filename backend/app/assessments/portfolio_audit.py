@@ -92,6 +92,8 @@ async def export(batch, symbols):
         from app.models.assessment import AssessmentRun
         facts = {t:f for t,f in await db.execute(select(AssessmentRun.ticker, ResearchEvidence.payload)
             .join(ResearchEvidence, ResearchEvidence.id == AssessmentRun.evidence_id).where(AssessmentRun.id.in_(ids)))}
+    from app.assessments.history import requested_authors
+    expected = sum(len(requested_authors(facts.get(t, {}))) for t in symbols)
     completed = sum(sum(r["status"] == "published" for r in reports.values()) for reports in collected.values())
     parts = ["""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Portfolio research audit</title><style>
@@ -105,7 +107,7 @@ nav a{padding:4px 10px;border-radius:5px;background:#e3efec;font-weight:600}
 section:target{box-shadow:inset 4px 0 #185b61}section{scroll-margin-top:12px}
 @media(max-width:550px){td,th{padding:4px 2px}table{font-size:12px}section,header{padding:10px}body{padding:4px}ul{padding-left:18px}}
 </style><header><h1>Portfolio research audit</h1>""",
-             f"<b>{completed} of {3*len(symbols)} published</b> · {datetime.now(timezone.utc):%Y-%m-%d %H:%M UTC}",
+             f"<b>{completed} of {expected} published</b> · {datetime.now(timezone.utc):%Y-%m-%d %H:%M UTC}",
              "<p>Every row uses its own dated forecast. An empty target means the analyst withheld a price, the pipeline failed, or a report is still pending. No trade instructions.</p>"]
     parts.append('<nav id="tickers" aria-label="Company reports">' + "".join(
         f'<a href="#{escape(t)}">{escape(t)}</a>' for t in collected
@@ -115,7 +117,7 @@ section:target{box-shadow:inset 4px 0 #185b61}section{scroll-margin-top:12px}
     for t, reports in collected.items():
         parts.append(f'<section id="{escape(t)}"><h2>{escape(t)}</h2>')
         parts.append("<table><tr><th>Analyst</th><th>Verdict</th><th>Target</th><th>Due</th><th>Price Δ</th></tr>")
-        for author in ("house","opus","astra"):
+        for author in requested_authors(facts.get(t, {})):
             r = reports.get(author, {})
             usd = f"${r['target']:,.2f}" if r.get("target") else "—"
             delta = f"{r['implied']:+.1%}" if r.get("implied") is not None else "—"

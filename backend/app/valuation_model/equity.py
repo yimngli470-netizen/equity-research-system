@@ -105,7 +105,7 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
         end = _add_months(prev, 12)
         cash = latest_income * c
         if cash < 0:
-            raise ValueError(f"Operating funding gap in cash-settled tail through {end}: cash flow is negative; cash reserves and financing are not modeled")
+            raise ValueError(f"Operating funding gap in cash-settled tail through {end}: cash flow is negative by ${-cash:,.0f}. Cash reserves and financing are not modeled")
         streams.append({"start": prev, "end": end, "value": cash, "shares": previous_shares,
                         "per_share": cash / previous_shares, "cash_conversion": c,
                         "phase": "cash_settled_tail"})

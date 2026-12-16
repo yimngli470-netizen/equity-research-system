@@ -39,6 +39,7 @@ class RunSummary(BaseModel):
     id: UUID
     ticker: str
     origin: str
+    house_only: bool = False
     as_of: date
     event_at: datetime
     recorded_at: datetime

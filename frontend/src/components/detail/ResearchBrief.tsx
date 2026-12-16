@@ -52,6 +52,7 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
   const view = decision?.house_view;
   const ready = pt?.method?.status === 'ready' && pt.price_target != null;
   const test = pt?.reference_check?.outlook;
+  const gap = pt?.method?.disagreement;
   const reason = test?.historical ? pt?.notice?.reason : (view?.review && reasons[view.review])
     || (pt?.method?.disagreement && reasons.method_disagreement) || pt?.notice?.reason;
   return <section className="research-brief" aria-label="Current research snapshot">
@@ -72,6 +73,12 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
       <PaperRead key={ticker} ticker={ticker}/>
     </div>
     {reason && <div className="brief-why"><b>Key issue</b> <span>{reason}</span></div>}
+    {gap?.check && <details className="brief-method">
+      <summary>Why the valuations differ</summary>
+      <p>{gap.message}</p>
+      {gap.check.explanation.map(line => <p key={line}>{line}</p>)}
+      <small>Each test changes one assumption. The published assessment stays unchanged.</small>
+    </details>}
   </section>;
 }
 

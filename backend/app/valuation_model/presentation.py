@@ -5,6 +5,7 @@ from app.valuation_model.economics import MODEL_VERSION, ValuationPolicy
 from app.valuation_model.equity import equity_dcf
 from app.valuation_model.target import scenario_summary
 from app.valuation_model.notice import valuation_notice
+from .bridge import explain_gap
 
 
 def _date(value):
@@ -84,6 +85,10 @@ def price_target_payload(pt, *, today=None, latest_financial_end=None):
         past = saved_cash_test(pt, method)
         if past:
             method["cash_stress"] = past
+    if method.get("disagreement"):
+        check = explain_gap(method, pt.scenarios, pt.price_at)
+        if check:
+            method["disagreement"]["check"] = check
     ready = method.get("status") == "ready"
     if ready:
         if any(str(adj).startswith("revenue_yoy_path ") and "adjusted to" in adj

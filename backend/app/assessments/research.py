@@ -46,6 +46,8 @@ SCHEMA = {"type": "object", "properties": OUTPUT_FIELDS,
 
 def make_request(run, author, facts, opus_model):
     from app.forecast.model import _add_months
+    if facts.get("coverage_mode") is not None:
+        raise ValueError("Independent research is disabled for this assessment")
     day = run.as_of
     horizon = _add_months(day, 36)
     return {"kind": "independent-web-v1", "run_id": run.id, "author": author,

@@ -62,7 +62,7 @@ class JudgeAgent(BaseAgent):
         return {
             "scenario_packet": packet,
             "issuer_policy": ISSUER_POLICY,
-            "eps_evidence_policy": "scoped-issuer-comparisons-v3",
+            "eps_evidence_policy": "scoped-issuer-comparisons-v4",
             "historical_margins": await historical_margins(db, ticker),
             "valuation": await fp.report_marker(db, ticker, "valuation"),
             "numeric_disagreements": await numeric_disagreements(db, ticker),
@@ -177,7 +177,10 @@ can coexist with impairment: explain exactly which future cash flows the model o
 For a wait, provide a concrete observable review trigger. When an adjusted-EPS growth comparison
 is material use only the current issuer definition and a directly supported comparable-period change.
 Keep numeric adjusted EPS comparisons in their own sentence or decisive factor; give the exact issuer comparison
-passage in adjusted_eps_comparisons. Keep unrelated prices and monetary amounts out of that factor.
+passage in adjusted_eps_comparisons. Use separate sentences for the quarter, full year, calendar adjustments and future guidance.
+Do not combine a comparison with prices or other metrics. State current and prior amounts in that
+order, period, basis and issuer-reported rate. If the issuer table differs from the narrative, identify
+the discrepancy and the source used. A change in exclusions needs an explicit comparability caveat.
 Any adjusted-EPS comparison in a tracked signal or kill criterion must include eps_basis_quote,
 a verbatim passage from the latest issuer release with the EPS label, numbers and comparison.
 Discard historical thresholds in previous research when definitions changed.
@@ -222,6 +225,9 @@ HOW TO SET CONVICTION — do this in ORDER, do not skip steps:
      values. Follow the assigned house methodology. Check the primary and challenger
      separately. A material conflict means deferred entry. Explain the decisive business
      assumption and one observable resolution trigger. Do not average competing methods.
+     If multiple_check is present, distinguish the dated post-filing median from the multiple
+     implied by the current quote. Audit the EPS denominator and any change in sustainable margin.
+     The sensitivities are diagnostics only. Do not replace scenario prices with them.
      Read valuation_method for EACH case. When DCF weight is one, the implied P/E is
      entirely an output of discounted cash flows. Explain disagreement using cash generation,
      discounting, growth or dilution. Never describe that ratio as an input, terminal P/E or

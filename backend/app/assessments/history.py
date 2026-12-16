@@ -44,23 +44,51 @@ async def starting_evidence(db, stock, day):
     })
 
 
-async def begin_run(db, ticker: str, request_id: UUID, origin="company_pipeline"):
+# The scope belongs to the immutable starting receipt. Legacy batches always
+# requested both independents. Never reclassify a run after a position changes.
+HOUSE_ONLY = "technical_house_only_v1"
+
+
+def requested_authors(facts):
+    return ("house",) if facts.get("coverage_mode") == HOUSE_ONLY else ("house", "opus", "astra")
+
+
+async def house_only_ids(db, ids):
+    if not ids:
+        return set()
+    return set(await db.scalars(select(AssessmentRun.id)
+        .join(ResearchEvidence, AssessmentRun.evidence_id == ResearchEvidence.id)
+        .where(AssessmentRun.id.in_(ids), ResearchEvidence.payload["coverage_mode"].astext == HOUSE_ONLY)))
+
+
+async def begin_run(db, ticker: str, request_id: UUID, origin="company_pipeline", *, house_only=False):
     """The caller allocates one UUID per click/ticker and preserves it for transport retries."""
     if origin not in {"company_pipeline", "batch_pipeline"}:
         raise ValueError("Unknown explicit assessment origin")
     key, ticker = str(request_id), ticker.strip().upper()
     await lock(db, "assessment-run:" + key)
+    if house_only and origin != "batch_pipeline":
+        raise ValueError("Single-company research requires independent assessments")
     old = await db.get(AssessmentRun, key)
     if old:
         if (old.ticker, old.origin) != (ticker, origin):
             raise ValueError("Request id already belongs to another assessment run")
+        if house_only != (key in await house_only_ids(db, [key])):
+            raise ValueError("Assessment scope cannot change during a retry")
         return old
+    if house_only:
+        from app.models.portfolio import PortfolioPosition
+        if await db.scalar(select(PortfolioPosition.ticker).where(PortfolioPosition.ticker == ticker)):
+            raise ValueError("Holding excluded from technical coverage")
     stock = await db.get(Stock, ticker)
     if not stock:
         raise ValueError("Unknown company")
     now = utcnow()
     day = now.astimezone(NY).date()
-    evidence = await save_evidence(db, await starting_evidence(db, stock, day))
+    facts = await starting_evidence(db, stock, day)
+    if house_only:
+        facts["coverage_mode"] = HOUSE_ONLY
+    evidence = await save_evidence(db, facts)
     row = AssessmentRun(id=key, ticker=ticker, origin=origin, event_at=now, as_of=day, evidence_id=evidence.id)
     db.add(row)
     await db.flush()
@@ -76,6 +104,8 @@ async def record_report(db, run_id, author, *, status, model, verdict, event_at,
     if status == "failed" and (not body.get("error") or verdict is not None):
         raise ValueError("A failed attempt needs an error and cannot carry a verdict")
     await lock(db, f"assessment-report:{run_id}:{author}")
+    if author in ("opus", "astra") and str(run_id) in await house_only_ids(db, [str(run_id)]):
+        raise ValueError("Independent assessment was not requested")
     source = await save_evidence(db, evidence)
     values = dict(status=status, model=model, verdict=verdict, event_at=event_at, body=body, evidence_id=source.id)
     previous = (await db.scalars(select(AssessmentReport).where(
@@ -109,6 +139,8 @@ async def list_history(db, ticker, limit, offset):
     runs = (await db.scalars(select(AssessmentRun).where(AssessmentRun.ticker == ticker)
         .order_by(AssessmentRun.event_at.desc(), AssessmentRun.id.desc()).offset(offset).limit(limit))).all()
     results = {r.id: {**run_info(r), "reports": []} for r in runs}
+    for key in await house_only_ids(db, list(results)):
+        results[key]["house_only"] = True
     if results:
         rows = await db.scalars(select(AssessmentReport).options(defer(AssessmentReport.body)).where(AssessmentReport.run_id.in_(list(results)))
             .order_by(AssessmentReport.event_at, AssessmentReport.id))
@@ -130,6 +162,7 @@ async def read_run(db, ticker, key):
                                                   r.body.get("report_markdown"))
                          if r.author == "house" and r.status == "published" else None}
                         for r in rows]}
+    result["house_only"] = result["evidence"].get("coverage_mode") == HOUSE_ONLY
     from app.valuation_model.notice import valuation_notice
     for report in result["reports"]:
         if report["author"] == "house" and report["status"] == "published" and not report["body"].get("targets"):
@@ -145,6 +178,8 @@ async def read_run(db, ticker, key):
 async def author_statuses(db, run_ids):
     """Small status reads for both a single pipeline and a watchlist batch."""
     results = {key: {"opus": "pending", "astra": "pending"} for key in run_ids}
+    for key in await house_only_ids(db, list(results)):
+        results[key] = {"opus": "not_requested", "astra": "not_requested"}
     if results:
         rows = await db.execute(select(AssessmentReport.run_id, AssessmentReport.author, AssessmentReport.status)
             .where(AssessmentReport.run_id.in_(list(results)), AssessmentReport.author.in_(("opus", "astra")))

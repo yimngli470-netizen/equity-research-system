@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
+from app.assessments.history import requested_authors
 from app.decision.presentation import house_view
 from app.models.accountability import ResearchEvidence
 from app.models.assessment import AssessmentRun, AssessmentReport
@@ -229,7 +230,7 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all", *, an
                 r.body.get("report_markdown")) if r.author == "house" else None}
             for r in reports.values()], (facts.get("prior_daily_close") or {}).get("price"))
         needs_review = distribution_review(reports)
-        for author in AUTHORS:
+        for author in requested_authors(facts):
             p = reports.get(author)
             # Old independent-only releases never requested a linked house publication.
             if not p and author == "house" and run.as_of < date(2026, 12, 11):

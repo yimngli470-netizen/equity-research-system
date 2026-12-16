@@ -91,6 +91,8 @@ async def results(db, batch, symbols):
     for symbol in symbols:
         data = await read_run(db, symbol, str(uuid5(batch, symbol)))
         status = {author: "pending" if data else "unstarted" for author in ("house", "opus", "astra")}
+        if data and data.get("house_only"):
+            status.update(opus="not_requested", astra="not_requested")
         for r in sorted((data or {}).get("reports", []), key=lambda r: r["attempt"]):
             label = (r.get("house_view") or {}).get("label") or r["verdict"]
             status[r["author"]] = {"status": r["status"], "attempt": r["attempt"],
@@ -103,11 +105,13 @@ async def results(db, batch, symbols):
     return out
 
 
-def require_workers():
-    root = queue_root()
+def require_workers(*, house_only=False):
     if (settings.llm_backend != "claude_code" or not settings.llm_configured
             or not settings.opus_model.startswith("claude-opus-")):
         raise RuntimeError("Weekly reviews require the Claude subscription and Opus")
+    if house_only:
+        return
+    root = queue_root()
     if (INDEPENDENT_MODEL != "gpt-6.3-astra" or root is None
             or not (root / "independent-web-v1.enabled").is_file()):
         raise RuntimeError("Expected the GPT-6.3 Astra subscription queue")

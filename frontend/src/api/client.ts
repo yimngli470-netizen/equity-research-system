@@ -15,12 +15,13 @@ export interface AssessmentRunSummary {
   id: string;
   ticker: string;
   origin: 'archived_vintage' | 'company_pipeline' | 'batch_pipeline';
+  house_only?: boolean;
   as_of: string;
   event_at: string;
   reports: AssessmentReportSummary[];
 }
 
-export type AssessmentStatus = Record<'opus' | 'astra', 'pending' | 'published' | 'failed'>;
+export type AssessmentStatus = Record<'opus' | 'astra', 'pending' | 'published' | 'failed' | 'not_requested'>;
 
 // getRandomValues works on the laptop's HTTP LAN origin as well as localhost.
 export function newRequestId(): string {
@@ -301,7 +302,7 @@ export interface PriceTargetInfo {
     target_date?: string;
     selected?: string;
     assignment?: {primary:string; check:string; driver:string; profile:string};
-    disagreement?: {message:string; low:number; high:number; reference:number};
+    disagreement?: {message:string; low:number; high:number; reference:number; check?:{explanation:string[]}};
     explicit_reinvestment?:boolean;
     earnings_start?: string;
     earnings_end?: string;

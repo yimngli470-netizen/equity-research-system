@@ -72,10 +72,12 @@ _task: asyncio.Task | None = None
 _lock = asyncio.Lock()
 
 
-async def _run_one(ticker: str, run_id: str | None = None) -> TickerOutcome:
+async def _run_one(ticker: str, run_id: str | None = None, *, house_only=False) -> TickerOutcome:
     """Full chain for one ticker: ingest → agents (smart) → score → decision. Mirrors the
     per-ticker `runPipeline` the frontend used to drive. Never raises — one bad ticker must not
     kill the pool."""
+    if house_only and not run_id:
+        raise ValueError("Technical coverage requires a registered house review")
     try:
         await ingest_ticker(ticker)
         agent_result = await run_all_agents(ticker=ticker, mode="smart")

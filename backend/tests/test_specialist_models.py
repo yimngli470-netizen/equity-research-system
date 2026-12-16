@@ -31,6 +31,8 @@ def test_fund_local_returns_fx_fee_distributions_and_historical_warning():
     ex = ((48+10+38)*1.1 + 10)*.99
     assert base["price"] == round(ex,2)
     assert base["total_return"] == pytest.approx((ex+2)/101-1)
+    assert sum(base["change_per_share"].values()) == pytest.approx(ex+2-101)
+    assert base["change_per_share"]["nav_spread"] == -1
     plan.scenarios["bear"].price_moves.clear()
     with pytest.raises(ValueError,match="issuer"):
         fund_cases(plan,item,101.)
@@ -53,6 +55,8 @@ def test_local_profit_midcycle_and_listing_ratio_without_price_anchoring():
     assert base["local_eps"] == pytest.approx(405*1.1*.2/10)
     # Same growth and reinvestment in both stages collapses to the perpetual model.
     assert base["price"] == pytest.approx(base["local_eps"]*1.03*.8/.07*1.2*.5)
+    assert base["price"] == pytest.approx(base["cross_check"])
+    assert 0 < base["terminal_fraction"] < 1
     plan.scenarios["bear"].discount = .03
     with pytest.raises(ValueError,match="Growth"):
         foreign_cases(plan,item)
@@ -78,6 +82,11 @@ def test_bank_provision_is_already_in_profit_and_capital_is_binding():
     assert cases["base"]["ledger"][0]["book"] == 11.
     assert cases["bull"]["earnings"] == 120e6
     assert all(c["price"] == pytest.approx(c["cross_check"]) for c in cases.values())
+    assert all(c["minimum_headroom"] >= 0 and c["terminal_cet1_ratio"] >= .11 for c in cases.values())
+    # Abundant initial CET1 can mask insufficient retained book in perpetuity.
+    small = [Obj(**{**vars(q), "total_equity":3e8, "net_income":7.5e6}) for q in rows]
+    with pytest.raises(ValueError, match="Terminal dividends"):
+        bank_cases(plan, {"book_per_share":3.}, doc, small)
     plan.scenarios["bear"].rwa_growth = 1.
     with pytest.raises(ValueError,match="financing"):
         bank_cases(plan,result,doc,rows)

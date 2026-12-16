@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
-from app.assessments.history import begin_run
+from app.assessments.history import begin_run, house_only_ids
 from app.assessments.house import record_failure
 from app.assessments.portfolio_audit import export
 from app.assessments.worker import collect_and_save
@@ -48,21 +48,23 @@ def reset_at(at, message):
     return goal.astimezone(timezone.utc) + timedelta(minutes=2)
 
 
-async def prepare(ticker, key):
+async def prepare(ticker, key, *, house_only=False):
     async with async_session() as db:
         existing = await db.get(AssessmentRun, str(key))
         if existing:
-            assert existing.ticker == ticker and existing.origin == "batch_pipeline"
+            if (existing.ticker != ticker or existing.origin != "batch_pipeline"
+                    or house_only != (str(key) in await house_only_ids(db, [str(key)]))):
+                raise ValueError("Batch identity or coverage scope changed")
             return
     result = await ingest_ticker(ticker, data_only=True)
     print(ticker, "refresh", result.prices, result.financials, result.errors, result.warnings)
     async with async_session.begin() as db:
-        await begin_run(db, ticker, key, "batch_pipeline")
+        await begin_run(db, ticker, key, "batch_pipeline", house_only=house_only)
 
 
-async def perform(ticker, key, author, last):
+async def perform(ticker, key, author, last, *, house_only=False):
     if author == "house":
-        result = await _run_one(ticker, key)
+        result = await _run_one(ticker, key, house_only=True) if house_only else await _run_one(ticker, key)
         if not result.ok:
             await record_failure(async_session, key, result.error, result.usage_limited)
         print(ticker, result)
@@ -80,10 +82,10 @@ def check_window(until, at=None):
         raise RuntimeError("Review paused at the weekly boundary. Check the saved batch before proceeding.")
 
 
-async def pair(batch, symbols, book, *, until=None):
+async def pair(batch, symbols, book, *, until=None, house_only=False):
     check_window(until)
     keys = {t: uuid5(batch, t) for t in symbols}
-    await asyncio.gather(*(prepare(t, key) for t, key in keys.items()))
+    await asyncio.gather(*(prepare(t, key, house_only=house_only) for t, key in keys.items()))
     while True:
         check_window(until)
         tasks, delays, pending, done = [], [], [], []
@@ -92,7 +94,7 @@ async def pair(batch, symbols, book, *, until=None):
                 AssessmentReport.run_id.in_([str(k) for k in keys.values()])).order_by(AssessmentReport.attempt))
             latest = {(r.run_id, r.author): r for r in rows}
         for t, key in keys.items():
-            for author in ("house", "opus", "astra"):
+            for author in (("house",) if house_only else ("house", "opus", "astra")):
                 last = latest.get((str(key), author))
                 if last:
                     error = last.body.get("error", "")
@@ -124,7 +126,7 @@ async def pair(batch, symbols, book, *, until=None):
             check_window(until, resume)
             await asyncio.sleep(max(1, (resume - datetime.now(timezone.utc)).total_seconds()))
         elif tasks:
-            await asyncio.gather(*(perform(*args) for args in tasks))
+            await asyncio.gather(*(perform(*args, house_only=house_only) for args in tasks))
         elif pending:
             await asyncio.sleep(10)
         else:

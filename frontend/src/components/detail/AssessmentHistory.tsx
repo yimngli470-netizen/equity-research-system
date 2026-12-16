@@ -124,6 +124,7 @@ function Comparison({ run }: { run: AssessmentRunDetail }) {
     .sort((a, b) => Object.keys(names).indexOf(a.author) - Object.keys(names).indexOf(b.author));
   const selected = reports.find(r => r.id === active);
   return <>
+    {run.house_only && <p className="assessment-message">Scheduled house review · Run the full pipeline for independent assessments.</p>}
     {run.origin === 'archived_vintage' && <p className="assessment-message">Archived filings-only comparison</p>}
     <div className="assessment-grid" ref={grid}>
       {reports.map(r => <Summary key={r.id} report={r} expanded={active === r.id}
@@ -182,8 +183,8 @@ export default function AssessmentHistory({ ticker }: { ticker: string }) {
         setRuns(rows);
         const latest = rows[0];
         if (!latest || latest.origin === 'archived_vintage') return;
-        const pending = (['opus', 'astra', 'house'] as const).some(a =>
-          !latest.reports.some(r => r.author === a && r.status === 'published'));
+        const authors = latest.house_only ? ['house'] : ['opus', 'astra', 'house'];
+        const pending = authors.some(a => !latest.reports.some(r => r.author === a));
         if (pending && Date.now() - Date.parse(latest.event_at) < 6 * 3600_000)
           timer = window.setTimeout(fetchDates, 12000);
       } catch { if (!disposed) setError(true); }
@@ -236,7 +237,7 @@ export default function AssessmentHistory({ ticker }: { ticker: string }) {
         <Chevron/>
         <select aria-label="Assessment history by date" value={id ?? ''} onChange={e => {pick(e.target.value);expand(true);setError(false);}}>
           {!id && <option disabled value="">Select date</option>}
-          {dates.map((r, i) => <option key={r.id} value={r.id}>{i === 0 ? 'Latest · ' : ''}{r.origin === 'archived_vintage' ? dateOf(r) + ' · Filings' : when(r.event_at)}</option>)}
+          {dates.map((r, i) => <option key={r.id} value={r.id}>{i === 0 ? 'Latest · ' : ''}{r.origin === 'archived_vintage' ? dateOf(r) + ' · Filings' : when(r.event_at) + (r.house_only ? ' · House' : '')}</option>)}
         </select>
       </label>}
     </div>
