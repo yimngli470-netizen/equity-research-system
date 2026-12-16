@@ -25,6 +25,9 @@
 .arena-book dd {color:var(--color-ink)}
 .arena select {background:var(--color-surface); border:1px solid var(--color-rule); padding:6px 9px; border-radius:6px; font-size:12px}
 .arena-notes>p {font-size:var(--text-reading,14px); color:var(--color-ink); margin:10px 0 16px; white-space:pre-line}
+.arena-more {text-decoration:underline; text-underline-offset:3px; white-space:nowrap; font-size:13px; cursor:pointer}
+.arena-correction {font-size:13px; margin:0 0 12px; color:var(--color-ink-2)}
+.arena-correction summary {cursor:pointer}
 .arena-notes summary {overflow-wrap:anywhere}
 .arena-notes summary span {display:inline-block; text-transform:capitalize; margin-left:12px; font-weight:450}
 .arena-notes summary small {float:right; padding-left:6px}
@@ -51,6 +54,6 @@
   .arena .arena-heading {gap:6px 10px}
   .arena-table tr>*:first-child {white-space:normal; min-width:106px; max-width:120px}
   .arena .perf-range {margin:4px 0}
-  .performance>nav:has(a[href*="#arena"]) {display:flex; flex-wrap:nowrap; overflow-x:auto; gap:18px; scrollbar-width:thin}
+  .performance>nav:has(a[href*="#arena"]) {display:flex; flex-wrap:wrap; gap:0 16px}
   .performance>nav:has(a[href*="#arena"]) a {flex:none}
 }

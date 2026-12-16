@@ -69,6 +69,23 @@ class ArenaView(unittest.TestCase):
         self.assertNotIn("private",json.dumps(result))
         self.assertEqual(result["comparison"],{})
 
+    def test_correction_is_part_of_first_day_and_linked_to_next(self):
+        self.publish(1)
+        first = self.folder/"days"/self.days[1]
+        revised = arena.read(first/"result.json")
+        revised["managers"]["opus"]["status"] = "accepted"
+        revised["launch_correction"] = dict(at="2026-12-15T23:20:00Z",astra_recovery=False)
+        correction = self.folder/"launch-receipt"
+        self.head = seal(correction,self.head,revised)
+        self.assertEqual(arena.view()["phase"], "unavailable")
+        view = self.publish(2)
+        self.assertEqual(len(view["reviews"]), 2)
+        self.assertEqual(view["reviews"][0]["managers"]["opus"]["status"], "accepted")
+        self.assertFalse(view["reviews"][0]["launch_correction"]["astra_recovery"])
+        self.assertIsNone(view["reviews"][1]["launch_correction"])
+        store(correction/"result.json",{})
+        self.assertEqual(arena.view()["phase"], "unavailable")
+
     def test_unchanged_history_and_broken_receipt(self):
         result = self.publish(3)
         self.assertAlmostEqual(result["books"]["opus"]["drawdown"],1-90000/105000)

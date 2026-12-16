@@ -68,7 +68,8 @@ def offer(folder, job):
         dest = folder / "jobs" / key
         dest.mkdir(parents=True)
         f.model.publish(dest / "request.json", job)
-        f.model.run_job(folder, key, shutil.which("codex") or "codex")
+        from arena_astra import run_web
+        run_web(folder, key, shutil.which("codex") or "codex")
     else:
         folder.mkdir(parents=True)
         f.model.publish(folder / "request.json", job)
@@ -90,7 +91,9 @@ def receipt(folder, job, since, until):
         raise ValueError("Mismatched research receipt")
     if astra:
         response = result
-        valid = (result["auth"] == "ChatGPT" and result["model"] == job["model"]
+        web_log = f.model.load(dest / "web-events.json")
+        valid = (web_log["events_sha256"] == response["events_sha256"] and web_log["job_id"] == key
+                 and web_log["searches"] == result["accepted_tool_calls"] and result["auth"] == "ChatGPT" and result["model"] == job["model"]
                  and result["run_id"] == job["run_id"] and result["reasoning"] == job["effort"]
                  and result["accepted_tool_calls"] == len(result["web_calls"])
                  and all(c["type"] == "web_search" for c in result["web_calls"]))
@@ -127,7 +130,7 @@ def decode(raw, job):
     portfolio = job["prompt"]["portfolio"]
     cfg = job["prompt"]["rules"]
     sources = raw["sources"]
-    if not isinstance(sources, list) or not 1 <= len(sources) <= 32:
+    if not isinstance(sources, list) or not 1 <= len(sources) <= 128:
         raise ValueError("Missing or excessive citations")
     for url in sources:
         if not isinstance(url, str) or len(url) > 2048 or any(c.isspace() for c in url):
@@ -161,6 +164,6 @@ def decode(raw, job):
         raise ValueError("Portfolio target exceeds budget")
     if not set(portfolio["holdings"]) <= seen:
         raise ValueError("Missing position review")
-    if any(not isinstance(t, str) or not t.strip() or len(t) > 2400 for t in texts):
+    if any(not isinstance(t, str) or not t.strip() or len(t) > 12000 for t in texts):
         raise ValueError("Missing or excessive explanation")
     return raw

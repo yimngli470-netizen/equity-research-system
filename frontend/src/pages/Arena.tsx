@@ -27,7 +27,8 @@ type Detail = {positions:{symbol:string; quantity:number; price:number; close:nu
 type Verdict = {status:string; searches:number; at:string; orders:Order[];
   checks:{symbol:string; reason?:string; status:string}[];
   report:{summary:string; decisions:Decision[]; sources:string[]} | null};
-type Review = {session:string; day:string; managers:Record<Manager,Verdict>};
+type Review = {session:string; day:string; managers:Record<Manager,Verdict>;
+  launch_correction?:{at:string; astra_recovery:boolean}|null};
 type Settings = {first:string; in_progress:boolean; models:Record<Manager,string>; verified:string;
   missed:string[]; rules:{initial_cash:number; target_limit_pct:number; max_positions:number;
   slippage_bps:number; minimum_commission:number; commission_per_share:number}};
@@ -39,7 +40,7 @@ export type ArenaData = Live | (Settings & {phase:'waiting'}) | {phase:'inactive
 const cash = (v:number) => v.toLocaleString('en-US',{style:'currency',currency:'USD'});
 const fmt = (n:Metric, unit='%', signed=true) => n == null ? '—' :
   (signed && n >= .00005 ? '+' : '') + (Math.abs(n)<.00005 ? 0 : n*100).toFixed(2)+unit;
-const tone = (n:Metric) => !n ? '' : n>0 ? 'perf-green':'perf-red';
+const tone = (n:Metric) => !n || Math.abs(n)<.00005 ? '' : n>0 ? 'perf-green':'perf-red';
 const gap = (v:Metric, base:Metric) => v == null || base == null ? null : v-base;
 const words = (s:string) => s.replaceAll('_',' ');
 const dayLabel = (d:string) => new Date(d+'T12:00:00Z').toLocaleDateString('en-US',
@@ -56,7 +57,7 @@ function ManagerBook({data, name}:{data:Live; name:Manager}) {
     <div className="arena-value"><strong>{cash(book.equity)}</strong>
       {book.returns != null && <b className={tone(book.returns)}>{fmt(book.returns)}</b>}</div>
     <div className="arena-line"><span>{cash(book.cash)} cash</span><span>{book.holdings.length} held</span>
-      <span>{book.fills} fills</span></div>
+      <span>{book.fills} {book.fills===1?'fill':'fills'}</span></div>
     <div className="arena-action">
       {review.status !== 'accepted' ? 'Review '+words(review.status)+' · no new orders' :
         m.pending.length ? [buys && buys+' buy'+(buys===1?'':'s'),sells && sells+' sell'+(sells===1?'':'s')].filter(Boolean).join(' · ')+' pending' :
@@ -119,8 +120,10 @@ function Scoreboard({data}:{data:Live}) {
   const dates=matched?data.common:data.dates;
   const books=matched?data.comparison as Board:data.books;
   const rows=lanes.filter(k=>books[k]).sort((a,b)=>(books[b]!.returns??0)-(books[a]!.returns??0));
-  const shown=rows.filter(k=>!hidden.includes(k));
-  const toggle=(k:Lane)=>setHidden(h=>h.includes(k)?h.filter(i=>k!==i):shown.length>1?[...h,k]:h);
+  const selection=rows.filter(k=>!hidden.includes(k));
+  const shown=selection.length?selection:rows.slice(0,1);
+  const toggle=(k:Lane)=>setHidden(h=>shown.includes(k)?(shown.length>1?[...h,k]:h):
+    h.filter(i=>i!==k && !shown.includes(i)));
   return <section>
     <div className="arena-heading"><h2>Performance</h2>
       {aligned && <div className="perf-range">{(['common','latest'] as const).map(v=>
@@ -128,7 +131,7 @@ function Scoreboard({data}:{data:Live}) {
           {v==='common'?'All strategies':'Arena & indexes'}</button>)}</div>}
     </div>
     {dates.length>1 ? <>
-      <p>{dayLabel(dates[0])} – {dayLabel(dates.at(-1)!)} · {dates.length-1} sessions · Select a portfolio name to toggle its line.</p>
+      <p>{dayLabel(dates[0])} – {dayLabel(dates.at(-1)!)} · {dates.length-1} {dates.length===2?'session':'sessions'} · Select a portfolio name to toggle its line.</p>
       <Curves dates={dates} books={books} shown={shown}/>
       <div className="perf-table arena-table" tabIndex={0}><table aria-label="Matched net performance">
         <thead><tr>{['Portfolio','Net return','vs Astra','vs Opus','vs SPY','Max drawdown','Avg. invested','Turnover','Fills']
@@ -154,10 +157,15 @@ function Scoreboard({data}:{data:Live}) {
 function ReviewNotes({name,review,reference}:{name:Manager;review:Review;reference:string[]}) {
   const r=review.managers[name];
   const report=r.report;
+  const [expanded, expand]=useState(false);
+  const text=report?.summary ?? '';
+  const long=text.length>400;
   return <article className="arena-notes">
-    <header><h3><Key lane={name}/></h3><small>{report?r.searches+' web calls':words(r.status)}</small></header>
+    <header><h3><Key lane={name}/></h3><small>{report?r.searches+(r.searches===1?' web call':' web calls'):words(r.status)}</small></header>
     {!report ? <p>There was no verified decision. Existing shares and cash carried forward.</p> : <>
-      <p>{report.summary}</p>
+      <p>{long && !expanded?text.slice(0,340).replace(/\s+\S*$/,'')+'…':text}
+        {long && <> <button className="arena-more" aria-expanded={expanded} onClick={()=>expand(!expanded)}>
+          {expanded?'Show less':'Full review'}</button></>}</p>
       {report.decisions.map(d=>{
         const order=r.orders.find(o=>o.symbol===d.symbol);
         const check=r.checks.find(o=>o.symbol===d.symbol);
@@ -191,6 +199,14 @@ function Journal({data}:{data:Live}) {
     </div>
     <p>{dayLabel(r.session)} close · Orders for {dayLabel(r.day)} open. Select a stock to see the thesis and exit criteria.
       {data.reference.length>0 && ' ⁕ Outside the technical universe.'}</p>
+    {r.launch_correction && <details className="arena-correction">
+      <summary>First review corrected before the open</summary>
+      <p>Both submissions initially failed validation. The original Opus report passed after we raised the text and citation limits.
+        {r.launch_correction.astra_recovery
+          ? ' After a search format error, Astra was asked once more using the same inputs.'
+          : ' A search format error prevented us from saving Astra’s report. Astra stayed in cash.'}
+        {' '}The original records remain in the audit history.</p>
+    </details>}
     <div className="arena-grid">{managers.map(k=><ReviewNotes key={k+r.session} name={k} review={r} reference={data.reference}/>)}</div>
   </section>;
 }

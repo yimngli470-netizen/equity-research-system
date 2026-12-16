@@ -38,7 +38,7 @@ def registration(first):
     paths = [Path(__file__), Path(f.__file__), Path(f.eng.__file__), Path(f.cal.__file__),
              Path(f.model.__file__), api/"assessments/opus.py", api/"llm/client.py"]
     paths.extend(Path(__file__).with_name(name+".py") for name in
-                 ("arena_managers", "arena_market", "arena_book"))
+                 ("arena_managers", "arena_market", "arena_book", "arena_astra"))
     return dict(study="arena-013", first=first, models=MODELS, rules=book.RULES, passive=PASSIVE,
                 source={p.name: f.checksum(p) for p in paths},
                 universe="Open US exchange-listed equities", horizon="3–5 years",
@@ -77,7 +77,11 @@ def assessment(path, job, start, at):
 
 
 def plan(folder, start, job, state, listed, at, record):
-    report, count, usage = assessment(folder, job, start, at)
+    if "original_at" in start and job["author"] == "opus":
+        original = ROOT/"days"/start["day"]/"opus"
+        report, count, usage = assessment(original, job, {"at": start["original_at"]}, start["at"])
+    else:
+        report, count, usage = assessment(folder, job, start, at)
     session = start["session"]
     held = state["positions"]
     fresh = {d["symbol"] for d in report["decisions"] if d["symbol"] not in held and d["symbol"] in listed}
@@ -172,7 +176,83 @@ def tick(reg, head, states, memory, last):
     return "recorded"
 
 
-def replay(reg):
+# The launch reader predated the CLI web envelopes and had a text/citation ceiling
+# absent from the actual mandate. Only that precise protocol can be continued.
+LAUNCH = {"arena_managers.py": "506b0e8ec0842d63d3567e088a0ba3d3487e3821247842774fb21b2865c4c908",
+          "paper_arena.py": "90e0872058af1cd33269b58cc9f1d690c0e234d5bcd2c401703d517063324aa9"}
+
+
+def launch_protocol(current):
+    hashes = dict(current["source"])
+    del hashes["arena_astra.py"]
+    return dict(current, source={**hashes, **LAUNCH})
+
+
+def launch_amendment(original, start, head, states, jobs, listed, memory, current, command):
+    """An append-only, pre-open technical correction. The original sealed day is never edited."""
+    dest = ROOT / "launch-receipt"
+    record = command in ("repair-opus", "repair-both")
+    require(f.read(original/"opus-failure.json")["error"] == "Missing or excessive citations"
+            and f.read(original/"astra-failure.json")["error"] == "Rejected non-analyst event: tool_call"
+            and not any((original/"astra").glob("jobs/*/response.json"))
+            and all(not states[k]["pending"] for k in MODELS), "Not the launch transport failure")
+    if record:
+        require(not dest.exists() and len(list((ROOT/"days").iterdir())) == 1,
+                "The launch correction can be issued only once")
+        at, retry = f.now(), command == "repair-both"
+    else:
+        seal = f.read(dest/"seal.json")
+        require(seal == dict(previous=head, hashes=f.files(dest)), "Changed launch correction")
+        saved = f.model.load(dest/"start.json")
+        at, retry = saved["at"], saved["astra_recovery"]
+    deadline = bounds(start["session"])[1]
+    require(stamp(start["at"]) <= stamp(at) < deadline and type(retry) is bool, "Invalid correction time")
+    revised = dict(jobs, astra=dict(jobs["astra"], attempt=2))
+    note = dict(session=start["session"], day=start["day"], at=at, previous=head,
+                original_at=start["at"], protocol=current, astra_recovery=retry,
+                jobs={k:f.model.digest(j) for k,j in revised.items() if retry or k != "astra"})
+    if record:
+        require(deadline-stamp(at) >= timedelta(seconds=1300), "Insufficient pre-open time")
+        path = ROOT/"attempts"/"launch-receipt"
+        path.mkdir(parents=True, exist_ok=False)
+        f.model.publish(path/"start.json", note)
+        # Parse the exact first response. There is no code path to commission a second Opus opinion.
+        opus = plan(path/"opus", note, jobs["opus"], dict(states["opus"],pending=[]), listed, f.now(), True)
+        f.model.publish(path/"opus-accepted.json", dict(at=opus["at"], orders=opus["orders"]))
+        require(stamp(f.now()) < deadline, "Late launch correction")
+        results = {"opus":dict(status="accepted", at=opus["at"])}
+        if retry:
+            results["astra"] = attempt(path, note, revised["astra"], dict(states["astra"],pending=[]), listed)
+        else:
+            f.write_once(path/"astra-failure.json", f.read(original/"astra-failure.json"))
+            results["astra"] = dict(status="failed", at=at)
+        f.write_once(path/"outcomes.json", results)
+    else:
+        path = dest
+        require(note == saved, "Changed source or correction request")
+    outcomes = f.read(path/"outcomes.json")
+    require(outcomes["opus"]["status"] == "accepted" and (retry or outcomes["astra"]["status"] == "failed"),
+            "Wrong opening correction")
+    expected = resolve(path, note, states, revised, listed, outcomes, memory)
+    expected["launch_correction"] = dict(at=at, astra_recovery=retry)
+    if record:
+        f.write_once(path/"result.json", expected)
+        seal = dict(previous=head, hashes=f.files(path))
+        f.write_once(path/"seal.json", seal)
+        path.rename(dest)
+    else:
+        require(f.read(path/"result.json") == expected, "Corrected launch replay mismatch")
+    return f.digest(seal), expected["accounts"]
+
+
+
+def replay(reg, command="verify"):
+    current = registration(reg["first"])
+    legacy = reg != current
+    repairing = command in ("repair-opus", "repair-both")
+    require(reg == (launch_protocol(current) if legacy else current)
+            and (legacy or not repairing), "Changed Arena protocol")
+    require(not legacy or repairing or (ROOT/"launch-receipt").exists(), "Missing launch correction")
     require(not any((ROOT/"attempts").glob("*")), "Unsealed Arena attempt. Preserve for inspection.")
     head = f.digest(reg)
     states = {k: book.empty() for k in (*MODELS, *PASSIVE)}
@@ -192,7 +272,10 @@ def replay(reg):
         expected = resolve(path, inputs, marked, jobs, listed, f.read(path/"outcomes.json"), memory)
         require(expected == f.read(path/"result.json"), "Research or portfolio replay mismatch")
         head, states = f.digest(seal), expected["accounts"]
+        if legacy and not days:
+            head, states = launch_amendment(path, start, head, states, jobs, listed, memory, current, command)
         days.append(path.name)
+    require(not legacy or days, "Missing initial failed receipt")
     return head, states, memory, days
 
 
@@ -209,7 +292,8 @@ def run(command):
         first = session or f.eng.next_session((local-timedelta(days=1)).isoformat())
         f.write_once(manifest, registration(first))
     reg = f.read(manifest)
-    require(reg == registration(reg["first"]), "Changed Arena protocol. Stop before further research.")
+    if command in ("repair-opus", "repair-both"):
+        replay(reg, command)
     head, states, memory, days = replay(reg)
     status = "registered" if command == "register" else "verified"
     if command == "tick":
@@ -217,6 +301,9 @@ def run(command):
         if status == "recorded":
             head, states, _, days = replay(reg)
     last = days[-1] if days else None
+    source = ROOT/"days"/last if last else None
+    if last and len(days)==1 and (ROOT/"launch-receipt").exists():
+        source = ROOT/"launch-receipt"
     through = states["astra"]["last_session"]
     expected = f.sessions(reg["first"], last) if last else []
     snapshot = dict(head=head, verified=f.now(), days=days,
@@ -227,13 +314,13 @@ def run(command):
     return dict(status=status, first_close=reg["first"], next_open=last, head=head,
                 missed=snapshot["missed"], through=through,
                 accounts={k: dict(equity=f.eng.equity(v), pending=len(v["pending"])) for k,v in states.items()},
-                reviews={k: v["status"] for k,v in f.read(ROOT/"days"/last/"result.json")["managers"].items()}
+                reviews={k: v["status"] for k,v in f.read(source/"result.json")["managers"].items()}
                 if last else {})
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["preview", "register", "verify", "tick"])
+    parser.add_argument("command", choices=["preview", "register", "verify", "tick", "repair-opus", "repair-both"])
     command = parser.parse_args().command
     f.activate()
     if command == "preview":

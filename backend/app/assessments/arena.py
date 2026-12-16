@@ -40,8 +40,20 @@ def load_days(folder, reg):
         result = sealed(path, seal)
         check(reg["first"] <= result["session"] < day and result["day"] == day
               and set(result["managers"]) == set(MANAGERS) and set(result["accounts"]) == set(BOOKS))
-        records.append(result)
         head = digest(seal)
+        amendment = folder / "launch-receipt"
+        if not records and amendment.exists():
+            seal = read(amendment / "seal.json")
+            check(seal["previous"] == head and all(result["managers"][k]["status"] == "failed" for k in MANAGERS))
+            revised = sealed(amendment, seal)
+            note = revised["launch_correction"]
+            check(set(note) == {"at", "astra_recovery"} and type(note["astra_recovery"]) is bool
+                  and revised["managers"]["opus"]["status"] == "accepted"
+                  and all(revised[k] == result[k] for k in ("day", "session", "eligible"))
+                  and all(revised["accounts"][k] == result["accounts"][k] for k in ("spy","qqq"))
+                  and set(revised["managers"]) == set(MANAGERS) and set(revised["accounts"]) == set(BOOKS))
+            head, result = digest(seal), revised
+        records.append(result)
     check(head == verification["head"])
     return verification, records
 
@@ -145,7 +157,7 @@ def snapshot(root):
                 comparison.update(peers)
     except ERRORS:
         comparison = {}
-    reviews = [dict(day=r["day"], session=r["session"], managers={
+    reviews = [dict(day=r["day"], session=r["session"], launch_correction=r.get("launch_correction"), managers={
         k: {field: v[field] for field in ("status", "at", "report", "searches", "orders", "checks")}
         for k, v in r["managers"].items()}) for r in records]
     return dict(phase="running", eligible=end["eligible"], dates=dates, books=books, reviews=reviews,

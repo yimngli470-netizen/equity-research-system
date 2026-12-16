@@ -10,6 +10,7 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import paper_arena as arena
+import arena_astra
 from paper_arena import f, book, market
 from arena_managers import decode, question, unique_fields
 
@@ -69,7 +70,8 @@ class Arena(unittest.TestCase):
             dest = path/"jobs"/key
             dest.mkdir(parents=True)
             f.model.publish(dest/"request.json", job)
-            f.model.publish(dest/"response.json", dict(job_id=key, model=job["model"], run_id=job["run_id"],
+            f.model.publish(dest/"web-events.json", dict(job_id=key, searches=1, events_sha256="test"))
+            f.model.publish(dest/"response.json", dict(job_id=key, model=job["model"], run_id=job["run_id"], events_sha256="test",
                 auth="ChatGPT", started_at=at, received_at=at, reasoning="high", accepted_tool_calls=1,
                 web_calls=[dict(type="web_search")], answer=answer))
         else:
@@ -79,6 +81,67 @@ class Arena(unittest.TestCase):
             f.model.publish(path/"outcome.json", dict(job_id=key, at=at, response=dict(answer=answer,
                 actual_models=[job["model"]], auth="Claude subscription", effort="high",
                 web_calls=[dict(name="WebSearch")])))
+
+    def test_web_envelope(self):
+        start = [dict(type="thread.started"), dict(type="turn.started")]
+        end = [dict(type="item.completed", item=dict(type="agent_message", text="report")),
+               dict(type="turn.completed")]
+        wrapper = dict(type="tool_call", id="w", tool="exec")
+        opened = dict(type="item.started", item=wrapper)
+        closed = dict(type="item.completed", item=wrapper)
+        web = dict(type="item.completed", item=dict(type="web_search"))
+        def stream(*items):
+            return "\n".join(map(json.dumps, start+list(items)+end))
+        calls, wrappers = [], []
+        self.assertEqual(arena_astra.inspect_web(stream(opened,web,closed), calls, wrappers)[0], "report")
+        self.assertEqual((len(calls),len(wrappers)), (1,1))
+        for items in [(opened,web), (closed,web), (opened,closed),
+                      (dict(opened,item=dict(wrapper, tool="shell")),web),
+                      (opened,dict(closed,item=dict(type="command_execution")),web,closed)]:
+            with self.assertRaises(ValueError):
+                arena_astra.inspect_web(stream(*items), [], [])
+
+    def launch(self, retry):
+        reg = arena.launch_protocol(arena.registration(SESSIONS[0]))
+        (self.root/"manifest.json").write_text(json.dumps(reg))
+        def reject(path, job):
+            if job["author"] == "astra":
+                raise ValueError("Rejected non-analyst event: tool_call")
+            self.offer(path, job)
+            raise ValueError("Missing or excessive citations")
+        self.analyst.side_effect = reject
+        states = {k:book.empty() for k in (*arena.MODELS, *arena.PASSIVE)}
+        self.assertEqual(arena.tick(reg, f.digest(reg), states, {}, None), "recorded")
+        first = self.root/"days"/SESSIONS[1]
+        original = f.files(first)
+        self.analyst.reset_mock()
+        self.analyst.side_effect = self.offer
+        with self.assertRaisesRegex(ValueError,"Missing launch correction"):
+            arena.run("tick")
+        outcome = arena.run("repair-both" if retry else "repair-opus")
+        self.assertEqual(outcome["reviews"],dict(astra="accepted" if retry else "failed", opus="accepted"))
+        self.assertEqual(arena.run("verify"),outcome)
+        self.assertEqual(f.files(first),original)
+        self.assertEqual(f.read(self.root/"launch-receipt"/"seal.json")["previous"],
+                         f.digest(f.read(first/"seal.json")))
+        with self.assertRaisesRegex(ValueError, "only once"):
+            arena.run("repair-both")
+        self.assertEqual(self.analyst.call_count, int(retry))
+        if retry:
+            self.assertEqual(self.analyst.call_args.args[1]["author"], "astra")
+        self.set_day(1)
+        self.rows["opus"] = report(decision("OTHER",None))
+        self.assertEqual(arena.run("tick")["accounts"]["opus"]["equity"],99996.5)
+        self.assertEqual(arena.run("verify")["reviews"]["opus"],"accepted")
+        (self.root/"launch-receipt"/"result.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError,"Changed launch"):
+            arena.run("verify")
+
+    def test_launch_recheck(self):
+        self.launch(False)
+
+    def test_launch_recovery(self):
+        self.launch(True)
 
     def test_calendar_and_registration(self):
         self.assertIsNone(arena.review_session("2026-12-15T15:00:00Z"))

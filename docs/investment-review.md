@@ -524,3 +524,64 @@ a new breach. Keep the saved evaluation, show the starting observation separatel
 and test again on subsequent reporting periods. Manual signals retain their
 existing status. The optional company research page can display the reason a
 target was withheld using the patch in `docs/valuation-notice-optional-pages.patch`.
+
+## Independent paper portfolios · 013
+
+[Track Record → Arena](http://localhost:3000/track-record#arena) follows two
+independent, long-only paper managers. The starting reference is the December 15,
+2026 close. Each has $100,000 in simulated cash and a three-to-five-year objective
+of beating SPY. The managers can research listed US equities beyond the covered
+companies. A daily review can leave the entire book unchanged.
+
+| Decision | How the Arena handles it |
+| --- | --- |
+| Research | Astra and Opus receive the same mandate, SPY and QQQ closing prices, their own account, original holding theses, recent activity and previous report. They use separate subscription sessions with public web research. Neither receives house signals, a shortlist or the other manager's work. |
+| Eligibility | Check new tickers against the [Nasdaq Trader directory](https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs) and a regular US equity bar in USD. Common stocks, REITs and exchange-listed ADRs can qualify. Unsupported listings and unverified prices are recorded without an order. |
+| Allocation | Up to 12 positions. New targets are capped at 15% each. Hold preserves shares even when a market move has raised a weight. A target can add or trim. A zero-weight sale exits. No short sales, leverage or derivatives. |
+| Fill | Size whole shares from the prior close. Apply the next regular opening price with 5 bp of adverse slippage per side and $0.005 per share, minimum $1 per fill. Process sales first, then buys in priority order subject to available cash. |
+| Accounting | Mark after the next close using public Yahoo Finance daily bars. Apply splits, credit dividends on the ex-date and leave cash uninvested. Exact fills, fees, rejections, evidence links and thesis changes are available in the journal and activity history. |
+
+The Arena buys SPY and QQQ once under the same cash and fill conventions.
+The existing 010 SPY control has a different exposure limit. The comparison
+rebases the verified 010, 011 and 012 accounts to the first Arena close,
+retaining positions and excluding gains and losses before that close. The
+comparison ends at the latest common close. The evening Arena view can be one
+session ahead of the morning studies. Before two common marks there is no rank.
+
+Read net return differences in percentage points alongside peak-to-close drawdown,
+average exposure, turnover and fill count. Compare house entries (012) with both
+independent managers to evaluate the realized entry strategy. The house's
+long-horizon valuation and forecast accuracy remain in their own panels. Universe,
+time horizon, review time and risk limits differ, so these results cannot isolate
+model skill. The journal flags picks outside the technical stock list.
+
+### Running 013 on this Mac
+
+The local weekday task runs at 17:30 Pacific after the US close. Keep the Mac
+awake with Codex, Docker Compose and both subscriptions available. The runner
+uses the existing adjacent `stock-knowledge-pipeline` scripts for the market
+calendar and pure accounting functions. It skips closures and enforces the next
+opening deadline. Maintain the [exchange calendar](https://www.nyse.com/trade/hours-calendars)
+before 2029. The runner has no brokerage connection or paid API fallback.
+
+```sh
+/usr/bin/caffeinate -is -t 1800 /opt/homebrew/bin/python3 -B scripts/paper_arena.py tick
+/opt/homebrew/bin/python3 -B scripts/paper_arena.py verify
+```
+
+Register once on a fresh installation only. `preview` is read-only. `verify`
+replays the local evidence without contacting models or data providers and
+publishes a derived dashboard. Compare its chain head with
+`/api/track-record/arena`. Receipts stay in the ignored
+`backend/config/research/paper/arena-013` directory. A late wakeup can mark
+missed sessions and previously submitted orders. It cannot backdate research.
+If a review fails the account keeps its positions. Preserve any interrupted
+attempt, changed price, unsupported corporate action or source mismatch for
+inspection. Do not reset or edit the ledger to resume a run.
+
+The initial reader rejected the new Astra search envelope and the length of
+Opus's original submission. A one-time, pre-open correction record extends
+the original receipt chain. It retains the failed attempts and records whether
+a replacement Astra request was made. Opus uses the exact first report. The
+correction requires the original source hashes and failure conditions. Ordinary
+daily runs cannot use this exception or request a second opinion.
