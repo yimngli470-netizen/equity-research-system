@@ -1,0 +1,56 @@
+.arena {line-height:1.58; font-variant-numeric:tabular-nums}
+.arena-heading, .arena header, .arena-line, .arena-action, .arena-book dl>div, .arena-value {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:5px 14px
+}
+.arena .arena-heading {margin:24px 0 6px}
+.arena .arena-heading h2 {margin:0}
+.arena .arena-title {margin-top:0; justify-content:flex-start}
+.arena-title span {font-size:11px; color:var(--color-pos-fg); background:var(--color-pos-bg); padding:3px 9px; border-radius:5px; font-weight:550}
+.arena p, .arena-line, .arena-book dl {color:var(--color-ink-2); font-size:var(--text-body,13px); margin:8px 0 13px}
+.arena p {max-width:105ch; overflow-wrap:anywhere}
+.arena-grid {display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:start}
+.arena-grid article, .arena-curves {padding:18px 21px; background:var(--color-surface); border:1px solid var(--color-rule); border-radius:11px; min-width:0}
+.arena-grid h3 {font-size:15px; font-weight:650; letter-spacing:-.15px}
+.arena-grid details,.arena-method {border-top:1px solid var(--color-rule); margin-top:12px; padding-top:10px}
+.arena-grid details details {margin:0; padding:9px 0; border-color:var(--color-rule-soft)}
+.arena-grid p strong {color:var(--color-ink); font-weight:580}
+.arena-value {align-items:baseline; justify-content:flex-start; margin-top:11px; gap:10px}
+.arena-value strong {font-size:clamp(22px,2.5vw,30px); font-weight:600; line-height:1.3; letter-spacing:-.8px}
+.arena-line {justify-content:flex-start; gap:4px 16px; font-size:12px}
+.arena-line span {white-space:nowrap}
+.arena-action {padding-top:12px; border-top:1px solid var(--color-rule-soft); font-weight:560}
+.arena-chips {display:flex; flex-wrap:wrap; gap:5px 7px; margin:9px 0 14px}
+.arena-chips li {padding:3px 8px; border-radius:4px; background:var(--color-surface-2); font:500 12px/1.55 var(--font-mono)}
+.arena-book dl>div {margin-bottom:4px}
+.arena-book dd {color:var(--color-ink)}
+.arena select {background:var(--color-surface); border:1px solid var(--color-rule); padding:6px 9px; border-radius:6px; font-size:12px}
+.arena-notes>p {font-size:var(--text-reading,14px); color:var(--color-ink); margin:10px 0 16px; white-space:pre-line}
+.arena-notes summary {overflow-wrap:anywhere}
+.arena-notes summary span {display:inline-block; text-transform:capitalize; margin-left:12px; font-weight:450}
+.arena-notes summary small {float:right; padding-left:6px}
+.arena-notes sup {font-size:12px; margin-left:3px; color:var(--color-ink-2)}
+.arena-notes ol {padding:8px 0 0 21px; list-style:decimal}
+.arena-notes li {font-size:12px; margin-bottom:5px; overflow-wrap:anywhere; color:var(--color-ink-2)}
+.arena a {text-decoration:underline; text-underline-offset:3px}
+.arena-time {display:block; margin-top:14px}
+.arena-method {margin-top:19px; padding:14px 0}
+.arena-curves {margin:10px 0; padding:9px 18px}
+.arena-plot {display:grid; grid-template-columns:64px minmax(0,1fr); gap:8px}
+.arena-plot>div {display:flex; flex-direction:column; justify-content:space-between; font-size:11px; color:var(--color-ink-2); text-align:right}
+.arena-plot svg {width:100%; height:180px; cursor:crosshair}
+.arena-curves input {width:calc(100% - 72px); margin:5px 0 5px 72px; height:3px; accent-color:var(--color-ink-2); cursor:ew-resize}
+.arena-table tr>*:not(:first-child) {text-align:right}
+.arena-table tr>*:first-child {position:sticky; left:0; background:var(--color-surface); box-shadow:1px 0 var(--color-rule-soft)}
+.arena-table thead tr>th:first-child {background:var(--color-surface-2)}
+.arena-table button[aria-pressed=false] i {background:transparent!important; border:1px solid var(--color-ink-3)}
+.arena-table button[aria-pressed=false] {color:var(--color-ink-2)}
+@media(max-width:730px){
+  .arena-grid {grid-template-columns:minmax(0,1fr); gap:10px}
+  .arena-grid article,.arena-curves {padding:14px}
+  .arena-plot svg {height:130px}
+  .arena .arena-heading {gap:6px 10px}
+  .arena-table tr>*:first-child {white-space:normal; min-width:106px; max-width:120px}
+  .arena .perf-range {margin:4px 0}
+  .performance>nav:has(a[href*="#arena"]) {display:flex; flex-wrap:nowrap; overflow-x:auto; gap:18px; scrollbar-width:thin}
+  .performance>nav:has(a[href*="#arena"]) a {flex:none}
+}

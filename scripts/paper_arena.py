@@ -1,0 +1,256 @@
+"""Paper Arena 013. One after-close review per manager, prospective simulation only."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
+import fcntl
+import json
+import os
+from pathlib import Path
+import tempfile
+
+import arena_book as book
+import arena_market as market
+from arena_market import f, require, PASSIVE
+from arena_managers import MODELS, decode, offer, question, receipt
+
+ROOT = f.ROOT / "arena-013"
+stamp = f.eng.stamp
+
+
+def bounds(session):
+    times = f.cal.session_times(session)
+    day = f.eng.next_session(session)
+    return stamp(times["decision_time_utc"]), stamp(f.cal.session_times(day)["market_open_utc"])
+
+
+def review_session(now):
+    local = stamp(now).astimezone(f.NY)
+    # The evening window extends until 05:00 Eastern if a host wakes late.
+    session = (local - timedelta(hours=5)).date()
+    day = session.isoformat()
+    if f.sessions(day, (session+timedelta(days=1)).isoformat()) and bounds(day)[0] <= stamp(now) < bounds(day)[1]:
+        return day
+    return None
+
+
+def registration(first):
+    api = f.APP/"backend/app"
+    paths = [Path(__file__), Path(f.__file__), Path(f.eng.__file__), Path(f.cal.__file__),
+             Path(f.model.__file__), api/"assessments/opus.py", api/"llm/client.py"]
+    paths.extend(Path(__file__).with_name(name+".py") for name in
+                 ("arena_managers", "arena_market", "arena_book"))
+    return dict(study="arena-013", first=first, models=MODELS, rules=book.RULES, passive=PASSIVE,
+                source={p.name: f.checksum(p) for p in paths},
+                universe="Open US exchange-listed equities", horizon="3–5 years",
+                outcome="Change in marked equity after costs versus SPY and QQQ from the same start")
+
+
+def mark(path, states, session, record):
+    first = states["astra"]["last_session"] or session
+    days = f.sessions(first, f.eng.next_session(session))
+    symbols = set(PASSIVE.values())
+    for state in states.values():
+        symbols.update(state["positions"])
+        symbols.update(o["symbol"] for o in state["pending"])
+    quotes = market.prices(path/"prices", symbols, days, record)
+    books = {k: book.advance(s, quotes, days) for k, s in states.items()}
+    return books, {s: quotes[s][session]["close"] for s in PASSIVE.values()}
+
+
+def prepare(session, at, head, states, memory, benchmarks, directory):
+    earliest, deadline = bounds(session)
+    require(earliest <= stamp(at) < deadline and review_session(at) == session, "Invalid review time")
+    day = f.eng.next_session(session)
+    public = dict(session=session, as_of=at, reference_closes=benchmarks)
+    jobs = {k: question(k, day, public, states[k], book.RULES, memory.get(k)) for k in MODELS}
+    for key, s in PASSIVE.items():
+        book.benchmark(states[key], s, benchmarks[s], at)
+    start = dict(day=day, session=session, at=at, previous=head, directory=f.digest(directory),
+                 jobs={k: f.model.digest(v) for k,v in jobs.items()},
+                 passive={k: states[k]["pending"] for k in PASSIVE})
+    return start, jobs
+
+
+def assessment(path, job, start, at):
+    response = receipt(path, job, start["at"], at)
+    return decode(response["answer"], job), len(response["web_calls"]), response.get("usage")
+
+
+def plan(folder, start, job, state, listed, at, record):
+    report, count, usage = assessment(folder, job, start, at)
+    session = start["session"]
+    held = state["positions"]
+    fresh = {d["symbol"] for d in report["decisions"] if d["symbol"] not in held and d["symbol"] in listed}
+    evidence = market.prices(folder / "candidates", fresh, [session], record, optional=True)
+    marks = {s: data[session]["close"] for s, data in evidence.items() if data}
+    marks.update({s: p["last_close"] for s,p in held.items()})
+    if record:
+        at = f.now()
+    for symbol in fresh:
+        observed = f.read(folder/"candidates"/(symbol + ".json"))["at"]
+        require(stamp(start["at"]) <= stamp(observed) <= stamp(at), "Candidate quote outside window")
+    checks = book.propose(state, report, marks, at)
+    return dict(status="accepted", at=at, report=report, searches=count, usage=usage, checks=checks,
+                orders=state["pending"])
+
+
+def attempt(path, start, job, state, listed):
+    name = job["author"]
+    folder = path / name
+    deadline = bounds(start["session"])[1]
+    if deadline - stamp(f.now()) < timedelta(seconds=1300):
+        return dict(status="insufficient_time", at=start["at"])
+    try:
+        offer(folder, job)
+        result = plan(folder, start, job, state, listed, f.now(), True)
+        require(stamp(f.now()) < deadline - timedelta(seconds=5), "Late submission")
+    except Exception as exc:
+        f.write_once(path / (name + "-failure.json"), dict(at=f.now(), error=str(exc)[:500]))
+        return dict(status="failed", at=start["at"])
+    f.model.publish(path / (name + "-accepted.json"), dict(at=result["at"], orders=result["orders"]))
+    require(stamp(f.now()) < deadline, "Commit crossed market open. Preserve for review.")
+    return dict(status="accepted", at=result["at"])
+
+
+def resolve(path, start, states, jobs, listed, outcomes, memory):
+    require(set(outcomes) == set(MODELS), "Missing outcome")
+    records = {}
+    for name, job in jobs.items():
+        status, at = outcomes[name]["status"], outcomes[name]["at"]
+        accepted = path / (name + "-accepted.json")
+        failed = path / (name + "-failure.json")
+        require(stamp(start["at"]) <= stamp(at) < bounds(start["session"])[1], "Invalid decision time")
+        if status == "accepted":
+            require(not failed.exists(), "Conflicting receipts")
+            r = plan(path/name, start, job, states[name], listed, at, False)
+            require(f.model.load(accepted) == dict(at=at, orders=r["orders"]), "Changed intent")
+            memory[name] = dict(session=start["session"], **r["report"], checks=r["checks"])
+            records[name] = r
+        else:
+            require(status in ("failed", "insufficient_time") and not accepted.exists()
+                    and (status == "failed") == failed.exists() and at == start["at"], "Invalid fallback")
+            records[name] = dict(status=status, at=at, report=None, searches=0, usage=None, checks=[], orders=[])
+    return dict(day=start["day"], session=start["session"], eligible=len(listed), accounts=states, managers=records)
+
+
+def tick(reg, head, states, memory, last):
+    session = review_session(f.now())
+    if not session or session < reg["first"]:
+        return "outside_window"
+    if last and session <= last:
+        return "already_recorded"
+    day = f.eng.next_session(session)
+    path = ROOT / "attempts" / day
+    path.mkdir(parents=True, exist_ok=False)
+    try:
+        directory = market.fetch(market.DIRECTORY)
+        f.write_once(path/"listings.json", directory)
+        marked, benchmarks = mark(path, states, session, True)
+        at = f.now()
+        listed = market.listings(directory, session, at)
+        start, jobs = prepare(session, at, head, marked, memory, benchmarks, directory)
+    except Exception as exc:
+        # A data gap before research produces no decision. Retain the evidence separately.
+        f.write_once(path/"gap.json", dict(at=f.now(), error=str(exc)[:350]))
+        dest = ROOT/"gaps"/(day + "-" + f.digest(f.files(path))[:12])
+        dest.parent.mkdir(exist_ok=True)
+        path.rename(dest)
+        raise
+    f.model.publish(path/"start.json", start)
+    require(stamp(f.now()) < bounds(session)[1], "Late opening instruction")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = {k: pool.submit(attempt, path, start, job, dict(marked[k], pending=[]), listed)
+                   for k, job in jobs.items()}
+        outcomes = {k: v.result() for k, v in futures.items()}
+    f.write_once(path/"outcomes.json", outcomes)
+    result = resolve(path, start, marked, jobs, listed, outcomes, memory)
+    f.write_once(path/"result.json", result)
+    f.write_once(path/"seal.json", dict(previous=head, hashes=f.files(path)))
+    dest = ROOT/"days"/day
+    dest.parent.mkdir(exist_ok=True)
+    path.rename(dest)
+    return "recorded"
+
+
+def replay(reg):
+    require(not any((ROOT/"attempts").glob("*")), "Unsealed Arena attempt. Preserve for inspection.")
+    head = f.digest(reg)
+    states = {k: book.empty() for k in (*MODELS, *PASSIVE)}
+    memory, days = {}, []
+    for path in sorted((ROOT/"days").glob("*")):
+        seal = f.read(path / "seal.json")
+        require(seal == dict(previous=head, hashes=f.files(path)), "Changed Arena seal " + path.name)
+        start = f.model.load(path/"start.json")
+        session = start["session"]
+        require(session >= reg["first"] and f.eng.next_session(session) == path.name
+                and (not days or session > states["astra"]["last_session"]), "Review sequence mismatch")
+        marked, benchmarks = mark(path, states, session, False)
+        directory = f.read(path/"listings.json")
+        listed = market.listings(directory, session, start["at"])
+        inputs, jobs = prepare(session, start["at"], head, marked, memory, benchmarks, directory)
+        require(start == inputs, "Changed decision inputs")
+        expected = resolve(path, inputs, marked, jobs, listed, f.read(path/"outcomes.json"), memory)
+        require(expected == f.read(path/"result.json"), "Research or portfolio replay mismatch")
+        head, states = f.digest(seal), expected["accounts"]
+        days.append(path.name)
+    return head, states, memory, days
+
+
+def run(command):
+    manifest = ROOT / "manifest.json"
+    session = review_session(f.now())
+    if command == "preview":
+        return dict(status="preview", registered=manifest.exists(), models=MODELS,
+                    eligible_close=session, rules=book.RULES, benchmarks=PASSIVE)
+    if command == "register":
+        require(not manifest.exists() and not (ROOT/"days").exists()
+                and not (ROOT/"attempts").exists(), "Existing registration or receipts")
+        local = stamp(f.now()).astimezone(f.NY).date()
+        first = session or f.eng.next_session((local-timedelta(days=1)).isoformat())
+        f.write_once(manifest, registration(first))
+    reg = f.read(manifest)
+    require(reg == registration(reg["first"]), "Changed Arena protocol. Stop before further research.")
+    head, states, memory, days = replay(reg)
+    status = "registered" if command == "register" else "verified"
+    if command == "tick":
+        status = tick(reg, head, states, memory, states["astra"]["last_session"])
+        if status == "recorded":
+            head, states, _, days = replay(reg)
+    last = days[-1] if days else None
+    through = states["astra"]["last_session"]
+    expected = f.sessions(reg["first"], last) if last else []
+    snapshot = dict(head=head, verified=f.now(), days=days,
+                    missed=[d for d in expected if f.eng.next_session(d) not in days])
+    with tempfile.NamedTemporaryFile("w", dir=ROOT, delete=False) as fp:
+        json.dump(snapshot, fp, allow_nan=False)
+    os.replace(fp.name, ROOT/"dashboard.json")
+    return dict(status=status, first_close=reg["first"], next_open=last, head=head,
+                missed=snapshot["missed"], through=through,
+                accounts={k: dict(equity=f.eng.equity(v), pending=len(v["pending"])) for k,v in states.items()},
+                reviews={k: v["status"] for k,v in f.read(ROOT/"days"/last/"result.json")["managers"].items()}
+                if last else {})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["preview", "register", "verify", "tick"])
+    command = parser.parse_args().command
+    f.activate()
+    if command == "preview":
+        print(json.dumps(run(command)))
+        return
+    if command == "register":
+        ROOT.mkdir(exist_ok=True, mode=0o700)
+    if not ROOT.is_dir():
+        raise SystemExit("Inactive arena. No registration found.")
+    with (ROOT / "writer.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("in_progress")
+            return
+        print(json.dumps(run(command)))
+
+
+if __name__ == "__main__":
+    main()

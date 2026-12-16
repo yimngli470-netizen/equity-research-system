@@ -183,3 +183,10 @@ def method_study():
 def entry_portfolios():
     from app.assessments.technical_studies import companion
     return companion("entries", paper_ledger())
+
+
+@router.get("/arena")
+def paper_arena():
+    """Display only. Model invocation and account writes belong to the host runner."""
+    from app.assessments.arena import view
+    return view()

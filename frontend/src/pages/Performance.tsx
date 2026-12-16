@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import Markdown from '../components/primitives/Markdown';
 import type { HouseView } from '../api/client';
 import './performance.css';
+import Arena, { type ArenaData } from './Arena';
 
 const desks = {house: 'House', opus: 'Independent Opus', astra: 'Independent Astra'};
 type Desk = keyof typeof desks;
@@ -380,9 +381,15 @@ function Disagreements() {
   </div>;
 }
 
+function ArenaTab() {
+  const {data, error} = useLive<ArenaData>('arena');
+  if (error || !data) return <p role="status">{error || 'Loading paper accounts…'}</p>;
+  return <Arena data={data}/>;
+}
+
 const resultTabs = [
   ['', 'Fundamentals'], ['#disagreements', 'Material disagreements'],
-  ['#technical', 'Technical'], ['#forecasts', 'Theses & forecasts'],
+  ['#technical', 'Technical'], ['#arena', 'Arena'], ['#forecasts', 'Theses & forecasts'],
 ];
 
 export default function Performance({archive}:{archive:ReactNode}){
@@ -393,6 +400,6 @@ export default function Performance({archive}:{archive:ReactNode}){
     <nav aria-label="Results">{resultTabs.map(([key, title]) =>
       <Link key={title} to={{hash:key, search}} aria-current={tab === key ? 'page' : undefined}>{title}</Link>)}</nav>
     {tab === '#disagreements' ? <Disagreements/> : tab === '#technical' ? <Technical/> :
-      tab === '#forecasts' ? archive : <Fundamentals/>}
+      tab === '#arena' ? <ArenaTab/> : tab === '#forecasts' ? archive : <Fundamentals/>}
   </section>;
 }

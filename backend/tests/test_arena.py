@@ -1,0 +1,113 @@
+"""Read-only Arena projections. No DB, market feed, or external inference."""
+from copy import deepcopy
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from app.assessments import arena
+
+
+def store(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value))
+
+
+def seal(path, previous, value):
+    store(path/"result.json", value)
+    sha = hashlib.sha256((path/"result.json").read_bytes()).hexdigest()
+    entry = dict(previous=previous, hashes={"result.json":sha})
+    store(path/"seal.json", entry)
+    return arena.digest(entry)
+
+
+def account(dates, equity):
+    return dict(cash=equity[-1], last_session=dates[-1], positions={}, events=[], pending=[],
+                slippage=0., fees=0., realized_pnl=0., dividends=0., trades=[],
+                history=[dict(session=d,equity=v,cash=v,gross_fraction=0.) for d,v in zip(dates,equity)])
+
+
+class ArenaView(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.folder = self.root/"arena-013"
+        self.reg = dict(first="2026-12-15", models=dict(astra="a",opus="o"), rules=dict(initial_cash=100000),
+                        study="arena-013")
+        self.days = ["2026-12-15","2026-12-16","2026-12-17","2026-12-18"]
+        self.at = dict(status="failed", at="2026-12-15T23:00:00Z", report=None, searches=0,
+                       orders=[], checks=[], usage={"private":True})
+        self.head = arena.digest(self.reg)
+        self.recorded = []
+        root = patch.object(arena, "ROOT", self.root)
+        root.start()
+        self.addCleanup(root.stop)
+
+    def publish(self, n):
+        store(self.folder/"manifest.json", self.reg)
+        while len(self.recorded)<n:
+            i = len(self.recorded)+1
+            day = self.days[i]
+            result = dict(day=day, session=self.days[i-1], eligible=5000,
+                          accounts={k:account(self.days[:i],[100000,105000,90000][:i]) for k in arena.BOOKS},
+                          managers={k:self.at for k in arena.MANAGERS})
+            self.head = seal(self.folder/"days"/day,self.head,result)
+            self.recorded.append(day)
+        store(self.folder/"dashboard.json",dict(head=self.head, verified="today",days=self.recorded,missed=[]))
+        return arena.view()
+
+    def test_absent_registered_pending_and_private(self):
+        self.assertEqual(arena.view()["phase"],"inactive")
+        self.assertFalse(self.folder.exists())
+        self.assertEqual(self.publish(0)["phase"],"waiting")
+        result = self.publish(1)
+        self.assertEqual(result["phase"],"running")
+        self.assertIsNone(result["books"]["astra"]["returns"])
+        self.assertNotIn("private",json.dumps(result))
+        self.assertEqual(result["comparison"],{})
+
+    def test_unchanged_history_and_broken_receipt(self):
+        result = self.publish(3)
+        self.assertAlmostEqual(result["books"]["opus"]["drawdown"],1-90000/105000)
+        self.assertEqual(result, arena.view())
+        (self.folder/"days"/self.days[1]/"result.json").write_text("{}")
+        self.assertEqual(arena.view(), {"phase":"unavailable"})
+
+    def test_rebase_and_common_window(self):
+        self.publish(3)
+        control = self.root/"forward-010"
+        store(control/"manifest.json", dict(rules=dict(universe={"AAPL":"XLK"})))
+        days = ["2026-12-14"] + self.days[:2]
+        state = account(days,[100000,90000,99000])
+        seal(control/"days"/self.days[2],"parent",dict(accounts={"ai":state,"spy":state}))
+        book = dict(equity=99000,curve=[[r["session"],r["equity"]] for r in state["history"]],
+                    fees=0.,modeled_slippage=0.,pending=[],trades=[],closed_trades=0,
+                    holdings=[],max_drawdown=.1,mean_close_exposure=0.)
+        paper = dict(verified="today",through=days[-1],reviews=[dict(review=self.days[2])],
+                     forward={"ai":book,"spy":book})
+        store(self.root/"dashboard.json",paper)
+        results = arena.view()
+        self.assertEqual(results["common"],self.days[:2])
+        peers = results["comparison"]
+        self.assertNotIn("house",peers)
+        self.assertAlmostEqual(peers["technical"]["returns"],.10)
+        self.assertEqual(peers["technical"]["drawdown"],0.)
+        self.assertAlmostEqual(peers["astra"]["returns"],.05)
+        self.assertAlmostEqual(results["books"]["astra"]["returns"],-.1)
+        paper["forward"]["ai"]["equity"]=1
+        store(self.root/"dashboard.json",paper)
+        self.assertEqual(arena.view()["comparison"],{})
+        self.assertEqual(arena.view()["phase"],"running")
+
+    def test_required_marks_and_anchor_costs(self):
+        dates = self.days[:3]
+        state = account(dates,[100000,101000,103000])
+        state["events"] = [dict(kind="buy_fill",session=d,quantity=10,price=100.) for d in dates]
+        self.assertEqual(arena.measure(state,dates)["fills"],2)
+        broken = deepcopy(state)
+        del broken["history"][1]
+        with self.assertRaises(ValueError):
+            arena.measure(broken,dates)
