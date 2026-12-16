@@ -291,6 +291,17 @@ worker using `python3 scripts/install_astra_worker.py` when its queue is idle. M
 `ALPHABET_ASTRA_QUEUE` to the container path of that mount. The historical variable
 name also applies to company-wide research. Keep credentials and raw receipts local.
 
+The installer stages the host, web validator and LaunchAgent entry point together.
+Only independent research accepts the client's paired `exec` and `wait` events around
+web searches. A search can start in one call and finish in a later wait. Only
+completed searches count. The worker rejects unrelated tools and unfinished
+calls. Wrapped requests leave a local `web-events.json` receipt with the event
+stream hash and validation status. The filings and technical paper runners keep
+their strict tool-free policy. Installing a worker never replays earlier jobs.
+
+Run the worker regression tests offline with
+`python3 scripts/test_astra_research_worker.py`.
+
 For an audit in pairs, supply the portfolio symbols in order on the first line and
 save the printed ID and symbol order privately before starting the coordinator.
 
