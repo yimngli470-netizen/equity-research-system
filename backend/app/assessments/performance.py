@@ -236,7 +236,8 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all", *, an
                 r.body.get("report_markdown")) if r.author == "house" else None}
             for r in reports.values()], (facts.get("prior_daily_close") or {}).get("price"), splits=splits)
         needs_review = distribution_review(reports)
-        if notices:
+        house = reports.get("house")
+        if notices or (house and house.body.get("method_disagreement")):
             if annual:
                 splits.pop(36, None)
             reviews[run.id] = run.ticker, reports, splits, needs_review
@@ -325,8 +326,14 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all", *, an
             if not r.get("deferred") and ((side and move * side < -BAND) or (side == 0 and abs(move) > 0.30)):
                 r["tension"] = True
     from .investigation import investigations
-    visible = {r["key"] for r in rows if r.get("differences")}
+    visible = {r["key"] for r in rows}
     research = await investigations(db, {k:r for k,r in reviews.items() if k in visible})
+    # Recovered calculation details are display-only. Keep scoring and analyst
+    # comparisons tied to the original published gates, including failures.
+    for row in rows:
+        for result in research.get(row["key"], []):
+            if result.get("restored_notice"):
+                row["differences"].insert(0, result["restored_notice"])
     from .method_scores import score_methods
     return dict(rows=rows, investigations=research, method_scores=score_methods(rows,groups,bars,sessions),
                 summary=summarize(rows), months=months, as_of=sessions[-1] if sessions else None,

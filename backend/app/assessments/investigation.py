@@ -292,12 +292,37 @@ def house_gap(body, evidence, pt=None):
                 test=test or _short((body.get("assignment") or {}).get("driver")))
 
 
+def _verified_display_gap(body, evidence):
+    """Allow historical explanation only when the duplicate was the sole mismatch.
+
+    Never rewrite the recorded reconciliation, eligibility, verdict or method scores.
+    """
+    from app.reconciliation.audit import Audit
+    from app.reconciliation.valuation import pricing
+
+    value = evidence["valuation"]
+    method = value["method"]
+    packet = review_packet(method["scenario_packet"])
+    judge = evidence["judge"]
+    gap = body["method_disagreement"]
+    if (not gap.get("message") or not gap.get("check") or gap["check"] != packet.get("multiple_check")
+            or body != evidence["decision"] or value["scenarios"] != body["scenarios"]
+            or body["price_at"] != value["price_at"] or body["forecast_id"] != packet["forecast_id"]
+            or gap != method["disagreement"] or judge.get("reviewed_scenarios") != packet):
+        return False
+    audit = Audit()
+    pricing(audit,value,judge)
+    return not audit.findings and audit.measures.get("priced_cases") == 3
+
+
 async def investigations(db, runs):
     """Batch-load only vintages which have visible disagreements."""
     ids, keys = set(),set()
     for ticker,reports,_,_ in runs.values():
         h = reports.get("house")
-        if h and h.status == "published" and h.body.get("method_disagreement"):
+        if (h and h.status == "published" and h.body.get("method_disagreement")
+                and not any(f["level"] == "block" and f.get("code") != "method_review"
+                            for f in (h.body.get("reconciliation") or {}).get("findings", []))):
             ids.add(h.evidence_id)
             try:
                 keys.add((ticker, date.fromisoformat(h.body["valuation_day"])))
@@ -316,11 +341,16 @@ async def investigations(db, runs):
         if h and h.evidence_id in ids:
             try:
                 pt = prices.get((ticker,date.fromisoformat(h.body["valuation_day"])))
-                insight = house_gap(h.body,evidence.get(h.evidence_id,{}),pt)
+                sealed = evidence.get(h.evidence_id,{})
+                blocked = any(f["level"]=="block" for f in (h.body.get("reconciliation") or {}).get("findings",[]))
+                insight = house_gap(h.body,sealed,pt) if not blocked or _verified_display_gap(h.body,sealed) else None
             except (KeyError, TypeError, AttributeError, ValueError, ArithmeticError):
                 # Incomplete archives should leave the original notice visible.
                 insight = None
             if insight:
+                if blocked:
+                    insight["restored_notice"] = h.body["method_disagreement"]["message"]
+                    insight["lead"] = "Calculation rechecked. The original entry decision stays deferred. " + insight["lead"]
                 results.append(insight)
         for months, participants in splits.items():
             results.append(comparison(months,participants,distribution))

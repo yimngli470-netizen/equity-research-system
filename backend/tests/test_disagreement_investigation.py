@@ -116,7 +116,18 @@ def test_reconciliation_requires_exact_match_for_duplicated_sensitivity():
         return {f["code"] for f in audit.snapshot()["findings"]}
 
     assert not violations()
+    from app.assessments.investigation import _verified_display_gap
+    from copy import deepcopy
+    gap["message"] = display["message"] = "Base valuation gap"
+    packet["forecast_id"] = 6
+    body = dict(method_disagreement=display, scenarios=cases,price_at=120,forecast_id=6)
+    ev = dict(decision=deepcopy(body), valuation=dict(method=method,scenarios=cases,price_at=120),
+              judge=dict(reviewed_scenarios=deepcopy(packet)))
+    assert _verified_display_gap(body,ev)
+    assert not _verified_display_gap(dict(body,forecast_id=8),ev)
+    assert not _verified_display_gap(body,dict(ev,judge={}))
     display["check"]["eps"] = 11
+    assert not _verified_display_gap(body,ev)
     assert "method_review" in violations()
     display["check"]["eps"] = 10
     display["dcf"] = 99
