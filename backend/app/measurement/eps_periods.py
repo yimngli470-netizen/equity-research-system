@@ -44,7 +44,18 @@ _CHARGE = re.compile(r"excluded restructuring charges resulting from (?:its |the
                      r"Restructuring Plan from [^.]{0,85}?Non-GAAP net income", re.I)
 _ADD_BACK = re.compile(r"Restructuring charges \(\d+\) [1-9][\d,]* [—–-] [1-9][\d,]* [—–-] "
                        r"Adjustment for income taxes [^;]{0,100}?Non-GAAP net income", re.I)
-_TABLES = (_SIDE, _COMBINED, _QUARTER, _GUIDE, _EXTRA, _OUTLOOK, _CHARGE, _ADD_BACK)
+
+# A release may report profit per share in prose instead of an EPS table.
+# Bind both sets of numbers and the adjustment to the same two quarters.
+_QUARTERS = ("first", "second", "third", "fourth")
+_PROFIT = re.compile(
+    r"\b(first|second|third|fourth)[- ]quarter (\d{4}) profit per share was " + _D +
+    r", compared with \1[- ]quarter (\d{4}) profit per share of " + _D +
+    r"\. Adjusted profit per share in the \1 quarter of \2 was " + _D +
+    r", compared with \1[- ]quarter \4 adjusted profit per share of " + _D +
+    r"\. For the \1 quarter of \2 and \4, (?:adjusted operating profit margin and )?"
+    r"adjusted profit per share excluded (restructuring costs|restructuring charges)\.", re.I)
+_TABLES = (_PROFIT, _SIDE, _COMBINED, _QUARTER, _GUIDE, _EXTRA, _OUTLOOK, _CHARGE, _ADD_BACK)
 
 
 def spans(text):
@@ -186,6 +197,66 @@ def rounding_note(passages, facts):
                     f"at the same EPS of ${item[2]}. Check unrounded figures before relying on the difference.")
 
 
+def profit_comparison(line, facts):
+    """Prove an explicit quarter pair, a dated basis or a current GAAP bridge.
+
+    No figure in a different clause is certified by this EPS-only test.
+    """
+    row = _only(_PROFIT, facts)
+    if (not row or not facts.url or not facts.filed or re.search(
+            r"\b(?:qoq|quarter.over.quarter|sequential\w*|trailing|guidance|forecast|annual|FY\s*\d+|"
+            r"TTM|YTD|basic|constant.currency|declin\w*|decreas\w*|fell|loss|down|negative|"
+            r"EUR|GBP|CAD|AUD|CNY|JPY)\b|[€£¥]", line, re.I)):
+        return
+    try:
+        filed = datetime.strptime(facts.filed, "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        return
+    ordinal, year, reported, prior_year, previous, adjusted, prior, basis = row.groups()
+    q = _QUARTERS.index(ordinal.lower()) + 1
+    if int(year) != int(prior_year) + 1 or not int(year) <= filed.year <= int(year)+1:
+        return
+    a, b = Decimal(adjusted), Decimal(prior)
+    if not (a >= Decimal(reported) and b >= Decimal(previous)):
+        return
+    # Only an explicitly named single-period difference, with no other EPS
+    # amounts, rate or date qualifier, can be compared to the dollar add-back.
+    gap = re.search(r"(?<![-−\d])\$(\d+\.\d+) between GAAP and adjusted EPS\b", line, re.I)
+    if gap:
+        before, after = line[:gap.start()], line[gap.end():]
+        if (not re.search(r"\b(?:EPS|per share|prior|previous|annual|TTM|last quarter|forecast|"
+                          r"guidance|FY\s*\d+|Q[1-4]|20\d\d)\b", before, re.I)
+                and not re.search(r"[$%\d]|\b(?:EPS|per share|year|quarter|annual|prior|last)\b", after, re.I)
+                and re.fullmatch(r"(?:(?:, | — )(?:so|which|supporting) [\w ’'-]+)?\.?", after, re.I)
+                and Decimal(gap[1]) == a - Decimal(reported)):
+            return [row[0]]
+        return
+    pair = re.fullmatch(
+        r"(?:issuer[- ]reported )?adjusted (?:profit per share|EPS) (?:was |of )?" +
+        _D + r" in Q([1-4]) (\d{4}) (?:versus|vs\.?) " + _D + r" in Q\2 (\d{4})"
+        r"(?:, both excluding (restructuring costs|restructuring charges)(?: only)?)?"
+        r"(?:, so adjusted EPS growth is established on a consistent (?:current )?definition"
+        r"(?: and [a-z '-]+)?)?\.?", line, re.I)
+    if pair:
+        if re.search(r"\band .*\b(?:EPS|adjust|per share|basis|rose|increased|growth|year|costs|charges)\b", line, re.I):
+            return
+        if ((int(pair[2]), pair[3], pair[5]) == (q, year, prior_year) and _equal(pair.group(1, 4), (a, b))
+                and (not pair[6] or pair[6].lower() == basis.lower())
+                and (a > b or "growth" not in line.lower())):
+            return [row[0]]
+        return
+    # An exact publication date and a common adjustment establish comparability,
+    # never a quantitative claim from another period.
+    dated = re.fullmatch(
+        r"(?:[a-z ]{1,90}: )?the ([A-Z][a-z]+ \d{1,2}, \d{4}) release (?:does )?contains? "
+        r"a dated (?:issuer )?adjusted[- ]EPS comparison on a single consistent definition "
+        r"\(restructuring-only exclusion in both periods\), so adjusted EPS growth is established"
+        r"(?:, not unknown)?(?: [—–] [a-z ]+)?\.?", line, re.I)
+    if (dated and a > b and dated[1] in (filed.strftime("%b %d, %Y"), filed.strftime("%B %d, %Y"))
+            and not re.search(r"\b(?:no|denies|false|not true|no longer|instead|except|unless|however|but)\b", line, re.I)):
+        return [row[0]]
+
+
 def matched_passages(line, facts):
     """Return whole source passages for each metric. Reject unrecognized scopes."""
     if not facts.url or not facts.filed or re.search(
@@ -193,7 +264,7 @@ def matched_passages(line, facts):
         return
     if re.search(r"sequential", re.sub(r"(?:revenue|sales) \w+ sequentially and ", "", line, flags=re.I), re.I):
         return
-    for rule in (_guidance_pair, _calendar):
+    for rule in (_guidance_pair, _calendar, profit_comparison):
         result = rule(line, facts)
         if result:
             return result

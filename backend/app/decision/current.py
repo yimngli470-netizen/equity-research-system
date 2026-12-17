@@ -8,10 +8,56 @@ from app.decision.presentation import house_view
 
 def current_view(signal, leaning, reasoning, day, target):
     view = house_view(signal, leaning, reasoning)
+    if (view and view["review"] == "adjusted_eps" and view["entry"] == "Deferred"
+            and target and target.get("as_of") == str(day) and target.get("eps_evidence_recheck")
+            and (target.get("method") or {}).get("disagreement")):
+        return dict(view, review="method_disagreement")
     if view and view["entry"] == "Eligible":
         if (target or {}).get("as_of") != str(day) or entry_support(target) is not True:
             return dict(view, entry="Deferred", label="Needs review", review="valuation")
     return view
+
+
+async def _recheck_disclosed_eps(db, ticker, value):
+    """Live explanation only. An empty historical EPS extract cannot unlock an entry.
+
+    Require the same dated valuation and an identical supporting passage in the
+    contemporaneous disclosure and current release. Never change the sealed judge.
+    """
+    from app.ingestion.earnings_disclosures import house_disclosures
+    from app.measurement.adjusted_eps import IssuerEps, latest_issuer_eps
+    from app.measurement.eps_periods import profit_comparison
+    from app.models.analysis import AnalysisReport
+    from app.valuation_model.review import review_packet
+
+    packet = value["method"].get("scenario_packet")
+    if not packet:
+        return
+    judge = await db.scalar(select(AnalysisReport).where(
+        AnalysisReport.ticker == ticker, AnalysisReport.agent_type == "judge")
+        .order_by(AnalysisReport.run_date.desc(), AnalysisReport.id.desc()).limit(1))
+    if not judge or str(judge.run_date) != value.get("as_of"):
+        return
+    fp = judge.input_fingerprint or {}
+    report = judge.report or {}
+    claims = report.get("unsupported_adjusted_eps_claims")
+    if (not report.get("adjusted_eps_review_required") or not isinstance(claims, list) or not claims
+            or fp.get("adjusted_eps") != IssuerEps().marker()
+            or fp.get("scenario_packet") != review_packet(packet)
+            or fp.get("scenario_packet") != report.get("reviewed_scenarios")):
+        return
+    facts = await latest_issuer_eps(db, ticker)
+    if not facts.url or facts.url not in (fp.get("issuer_disclosures") or []):
+        return
+    exhibits = [" ".join(d["excerpt"].split()) for d in await house_disclosures(db, ticker, judge.run_date)
+                if d["source_url"] == facts.url and d["date"] == facts.filed]
+    if len(exhibits) != 1:
+        return
+    for claim in claims:
+        proof = isinstance(claim, str) and profit_comparison(claim, facts)
+        if not proof or proof[0] not in exhibits[0]:
+            return
+    return {"filed": facts.filed, "url": facts.url, "claims": len(claims)}
 
 
 async def latest_price_target(db: AsyncSession, ticker: str) -> dict | None:
@@ -31,6 +77,9 @@ async def latest_price_target(db: AsyncSession, ticker: str) -> dict | None:
         .where(Financial.ticker == ticker).order_by(Financial.period_end_date.desc()).limit(1))).scalar_one_or_none()
     from app.valuation_model.notice import matching_review, valuation_notice
     value = price_target_payload(pt, latest_financial_end=latest_end)
+    if value["method"].get("status") == "review_required" and value["method"].get("disagreement"):
+        if proof := await _recheck_disclosed_eps(db, ticker, value):
+            value["eps_evidence_recheck"] = proof
     if review := await matching_review(db, ticker, value):
         value["notice"] = valuation_notice(value["method"], review)
     if value.get("price_target") is None:

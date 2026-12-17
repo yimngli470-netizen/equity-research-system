@@ -55,7 +55,10 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
   const test = pt?.reference_check?.outlook;
   const gap = pt?.method?.disagreement;
   const hurdle = pt?.method?.reverse_dcf;
-  const reason = test?.historical ? pt?.notice?.reason : (view?.review && reasons[view.review])
+  const epsChecked = pt && 'eps_evidence_recheck' in pt && pt.eps_evidence_recheck && view?.review==='method_disagreement';
+  const reason = test?.historical ? pt?.notice?.reason
+    : epsChecked ? 'Adjusted earnings rechecked against the filing. The valuation methods still disagree.'
+    : (view?.review && reasons[view.review])
     || (pt?.method?.disagreement && reasons.method_disagreement) || pt?.notice?.reason;
   return <section className="research-brief" aria-label="Current research snapshot">
     <div className="brief-data">

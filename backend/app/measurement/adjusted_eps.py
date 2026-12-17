@@ -23,7 +23,7 @@ POLICY = (
     "EPS by inverting a rounded growth rate. A forward hypothesis must identify its basis."
 )
 _ADJUSTED = r"(?:non[-\s\u2010-\u2014]?GAAP|adjusted|non[- ]IFRS|underlying|normalized|core)"
-_PER_SHARE = r"(?:EPS|earnings per (?:diluted )?share|(?:net )?income per (?:diluted )?share)"
+_PER_SHARE = r"(?:EPS|(?:earnings|profit) per (?:diluted )?share|(?:net )?income per (?:diluted )?share)"
 EPS = re.compile(rf"\b(?:{_ADJUSTED}(?:\s+\w+){{0,3}}\s+{_PER_SHARE}\b|{_PER_SHARE}\s*\(\s*{_ADJUSTED}\s*\))", re.I)
 _BASIS = re.compile(rf"(?:{_ADJUSTED}.{{0,130}}?(?:no longer|now includ|recast|restate|redefin|updated to|changed|revis(?:e|ion))|(?:recast|restated|revised definition|comparab\w* basis).{{0,100}}?{_ADJUSTED})", re.I)
 _TABLE = re.compile(rf"(?:diluted\s+)?{_PER_SHARE}\s*[:(\[$€£¥\d]", re.I)
@@ -239,6 +239,12 @@ def _quote_supports_claim(text, quote, facts):
     if not facts.supports(quote):
         return False
     quote = " ".join(quote.split())
+    if re.search(r"\bprofit per share\b", quote, re.I):
+        # A quote can contain both correct amounts in the opposite order.
+        # A release with parallel GAAP/adjusted pairs needs dated row checks.
+        from .eps_periods import profit_comparison
+        proof = profit_comparison(text, facts)
+        return bool(proof and proof[0] in quote)
     # Any specific asserted historical dollar anchor has to appear in the source.
     # Prospective thresholds should be written as prospective, without an invented historical anchor.
     return any(_matches_claim(text, passage, table) and _period_matches_table(text, heading)

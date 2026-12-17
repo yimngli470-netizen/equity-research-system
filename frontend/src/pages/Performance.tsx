@@ -467,12 +467,27 @@ function Comparison({note, insight}:{note:string; insight?:Investigation}) {
   </div>;
 }
 
+function NewerHouse({report}:{report:Call}) {
+  const stamp=new Date(report.issued).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'America/New_York'});
+  return <Link className="perf-newer" to={'/stock/'+encodeURIComponent(report.ticker)+'?assessment='+encodeURIComponent(report.key)+'#assessment-history'}>
+    Newer house report · {report.day} at {stamp} ET · {report.deferred ? 'Needs review' : report.house_view?.label || clean(report.rating)}
+    {!report.deferred && report.target != null && <> · {price(report.target)} for {report.target_day}</>} ↗
+  </Link>;
+}
+
 function Disagreements() {
   const ticker = new URLSearchParams(useLocation().search).get('ticker')?.toUpperCase();
   const {data, error} = useLive<PerformanceData>('performance'+(ticker?'?ticker='+encodeURIComponent(ticker):''));
   const reviews = new Map<string, Call>();
+  const house = new Map<string, Call>(), latest = new Map<string, Call>();
   for (const row of data?.rows ?? []) {
-    if (!row.legacy && row.status==='published' && row.differences?.length && !reviews.has(row.key)) reviews.set(row.key, row);
+    if (row.legacy || row.status!=='published') continue;
+    if (row.author==='house') {
+      house.set(row.key,row);
+      const previous=latest.get(row.ticker);
+      if (!previous || Date.parse(row.issued)>Date.parse(previous.issued)) latest.set(row.ticker,row);
+    }
+    if (row.differences?.length && !reviews.has(row.key)) reviews.set(row.key, row);
   }
   return <div className="perf-disputes">
     <div className="perf-disputes-heading">
@@ -492,7 +507,14 @@ function Disagreements() {
         <div>{row.differences?.map(note => {
           const insight = data?.investigations?.[row.key]?.find(i=> i.analysts
             ? note.startsWith(i.title.split(' ')[0]+' disagreement') : !/^\d+-month disagreement/.test(note));
-          return <Comparison key={note} note={note} insight={insight}/>;
+          // An independent report can arrive after the house. Compare house issue times only.
+          const original=house.get(row.key), newer=latest.get(row.ticker);
+          const superseded=original && newer && original.key!==newer.key && !/^\d+-month disagreement/.test(note)
+            && Date.parse(newer.issued)>Date.parse(original.issued);
+          return <Fragment key={note}>
+            {superseded && <NewerHouse report={newer}/>}
+            <Comparison note={note} insight={superseded && insight ? {...insight, title:'Earlier calculation · '+insight.title} : insight}/>
+          </Fragment>;
         })}</div>
         <Link className="perf-dispute-open"
           to={'/stock/' + encodeURIComponent(row.ticker) + '?assessment=' + encodeURIComponent(row.key) + '#assessment-history'}>

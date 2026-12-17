@@ -92,6 +92,9 @@
 .perf-dispute-ticker, .perf-comparison { flex-direction: column; }
 .perf-dispute-ticker strong { font-size: 18px; font-weight: 640; letter-spacing: -.025em; }
 .perf-comparison { padding-left: 18px; border-left: 2px solid var(--color-warn-fg); }
+.perf-newer { display: block; font-size: 13px; font-weight: 550; margin-bottom: 8px; line-height: 1.5; }
+.perf-newer:hover { text-decoration: underline; }
+.perf-newer + .perf-comparison { border-color: var(--color-rule); }
 .perf-comparison + .perf-comparison { margin-top: 12px; }
 .perf-comparison strong { font-size: var(--text-small, 12px); font-weight: 570; color: var(--color-ink-2); }
 .perf-dispute-open { align-items: center; font-size: var(--text-body, 13px); font-weight: 570; }
