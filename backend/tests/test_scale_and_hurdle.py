@@ -90,6 +90,45 @@ async def test_valuation_context_tracks_formula_and_compensation_changes(db, tmp
     assert compensation.evidence_marker("../CHIP") is None
 
 
+def test_adjusted_and_constant_currency_changes_are_separate_columns():
+    from tests.test_eps_evidence_scope import filing, BRIDGE
+    from app.measurement.adjusted_eps import unsupported_claims
+    valid = [
+        "Do not add at $400: strong on the issuer's own basis (adjusted diluted EPS $4.89 versus $4.13, +18%, "
+        "+19% constant currency) yet cash conversion fell to 48.9%.",
+        "The 2026-10-28 exhibit: as-adjusted diluted EPS of $4.89 versus $4.13, +18% "
+        "(+19% constant currency) for the three months ended September 30, 2026, with operating cash up.",
+        "Adjusted EPS grew 18% (19% constant currency) and operating income grew 21% (22% CC).",
+    ]
+    matches = []
+    assert not unsupported_claims(valid, [], filing(), table_matches=matches)
+    assert len(matches)==3 and all(m["issuer_quote"]==BRIDGE for m in matches)
+    with_adj = valid[1].replace("with operating cash up.", "with the item impact removed from both periods.")
+    assert not unsupported_claims([with_adj], [], filing())
+    assert unsupported_claims([with_adj], [], filing(BRIDGE.replace("from item", "from other", 1))) == [with_adj]
+    for bad in (with_adj.replace("item impact","stock compensation impact"),
+                with_adj.rstrip(".") + " — but fell 22% last year."):
+        assert unsupported_claims([bad], [], filing()) == [bad]
+    for bad in [valid[0].replace("4.13","4.12"), valid[1].replace("September","June"),
+                valid[0].replace("18%","19%"), valid[1].replace("19%","18%"),
+                "Annual "+valid[2], "Q2 "+valid[2], "Basic "+valid[2], "Forecast "+valid[2],
+                valid[2].replace("constant currency","YoY")]:
+        assert unsupported_claims([bad], [], filing())==[bad]
+    assert unsupported_claims(valid, [], filing(BRIDGE.replace("18% 19%", "19% 18%")))==valid
+
+
+def test_gaap_numbers_after_an_adjusted_disclaimer_are_context():
+    from app.measurement.adjusted_eps import unsupported_claims, IssuerEps
+    text = ("Company publishes no adjusted EPS, so adjusted growth is formally unknown and all EPS "
+            "comparisons here are GAAP diluted ($1.89 vs $1.95, -3%).")
+    context = []
+    assert not unsupported_claims([text], [], IssuerEps(), context_only=context)
+    assert context == [text]
+    for bad in [text.replace("GAAP diluted","non-GAAP diluted"),
+                text.replace("-3%","-3% but core EPS +10%"), text.replace("unknown","up 4%")]:
+        assert unsupported_claims([bad], [], IssuerEps()) == [bad]
+
+
 def test_reverse_reproduces_constant_profit_case_and_fails_closed():
     at=date(2026,1,1)
     q=quarters(at,growth=0)

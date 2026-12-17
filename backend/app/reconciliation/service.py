@@ -102,7 +102,8 @@ async def house_checks(db, run, facts, verdict, body, judge, value, *, replay=Fa
         if (facts.get("financials") and method.get("financial_end") and
                 str(facts["financials"][0].get("period_end_date")) < method["financial_end"]):
             audit.add("gap", "vintage_gap", f"The house saw {method['financial_end']} but the starting packet ended earlier.")
-        packet = method.get("scenario_packet") or {}
+        from app.valuation_model.review import review_packet
+        packet = review_packet(method.get("scenario_packet") or {})
         if packet.get("forecast_id") != body.get("forecast_id"):
             audit.add("block", "forecast_identity", "Valuation refers to a different forecast revision.")
         pricing(audit, value, judge)

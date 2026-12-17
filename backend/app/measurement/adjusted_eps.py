@@ -304,6 +304,17 @@ def unsupported_claims(lines, quotes, facts, *, table_matches=None, context_only
                 continue
             if _scenario_level_only(clause):
                 continue
+            # A separate, explicitly GAAP-only pair does not assert adjusted growth.
+            # Retain the whole clause as context. Do not mark the GAAP pair verified here.
+            boundary = re.search(r"\band (?:all )?EPS comparisons (?:here )?are GAAP diluted\b", clause, re.I)
+            if boundary and re.fullmatch(
+                    r"(?:[A-Za-z.' -]+ )?(?:publishes|reports|provides) no adjusted EPS,\s*"
+                    r"(?:so )?adjusted growth is (?:formally )?unknown", clause[:boundary.start()].strip(), re.I):
+                tail = clause[boundary.end():]
+                if not re.search(rf"\b{_ADJUSTED}\b|(?:yet|but|however|despite|except)\b", tail, re.I):
+                    if context_only is not None:
+                        context_only.append(clause.strip())
+                    continue
             denial = _NO_ISSUER_COMPARISON.search(clause)
             if denial:
                 before, tail = clause[:denial.start()], clause[denial.end():]

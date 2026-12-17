@@ -208,9 +208,55 @@ def _quarterly_yoy(claim, facts):
     return row[0]
 
 
+def _currency_pair(claim, facts):
+    """Read the two adjacent adjusted-rate columns in an issuer reconciliation separately."""
+    if not facts.url or not facts.filed or len(re.findall(r"\bEPS\b|earnings per share", claim, re.I)) != 1:
+        return
+    match = re.search(rf"\b{_LABEL}\s+(?:(?:of |was )?{_MONEY}\s+(?:versus|vs\.?)\s+{_MONEY},\s*"
+                      rf"|(?:grew|rose|increased)\s+(?:by )?)\+?{_RATE}(?:,\s*|\s+\()\+?{_RATE}"
+                      r"\s+(?:in )?constant currency\)?", claim, re.I)
+    if not match:
+        return
+    before = claim[:match.start()]
+    after = _NEW_SUBJECT.split(claim[match.end():], maxsplit=1)[0].strip().rstrip(".")
+    rows = [m for ex in facts.excerpts for m in _BRIDGE.finditer(ex)]
+    if len(rows) != 1 or len(list(comparisons(facts))) != 1:
+        return
+    row = rows[0]
+    # Only the dated exhibit and the quarter in its own header can supply dates.
+    before = re.sub(r"\b" + re.escape(str(facts.filed)) + r" exhibit\b", "", before, flags=re.I)
+    before = re.sub(r"\bdo not (?:add|buy|sell|trim) at \$[\d,.]+:", "", before, flags=re.I)
+    if (_DIFFERENT_SCOPE.search(before) or re.search(r"\b(?:not|negative|declin\w*|down|loss|fell)\b", before, re.I)
+            or int(row[1]) != int(row[2])+1):
+        return
+    header = row[0].split(" "+row[2]+" Percentage Change",1)[0]
+    adjustment = re.search(r", with (?:the )?([\w ]{1,40}) impact removed from both periods\b", after, re.I)
+    if adjustment:
+        # Both column headers must name the same adjustment. Never import one
+        # company's exclusion or one year's accounting into another comparison.
+        named = re.findall(r"Impact from ([\w ]{1,40}?)\*? As Adjusted", row[0], re.I)
+        if len(named) != 2 or any(s.casefold() != adjustment[1].casefold() for s in named):
+            return
+        comment = after[adjustment.end():].strip()
+        if comment and (not comment.startswith("—") or re.search(
+                r"\b(?:yet|but|except|only|growth|declin\w*|year|quarter|YTD|sequential\w*)\b|[$%]|\d",
+                comment, re.I)):
+            return
+        after = after[:adjustment.start()]
+    if after and after.rstrip(",").casefold() != ("for the " + header).casefold():
+        return
+    a, b, rate, constant = match.groups()
+    if (Decimal(rate) != Decimal(row[9]) or Decimal(constant) != Decimal(row[10])
+            or not _consistent_growth(row[4], row[6], row[9])):
+        return
+    if a and (Decimal(a), Decimal(b)) != (Decimal(row[4]), Decimal(row[6])):
+        return
+    return row[0]
+
+
 def verified_comparison(claim, facts):
     """Narrow fallback for explicit year-over-year diluted EPS growth in USD."""
-    quarterly = _quarterly_yoy(claim, facts) or _quarterly_claim(claim, facts)
+    quarterly = _currency_pair(claim, facts) or _quarterly_yoy(claim, facts) or _quarterly_claim(claim, facts)
     if quarterly:
         return quarterly
     reported = _reported_change(claim, facts)

@@ -10,6 +10,7 @@ from app.valuation_model.bridge import explain_gap
 from app.valuation_model.economics import number
 from app.valuation_model.hurdle import reverse_dcf
 from app.valuation_model.target import scenario_summary
+from app.valuation_model.review import review_packet
 
 
 def _money(n):
@@ -193,15 +194,6 @@ def _peer_bridge(method, case, multiple):
     return lead, detail
 
 
-def _archive_packet(packet):
-    """Remove only an exact duplicate of an already-reviewed sensitivity in an older display."""
-    gap = packet.get("disagreement")
-    if (isinstance(gap, dict) and packet.get("multiple_check")
-            and gap.get("check") == packet["multiple_check"]):
-        return {**packet, "disagreement": {k: v for k, v in gap.items() if k != "check"}}
-    return packet
-
-
 def house_gap(body, evidence, pt=None):
     """Use only that run's saved evidence. A current target cannot fill a missing historical case."""
     gap = body.get("method_disagreement") or {}
@@ -215,7 +207,7 @@ def house_gap(body, evidence, pt=None):
     test = _short(review.get("resolution_test"))
     val = evidence.get("valuation") or {}
     method = val.get("method") or {}
-    packet = _archive_packet(method.get("scenario_packet") or {})
+    packet = review_packet(method.get("scenario_packet") or {})
     saved = evidence.get("judge") or {}
     if packet and packet == saved.get("reviewed_scenarios"):
         assessment = saved.get("scenario_review")

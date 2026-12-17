@@ -15,6 +15,25 @@ def offer(author, near, far, date_36="2029-12-15"):
         "quote_usd":100,"required_return_pct":10, "targets":[{"date":date_36,"usd":far}]})
 
 
+def test_explicit_notes_can_precede_only_one_complete_independent_answer():
+    import json
+    from app.assessments.research import decode_answer
+
+    original = dict(stance="Buy", report_markdown="# X\n\nAn assessment.", target_usd=None,
+        sources=["https://example.org"], quote_usd=100,
+        outlook_12m={"target_usd":120, "stance":"Hold", "driver":"Operating cash growth"})
+    preface = "## Research notes\n\n- The de-rating and internal Q4 target.\n\n---\n\n"
+    encoded = json.dumps(original)
+    assert decode_answer(preface+encoded, require_outlook=True) == original
+    for bad in ("## Research notes\nRating: Sell\n---\n"+encoded,
+                "## Research notes\nA prior answer.\n"+encoded, preface+encoded+encoded,
+                preface+encoded+"\nSell", preface+encoded[:-1], preface+'{"stance":"Hold",'+encoded[1:],
+                preface+json.dumps(dict(original, outlook_12m={})),
+                preface+json.dumps({k:v for k,v in original.items() if k!="report_markdown"})):
+        with pytest.raises(ValueError):
+            decode_answer(bad, require_outlook=True)
+
+
 def test_disagreements_use_only_the_same_horizon_and_verified_reports():
     reports = [offer("astra",90,111),offer("opus",150,210)]
     splits = {}
@@ -75,6 +94,33 @@ def test_display_only_duplicate_does_not_hide_an_exact_judge_explanation(monkeyp
     older["disagreement"]["check"] = check
     older["forecast_id"] = 4
     assert not house_gap(b,evidence)["test"]
+
+
+def test_reconciliation_requires_exact_match_for_duplicated_sensitivity():
+    from app.reconciliation.valuation import pricing
+    from app.reconciliation.audit import Audit
+
+    gap = {"dcf":100,"multiple":190}
+    check = {"eps":10,"recent_value":212}
+    cases = {k:dict(dcf=n,blended=n,w_dcf=1,multiple=190,eps_at_horizon=10,
+                    implied_forward_pe=n/10) for k,n in zip(("bear","base","bull"),(80,100,145))}
+    packet = dict(selected="DCF", multiple_check=check, disagreement=gap,
+        cases={k:dict(dcf_target=c["dcf"],multiple_target=190,target=c["blended"],
+                      implied_forward_pe=c["implied_forward_pe"]) for k,c in cases.items()})
+    display = {**gap, "check":check.copy()}
+    method = dict(status="review_required",selected="DCF",disagreement=display,scenario_packet=packet)
+
+    def violations():
+        audit = Audit()
+        pricing(audit,dict(method=method,scenarios=cases,price_at=120), {})
+        return {f["code"] for f in audit.snapshot()["findings"]}
+
+    assert not violations()
+    display["check"]["eps"] = 11
+    assert "method_review" in violations()
+    display["check"]["eps"] = 10
+    display["dcf"] = 99
+    assert "method_review" in violations()
 
 
 def test_independent_weighted_upside_and_downside_require_exact_price_and_valid_means():

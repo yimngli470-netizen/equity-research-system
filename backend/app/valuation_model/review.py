@@ -6,6 +6,15 @@ from .hurdle import reverse_dcf
 CASES = ("bear", "base", "bull")
 
 
+def review_packet(packet):
+    """Remove only an exact duplicate of an already-reviewed sensitivity in an older display."""
+    gap = packet.get("disagreement")
+    if (isinstance(gap, dict) and packet.get("multiple_check")
+            and gap.get("check") == packet["multiple_check"]):
+        return {**packet, "disagreement": {k: v for k, v in gap.items() if k != "check"}}
+    return packet
+
+
 def scenario_packet(method, scenarios, price_at, forecast_id):
     cases = {}
     for name in CASES:

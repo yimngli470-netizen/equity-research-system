@@ -1,6 +1,6 @@
 """Price arithmetic is independent of how plausible the assumptions are."""
 from .audit import CASES, iso, numeric
-from app.valuation_model.review import check_review
+from app.valuation_model.review import check_review, review_packet
 from app.valuation_model.economics import window_total
 from app.forecast.model import _add_months
 
@@ -168,7 +168,7 @@ def pricing(audit, value, judge):
     method = value.get("method") or {}
     ready = method.get("status") == "ready"
     cases = value.get("scenarios") or {}
-    packet = method.get("scenario_packet") or {}
+    packet = review_packet(method.get("scenario_packet") or {})
     target = value.get("price_target")
     if not ready and target is not None:
         audit.add("block", "unapproved_price", "Published price lacks an approved valuation.")
@@ -199,7 +199,12 @@ def pricing(audit, value, judge):
         if method.get("selected"):
             from app.assessments.differences import disagreement
             base = cases["base"]
-            if any(method.get(k) != packet.get(k) for k in ("assignment", "selected", "disagreement")):
+            # Presentation can repeat the already reviewed sensitivity under the
+            # displayed disagreement. No other difference is allowed.
+            displayed = review_packet({"disagreement": method.get("disagreement"),
+                                       "multiple_check": packet.get("multiple_check")})
+            if (any(method.get(k) != packet.get(k) for k in ("assignment", "selected"))
+                    or displayed.get("disagreement") != packet.get("disagreement")):
                 audit.add("block", "method_review", "The assigned method or disagreement changed after review.")
             if disagreement(base["dcf"], base.get("multiple"), value.get("price_at")) != bool(method.get("disagreement")):
                 audit.add("block", "method_spread", "The base-case method disagreement was not reproduced.")

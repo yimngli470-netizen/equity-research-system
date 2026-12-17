@@ -88,12 +88,39 @@ def _following_report(before, after, stance):
     return report
 
 
+def _after_notes(raw):
+    """Allow one explicit notes preface and one complete JSON answer, never merge fragments."""
+    pieces = re.split(r"(?m)^---[ \t]*\r?\n", raw)
+    if len(pieces) != 2:
+        raise ValueError("Expected one answer following research notes")
+    prefix, answer = pieces
+    notes = prefix.split("\n", 1)[-1].strip()
+    if (not notes or not re.match(r"^## Research notes[ \t]*\r?\n", prefix)
+            or re.search(r"(?mi)^#|[{}]|```|\b(?:buy|sell|hold|reduce|stance|fair value|"
+                         r"price target|recommendation|verdict|insufficient evidence)\b|"
+                         r"(?<!-)\brating\b|\btarget(?:_usd|\s*[:=])", notes)):
+        raise ValueError("Ambiguous research preface")
+
+    def unique(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("Duplicate research answer field")
+        return fields
+
+    payload = json.loads(answer, object_pairs_hook=unique)
+    if not isinstance(payload, dict) or not set(FIELDS) <= set(payload):
+        raise ValueError("Expected one complete research report")
+    return payload
+
+
 def decode_answer(raw, *, require_outlook=False):
     appendix = ""
     if isinstance(raw, str):
         raw = raw.strip()
         blocks = list(re.finditer(r"^```(?:json)?[ \t]*\r?\n(.*?)^```[ \t]*\r?$", raw, re.M | re.S))
-        if len(blocks) == 1:
+        if not blocks and raw.startswith("## Research notes"):
+            raw = _after_notes(raw)
+        elif len(blocks) == 1:
             block = blocks[0]
             parsed = json.loads(block[1])
             appendix = raw[block.end():].strip()
