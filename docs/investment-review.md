@@ -649,6 +649,9 @@ This is a calendar cutoff, including on weekends, and creates no session.
 Each company appears under one primary reason. Other checks can still fail
 after that issue clears. The qualified count includes explicit no-buy views.
 Missing evidence gives no opinion. Only the sealed accounts can be scored.
+For valuation disagreements, the preview compares the two 12-month base
+values with the original dated quote when the saved estimates match the
+disagreement record. A shared direction does not qualify either estimate.
 
 The latest sealed cohort governs eligibility. Track Record distinguishes
 missing, independent-only, incomplete and blocked reports. Blockers come

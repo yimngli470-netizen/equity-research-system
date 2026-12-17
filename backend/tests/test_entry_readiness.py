@@ -40,6 +40,30 @@ def test_only_eligible_reports_are_counted_once_without_backdating():
     assert all(classification(rows,DAY,s)["group"]=="missing" for s in names)
 
 
+@pytest.mark.parametrize("dcf,check,expected", [(20,45,"split"),(40,60,"above"),(10,20,"below"),
+                                               (30,50,None),(None,50,None)])
+def test_direction_is_context_only_and_needs_matching_dated_base_prices(dcf, check, expected):
+    r = report("ABC")
+    base = dict(dcf=dcf, multiple=check)
+    r.body.update(method_disagreement=dict(base), scenarios={"base":base}, target_date="2027-12-17")
+
+    def sides():
+        p = readiness([r], ["ABC"], NOW)
+        assert p["groups"] == {"methods":["ABC"]}
+        assert p["qualified"] == p["eligible"] == 0
+        return p["relative_to_quote"]
+
+    assert sides() == ({expected:["ABC"]} if expected else {})
+    r.body["price_date"] = "2026-12-03"
+    assert sides() == {}
+    r.body["price_date"] = str(DAY)
+    r.body["target_date"] = "2029-12-17"
+    assert sides() == {}
+    r.body["target_date"] = "2027-12-17"
+    r.body["method_disagreement"]["multiple"] = 999
+    assert sides() == {}
+
+
 def test_unknown_newer_report_does_not_resurrect_earlier_buy():
     t=NOW-timedelta(minutes=2)
     old=report("A", run_created=t, run_recorded=t, event_at=t,recorded_at=t)

@@ -82,13 +82,36 @@ async def explain(db, review):
     return notes
 
 
+def _relative_to_quote(row):
+    """Compare a single run's two base prices, never assign a rating."""
+    b = row.body
+    gap, case = b.get("method_disagreement"), (b.get("scenarios") or {}).get("base")
+    if not isinstance(gap, dict) or not isinstance(case, dict):
+        return None
+    dcf, check, price = case.get("dcf"), case.get("multiple"), b.get("price_at")
+    quoted, due = iso(b.get("price_date")), iso(b.get("target_date"))
+    if (not all(numeric(x) and x > 0 for x in (dcf, check, price))
+            or (dcf, check) != (gap.get("dcf"), gap.get("multiple"))
+            or not quoted or not 0 <= (row.as_of - quoted).days <= 7
+            or b.get("valuation_day") != str(row.as_of)
+            or not due or not 364 <= (due - row.as_of).days <= 366):
+        return None
+    if min(dcf, check) > price:
+        return "above"
+    if max(dcf, check) < price:
+        return "below"
+    if min(dcf, check) < price < max(dcf, check):
+        return "split"
+    return None
+
+
 def readiness(rows, symbols, as_at, specialist=()):
     """A provisional diagnostic at the next NY midnight. Never written to the ledger."""
     from datetime import timedelta
     if as_at.tzinfo is None:
         raise ValueError("A dated coverage check needs a timezone")
     day = as_at.astimezone(NY).date() + timedelta(days=1)
-    groups = {}
+    groups, relative = {}, {}
     # Retain a pending run even if its report was recorded after observation.
     from types import SimpleNamespace
     visible = []
@@ -119,6 +142,9 @@ def readiness(rows, symbols, as_at, specialist=()):
                 reason = "other"
             elif b.get("method_disagreement"):
                 reason = "methods"
+                side = _relative_to_quote(last)
+                if side:
+                    relative.setdefault(side, []).append(symbol)
             elif detail.startswith("Operating funding gap"):
                 reason = "funding"
             elif "stock-compensation" in detail:
@@ -134,7 +160,7 @@ def readiness(rows, symbols, as_at, specialist=()):
                 reason = "specialist" if symbol in specialist else "uncovered"
         groups.setdefault(reason, []).append(symbol)
     eligible = len(groups.get("buy", []))
-    return {"cutoff": str(day), "checked_at": as_at.isoformat(), "groups": groups,
+    return {"cutoff": str(day), "checked_at": as_at.isoformat(), "groups": groups, "relative_to_quote": relative,
             "total": sum(map(len, groups.values())), "qualified": eligible + len(groups.get("pass", [])),
             "eligible": eligible}
 

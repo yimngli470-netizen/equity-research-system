@@ -305,6 +305,7 @@ type EntryRow = {group:string; reason:string; report?:string; as_of?:string};
 type CoveragePreview = {
   cutoff:string; checked_at:string; total:number; qualified:number; eligible:number;
   groups:Record<string,string[]>;
+  relative_to_quote?:{above?:string[];below?:string[];split?:string[]};
 };
 const coverageLabels:Record<string,string> = {
   buy:'Meets the buy rule', pass:'Qualified, no buy', methods:'Valuations disagree',
@@ -314,13 +315,18 @@ const coverageLabels:Record<string,string> = {
 };
 
 function CoverageProgress({preview:p}:{preview:CoveragePreview}) {
+  const sides=p.relative_to_quote;
+  const comparisons=[
+    sides?.above?.length && 'both higher for '+sides.above.join(', '),
+    sides?.below?.length && 'both lower for '+sides.below.join(', '),
+    sides?.split?.length && 'opposite sides for '+sides.split.join(', '),
+  ].filter(Boolean);
   return <details className="paper-coverage paper-readiness">
     <summary>012 preview · {p.qualified} of {p.total} qualified
       <span>{p.eligible} eligible to buy · {p.total-p.qualified} unknown</span>
     </summary>
     <p>Using reports saved so far for the {p.cutoff} midnight Eastern cutoff. The preview can change before midnight. Only sealed reviews count toward paper results.</p>
     {p.qualified<p.total && <p><strong>{p.total-p.qualified} stocks could not be assessed.</strong> They cannot trigger entries. A low trade count can reflect missing evidence.</p>}
-    {(p.groups.methods?.length ?? 0)>0 && <p><Link to="/track-record#disagreements">Compare the assumptions behind the valuation gaps</Link></p>}
     {Object.entries(coverageLabels).map(([key,label])=>{
       const names=p.groups[key];
       if (!names?.length) return null;
@@ -328,6 +334,8 @@ function CoverageProgress({preview:p}:{preview:CoveragePreview}) {
         <span>{names.map(s=><Link key={s} to={'/stock/'+s}>{s}</Link>)}</span>
       </div>;
     })}
+    {comparisons.length>0 && <p><strong>12-month base estimates vs. the saved quote</strong> · {comparisons.join(' · ')}. These comparisons give no entry approval.</p>}
+    {(p.groups.methods?.length ?? 0)>0 && <p><Link to="/track-record#disagreements">Compare the assumptions behind the valuation gaps</Link></p>}
   </details>;
 }
 
