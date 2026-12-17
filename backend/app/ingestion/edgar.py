@@ -200,35 +200,44 @@ def _annual_map(records: list[dict]) -> dict[int, dict]:
     return {k: _pick(v) for k, v in buckets.items()}
 
 
-def _ytd_standalone(records: list[dict]) -> dict[tuple[int, str], dict]:
-    """Cash-flow concepts file cumulative YTD. Recover standalone quarters by differencing
-    consecutive YTD values within a fiscal year."""
-    # cumulative YTD value per (fy, fp), identified by duration band
-    bands = {"Q1": (80, 100), "Q2": (170, 195), "Q3": (260, 285), "FY": (350, 380)}
-    ytd: dict[tuple[int, str], dict] = {}
-    for r in records:
-        d, fy = _dur_days(r), r.get("fy")
-        if d is None or fy is None:
-            continue
-        for fp, (lo, hi) in bands.items():
-            if lo <= d <= hi:
-                ytd.setdefault((fy, fp), []).append({**r, "_fp": fp})
-    picked = {k: _pick(v) for k, v in ytd.items()}
+def _ytd_standalone(records: list[dict], periods: dict) -> dict[tuple[int, str], dict]:
+    """Difference cumulative disclosures on the issuer's actual fiscal calendar.
 
-    out: dict[tuple[int, str], dict] = {}
-    for fy in {k[0] for k in picked}:
-        prev = 0.0
-        for fp in ("Q1", "Q2", "Q3", "FY"):
-            rec = picked.get((fy, fp))
-            if rec is None:
-                prev = None  # gap breaks the chain
-                continue
-            if prev is None:
-                prev = rec["val"]
-                continue
-            qfp = "Q4" if fp == "FY" else fp
-            out[(fy, qfp)] = {**rec, "val": rec["val"] - prev, "end": rec["end"]}
-            prev = rec["val"]
+    Duration alone mistakes standalone Q2/Q3 expenses for Q1, and excludes
+    24- and 36-week year-to-date amounts. Match both endpoints. Comparative
+    columns in a filing can have the same fy/fp as the current period.
+    """
+    by_span = {}
+    for r in records:
+        if r.get("start") and r.get("end"):
+            by_span.setdefault((r.get("fy"), r["start"], r["end"]), []).append(r)
+    out = {}
+    for (fy, fp), period in periods.items():
+        q = _QTR_ORDER[fp]
+        start = periods.get((fy, "Q1"), {}).get("start")
+        end = period["end"]
+        if not start:
+            continue
+        matches = by_span.get((fy, start, end))
+        if not matches:
+            continue
+        current = _pick(matches)
+        if q == 1:
+            out[fy, fp] = current
+            continue
+        prev_end = periods.get((fy, f"Q{q-1}"), {}).get("end")
+        prior = [r for r in by_span.get((fy, start, prev_end), []) if r["_rank"] == current["_rank"]]
+        if not prior:
+            continue
+        days = (date.fromisoformat(end) - date.fromisoformat(prev_end)).days
+        if not 80 <= days <= 101 and not (q == 4 and days in (112, 119) and period.get("_derived")):
+            continue
+        amount = current["val"] - _pick(prior)["val"]
+        explicit = by_span.get((fy, period.get("start"), end), [])
+        if any(r.get("accn") and r["accn"] == current.get("accn") and
+               r["_rank"] == current["_rank"] and r["val"] != amount for r in explicit):
+            continue
+        out[fy, fp] = {**current, "val": amount}
     return out
 
 
@@ -299,9 +308,12 @@ def _quarterly_from_records(recs: list[dict], *, derive_q4: bool = True) -> dict
             # Comparative amounts may carry the filing's fiscal year rather
             # than the year of the observation. Require contiguous periods.
             last = date.fromisoformat(parts[-1]["end"])
+            days = (date.fromisoformat(arec["end"]) - last).days
+            retail = (days in (112, 119) and parts[0]["start"] == arec["start"]
+                      and all(_dur_days(p) == 83 for p in parts))
             if (any((date.fromisoformat(b["start"]) - date.fromisoformat(a["end"])).days != 1
                     for a, b in zip(parts, parts[1:]))
-                    or not 80 <= (date.fromisoformat(arec["end"]) - last).days <= 101):
+                    or not (80 <= days <= 101 or retail)):
                 continue
             value = arec["val"] - sum(p["val"] for p in parts)
             if parts[0]["start"] != arec["start"]:
@@ -436,8 +448,9 @@ def extract_quarters(ticker: str, limit: int | None = None) -> list[EdgarQuarter
     oi = _flow_quarterly(facts, "operating_income")
     ni = _quarterly_from_records(_reconciled_net_income_records(facts))
     eps = _flow_quarterly(facts, "eps", unit="USD/shares", derive_q4=False)
-    ocf = _ytd_standalone(_concept_facts(facts, "operating_cash_flow", "USD"))
-    capex = _ytd_standalone(_concept_facts(facts, "capex", "USD"))
+    periods = {**eps, **oi, **ni, **rev}
+    ocf = _ytd_standalone(_concept_facts(facts, "operating_cash_flow", "USD"), periods)
+    capex = _ytd_standalone(_concept_facts(facts, "capex", "USD"), periods)
     assets = _instant_map(facts, "total_assets")
     equity = _instant_map(facts, "total_equity")
     cash = _instant_map(facts, "cash_and_equivalents")
@@ -450,8 +463,8 @@ def extract_quarters(ticker: str, limit: int | None = None) -> list[EdgarQuarter
     # Annual diluted share means cannot recover Q4, even with day weights: option
     # dilution and anti-dilutive exclusions are determined separately for each period.
     shares_wavg = _flow_quarterly(facts, "shares_diluted_wavg", unit="shares", derive_q4=False)
-    sbc = _ytd_standalone(_concept_facts(facts, "stock_based_comp", "USD"))
-    buybacks = _ytd_standalone(_concept_facts(facts, "buybacks", "USD"))
+    sbc = _ytd_standalone(_concept_facts(facts, "stock_based_comp", "USD"), periods)
+    buybacks = _ytd_standalone(_concept_facts(facts, "buybacks", "USD"), periods)
 
     keys = set(rev) | set(ni) | set(eps) | set(oi)
     filed_map = _earliest_filed_map(facts)

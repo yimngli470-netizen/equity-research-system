@@ -1,4 +1,5 @@
 """Deterministic, one-factor cash and discount sensitivities for the judge's base DCF."""
+from app.fiscal_periods import consecutive
 from .economics import number
 from .equity import equity_dcf
 from .funding import funded_share_path
@@ -9,7 +10,7 @@ def conversion_history(rows):
     for label, block in (("recent", rows[:4]), ("prior", rows[4:8])):
         if len(block) != 4 or any(number(r.free_cash_flow) is None or number(r.net_income) is None for r in block):
             continue
-        if any(not 75 <= (a.period_end_date - b.period_end_date).days <= 100 for a, b in zip(block, block[1:])):
+        if not consecutive(block):
             continue
         income, cash = sum(r.net_income for r in block), sum(r.free_cash_flow for r in block)
         out.append(dict(window=label, end=str(block[0].period_end_date), income=income,

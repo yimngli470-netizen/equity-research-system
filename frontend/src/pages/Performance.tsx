@@ -302,7 +302,37 @@ type Methods = ExtraStudy & {
     decisions:{symbol:string;action:string;thesis:string}[]}[];
 };
 type EntryRow = {group:string; reason:string; report?:string; as_of?:string};
+type CoveragePreview = {
+  cutoff:string; checked_at:string; total:number; qualified:number; eligible:number;
+  groups:Record<string,string[]>;
+};
+const coverageLabels:Record<string,string> = {
+  buy:'Meets the buy rule', pass:'Qualified, no buy', methods:'Valuations disagree',
+  funding:'Funding unresolved', compensation:'Missing compensation data', failed:'Run failed',
+  pending:'Incomplete', uncovered:'No linked house report', specialist:'Specialist model needed',
+  other:'Other review or data gap'
+};
+
+function CoverageProgress({preview:p}:{preview:CoveragePreview}) {
+  return <details className="paper-coverage paper-readiness">
+    <summary>012 preview · {p.qualified} of {p.total} qualified
+      <span>{p.eligible} eligible to buy · {p.total-p.qualified} unknown</span>
+    </summary>
+    <p>Using reports saved so far for the {p.cutoff} midnight Eastern cutoff. The preview can change before midnight. Only sealed reviews count toward paper results.</p>
+    {p.qualified<p.total && <p><strong>{p.total-p.qualified} stocks could not be assessed.</strong> They cannot trigger entries. A low trade count can reflect missing evidence.</p>}
+    {(p.groups.methods?.length ?? 0)>0 && <p><Link to="/track-record#disagreements">Compare the assumptions behind the valuation gaps</Link></p>}
+    {Object.entries(coverageLabels).map(([key,label])=>{
+      const names=p.groups[key];
+      if (!names?.length) return null;
+      return <div key={key}><strong>{names.length} · {label}</strong>
+        <span>{names.map(s=><Link key={s} to={'/stock/'+s}>{s}</Link>)}</span>
+      </div>;
+    })}
+  </details>;
+}
+
 type Entries = ExtraStudy & {
+  preview?:CoveragePreview|null;
   books:{house:Account; both:Account};
   reviews:{day:string;cohort:Record<string,EntryRow>}[];
   explanations?:Record<string,string[]>;
@@ -320,7 +350,7 @@ function HouseCoverage({entries}:{entries:Entries}) {
   const blocked = missing.filter(([,r])=>r.reason==='No supported valuation');
   const other = missing.filter(([,r])=>!['No prior house report','Latest review incomplete at cutoff','No supported valuation'].includes(r.reason));
   return <details className="paper-coverage">
-    <summary>House coverage · 012 · {rows.length-missing.length} of {rows.length} qualified
+    <summary>012 sealed · {last.day} · {rows.length-missing.length} of {rows.length} qualified
       <span>{[absent.length && absent.length+' without a run',legacy.length && legacy.length+' independent only',incomplete.length && incomplete.length+' incomplete',
         blocked.length && blocked.length+' blocked',other.length && other.length+' other gaps'].filter(Boolean).join(' · ')}</span>
     </summary>
@@ -394,6 +424,7 @@ function ForwardStudies({paper}:{paper:Paper}){
         <td>{a.holdings.join(', ')||'—'} / {a.pending.map(o=>o.action+' '+o.symbol+' × '+o.quantity).join(', ')||'—'}</td></> :
         <td colSpan={6}>Awaiting first review</td>}</tr>)}</tbody></table></div>
     <p>Exposure is the average invested at each close. Net results include fees and slippage. Lower exposure can reduce losses without improving selection.</p>
+    {entries?.preview && <CoverageProgress preview={entries.preview}/>}
     {entries && <HouseCoverage entries={entries}/>}
     {open && <MarketReviews study={open}/>}
     <details><summary>Costs, drawdowns, holdings and orders</summary>

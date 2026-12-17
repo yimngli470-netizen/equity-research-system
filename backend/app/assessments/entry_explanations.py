@@ -1,4 +1,4 @@
-"""Describe the latest sealed 012 classifications. No eligibility or write path here."""
+"""Read-only diagnostics for the sealed 012 review and subsequent house reports."""
 from datetime import date, datetime, time
 
 from sqlalchemy import select
@@ -80,3 +80,78 @@ async def explain(db, review):
     notes.update({r.ticker:issues(r, day) for r in rows if r.ticker == expected[r.run_id]
                   and classification([r], day, r.ticker) == review["cohort"][r.ticker]})
     return notes
+
+
+def readiness(rows, symbols, as_at, specialist=()):
+    """A provisional diagnostic at the next NY midnight. Never written to the ledger."""
+    from datetime import timedelta
+    if as_at.tzinfo is None:
+        raise ValueError("A dated coverage check needs a timezone")
+    day = as_at.astimezone(NY).date() + timedelta(days=1)
+    groups = {}
+    # Retain a pending run even if its report was recorded after observation.
+    from types import SimpleNamespace
+    visible = []
+    for row in rows:
+        if max(row.run_created, row.run_recorded) > as_at:
+            continue
+        if row.event_at and row.recorded_at and max(row.event_at, row.recorded_at) > as_at:
+            row = SimpleNamespace(run_id=row.run_id, ticker=row.ticker, as_of=row.as_of,
+                                  run_created=row.run_created, run_recorded=row.run_recorded,
+                                  event_at=None, recorded_at=None)
+        visible.append(row)
+    rows = visible
+    for symbol in sorted(set(symbols)):
+        item = classification(rows, day, symbol)
+        if item["group"] == "kept":
+            reason = "buy"
+        elif item["group"] == "skipped":
+            reason = "pass"
+        elif item.get("report"):
+            last = max((r for r in rows if r.ticker == symbol and r.run_id == item["report"]
+                        and r.event_at and r.recorded_at and max(r.event_at, r.recorded_at) <= as_at),
+                       key=lambda r: (r.event_at, r.recorded_at, r.id))
+            b = last.body or {}
+            detail = str(next(iter(b.get("issues") or []), ""))
+            if last.status == "failed":
+                reason = "failed"
+            elif item["reason"] != "No supported valuation":
+                reason = "other"
+            elif b.get("method_disagreement"):
+                reason = "methods"
+            elif detail.startswith("Operating funding gap"):
+                reason = "funding"
+            elif "stock-compensation" in detail:
+                reason = "compensation"
+            else:
+                reason = "other"
+        else:
+            recent = max((r for r in rows if r.ticker == symbol),
+                         key=lambda r: (r.run_created, r.run_recorded, r.run_id), default=None)
+            if recent and recent.as_of >= LINKED_HOUSE_SINCE:
+                reason = "pending"
+            else:
+                reason = "specialist" if symbol in specialist else "uncovered"
+        groups.setdefault(reason, []).append(symbol)
+    eligible = len(groups.get("buy", []))
+    return {"cutoff": str(day), "checked_at": as_at.isoformat(), "groups": groups,
+            "total": sum(map(len, groups.values())), "qualified": eligible + len(groups.get("pass", [])),
+            "eligible": eligible}
+
+
+async def coverage_preview(db, cohort):
+    """Show progress after the sealed review without forecasting any fills or decisions."""
+    from app.pipeline.technical_coverage import SPECIAL
+    from app.valuation_model.routes import route_for
+    now = datetime.now(NY)
+    # Keep a run visible even when its report is absent or has yet to be recorded.
+    rows = (await db.execute(select(
+        Run.ticker, Run.as_of, Run.event_at.label("run_created"), Run.recorded_at.label("run_recorded"),
+        Report.id, Run.id.label("run_id"), Report.event_at, Report.recorded_at,
+        Report.status, Report.verdict, Report.body)
+        .outerjoin(Report, (Report.run_id == Run.id) & (Report.author == "house")
+                   & (Report.event_at <= now) & (Report.recorded_at <= now))
+        .where(Run.origin.in_(["batch_pipeline", "company_pipeline"]), Run.ticker.in_(list(cohort)),
+               Run.event_at <= now, Run.recorded_at <= now))).all()
+    specialist = {s for s in cohort if (route_for(s) or {}).get("profile") in SPECIAL}
+    return readiness(rows, cohort, now, specialist)

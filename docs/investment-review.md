@@ -106,6 +106,21 @@ no statistical confidence level. New exposure is deferred. A verified impairment
 of the business can still support an exit. The judge can weight reviewed cases
 within a method. The methods themselves are never averaged in new calculations.
 
+### Filed cash flows and fiscal calendars
+
+Quarterly cash flow, capex, repurchases and stock compensation use cumulative
+filing contexts matched to the fiscal start and actual quarter ends. A
+standalone amount in a later quarter cannot replace Q1. Adjacent cumulative
+amounts must use the same concept. A conflicting discrete disclosure from
+the same filing leaves the amount unresolved.
+
+A company reporting three 12-week quarters can close its year with a 16-
+or 17-week quarter. The annual residual requires contiguous periods starting
+on the annual start date. The forecast check and historical valuation windows
+require consecutive fiscal labels and the corresponding week lengths.
+Projected dates remain approximate three-month intervals. A future statement
+refresh updates the calculation inputs without editing original reports.
+
 ### What drives the gap?
 
 Open **Track Record → Material disagreements**. The compact view names the
@@ -626,6 +641,14 @@ calls succeeded. Book differences, missed calls and model variability can
 affect outcomes. A few trades cannot establish a reliable advantage.
 
 ### House coverage for 012
+
+The Technical tab shows a provisional coverage check separately from the
+sealed review. The preview applies the same classifier at the next New York
+midnight, using only requests and house reports that have already arrived.
+This is a calendar cutoff, including on weekends, and creates no session.
+Each company appears under one primary reason. Other checks can still fail
+after that issue clears. The qualified count includes explicit no-buy views.
+Missing evidence gives no opinion. Only the sealed accounts can be scored.
 
 The latest sealed cohort governs eligibility. Track Record distinguishes
 missing, independent-only, incomplete and blocked reports. Blockers come

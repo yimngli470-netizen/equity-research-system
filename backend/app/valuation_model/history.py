@@ -4,6 +4,7 @@ from datetime import timedelta
 import statistics
 
 from sqlalchemy import select
+from app.fiscal_periods import consecutive
 from app.models.price import DailyPrice
 from .economics import number
 
@@ -23,9 +24,8 @@ def own_history(rows, closes, at, *, sales=False, cycle=False, margin=None):
         latest = window[0]
         if any(not number(r.shares_outstanding) or r.shares_outstanding <= 0 for r in window):
             break
-        if any(abs(a.shares_outstanding / b.shares_outstanding - 1) > .2 or
-               not 75 <= (a.period_end_date - b.period_end_date).days <= 100
-               for a, b in zip(window, window[1:])):
+        if not consecutive(window) or any(abs(a.shares_outstanding / b.shares_outstanding - 1) > .2
+                                          for a, b in zip(window, window[1:])):
             break
         if any(not r.filed_date or r.filed_date < r.period_end_date or r.filed_date > at
                or not number(r.revenue) or r.revenue <= 0 or number(r.net_income) is None for r in window):
@@ -78,7 +78,8 @@ async def historical_anchor(db, ticker, fins, at, *, supplement=None, **options)
         from datetime import date
         from types import SimpleNamespace
         row = fins[0]
-        proxy = SimpleNamespace(period_end_date=row.period_end_date, revenue=row.revenue,
+        proxy = SimpleNamespace(period_end_date=row.period_end_date, period=getattr(row, 'period', None),
+                                revenue=row.revenue,
                                 net_income=row.net_income, operating_income=row.operating_income,
                                 filed_date=max(row.filed_date, date.fromisoformat(supplement["released"])),
                                 shares_outstanding=supplement["shares"])

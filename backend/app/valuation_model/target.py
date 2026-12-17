@@ -10,6 +10,7 @@ import logging
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.fiscal_periods import consecutive
 from app.forecast.model import COMPILER_VERSION, _add_months
 from app.measurement.normalized_earnings import compute_normalized_earnings
 from app.models.financial import Financial
@@ -89,7 +90,7 @@ def cash_conversion(financials: list[Financial], operating=False) -> tuple[float
             "quarters": len(rows), "source": "filed OCF less capex; aggregate latest eight quarters"}
     if len(rows) < 4 or any(number(r.free_cash_flow) is None or number(getattr(r, key)) is None for r in rows):
         return None, {**meta, "reason": "At least four consecutive quarters of earnings and FCF required"}
-    if any(not 75 <= (a.period_end_date - b.period_end_date).days <= 100 for a, b in zip(rows, rows[1:])):
+    if not consecutive(rows):
         return None, {**meta, "reason": "Cash-flow history has missing quarters"}
     income = sum(getattr(r, key) for r in rows) * (1 - NORMALIZED_TAX_RATE if operating else 1)
     fcf = sum(r.free_cash_flow for r in rows)
@@ -115,8 +116,7 @@ def _gaap_peer_baseline(rows: list[Financial]) -> dict | None:
         for r in recent
     ):
         return None
-    if any(not 75 <= (a.period_end_date - b.period_end_date).days <= 100
-           for a, b in zip(recent, recent[1:])):
+    if not consecutive(recent):
         return None
     ni, oi = sum(r.net_income for r in recent), sum(r.operating_income for r in recent)
     if ni <= 0 or oi <= 0:

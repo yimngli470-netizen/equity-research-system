@@ -182,10 +182,15 @@ def method_study():
 @router.get("/entries")
 async def entry_portfolios(db: AsyncSession = Depends(get_db)):
     from app.assessments.technical_studies import companion
-    from app.assessments.entry_explanations import explain
+    from app.assessments.entry_explanations import coverage_preview, explain
     snapshot = companion("entries", paper_ledger())
     if snapshot.get("verified") and snapshot["last"]:
         snapshot["explanations"] = await explain(db, snapshot["reviews"][-1])
+        try:
+            snapshot["preview"] = await coverage_preview(db, snapshot["reviews"][-1]["cohort"])
+        except (ValueError, TypeError, KeyError, AttributeError, OSError):
+            # Never replace a verified historical observation with a failed live check.
+            snapshot["preview"] = None
     return snapshot
 
 

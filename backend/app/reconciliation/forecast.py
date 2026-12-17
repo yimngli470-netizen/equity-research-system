@@ -1,6 +1,7 @@
 """Rebuild the arithmetic from the archived driver base and approved paths."""
 from datetime import date
 from app.forecast.model import HORIZON, ScenarioPath, _add_months
+from app.fiscal_periods import long_fourths
 from .audit import CASES, iso, numeric
 from app.forecast.near_term import VERSION as BRIDGE_VERSION, quarter_bridge
 from .guidance import compare_guidance
@@ -37,10 +38,11 @@ def anchors(audit, history, statements, cutoff, supplement=None):
             audit.compare("dilution_source", "Quarter EPS", recent[-1]["eps"], supplement["eps"], .0001)
             audit.measures["filed_quarter"] = supplement
             rows[str(end)] = dict(r, shares_outstanding=supplement["shares"])
+    allowed = long_fourths([(q.get("period"), iso(q.get("end"))) for q in recent])
     last = None
     for driver in recent:
         end = iso(driver.get("end"))
-        if not end or end > cutoff or last and not 75 <= (end - last).days <= 105:
+        if not end or end > cutoff or (last and not 75 <= (end - last).days <= 105 and end not in allowed):
             audit.add("block", "anchor_period", f"Check the quarterly revenue anchors ending {end} against {cutoff}.")
         last = end
         if not numeric(driver.get("revenue")):
