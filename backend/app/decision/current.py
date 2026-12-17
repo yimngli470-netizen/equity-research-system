@@ -77,6 +77,10 @@ async def latest_price_target(db: AsyncSession, ticker: str) -> dict | None:
         .where(Financial.ticker == ticker).order_by(Financial.period_end_date.desc()).limit(1))).scalar_one_or_none()
     from app.valuation_model.notice import matching_review, valuation_notice
     value = price_target_payload(pt, latest_financial_end=latest_end)
+    if value["method"].get("status") == "ready" and value.get("price_target") is not None:
+        from app.valuation_model.price_sensitivity import pricing_test
+        if comparison := pricing_test(pt):
+            value["pricing_test"] = comparison
     if value["method"].get("status") == "review_required" and value["method"].get("disagreement"):
         if proof := await _recheck_disclosed_eps(db, ticker, value):
             value["eps_evidence_recheck"] = proof

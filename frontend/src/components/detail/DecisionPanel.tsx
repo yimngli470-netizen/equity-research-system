@@ -261,7 +261,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
             color: 'var(--color-ink-3)',
           }}
         >
-          {basis === 'operating' ? 'DCF target' : conflict ? 'Reference only' : 'Target'} · {pt.method.target_date || `${pt.horizon_months}mo`}
+          {basis === 'operating' || pt.pricing_test ? 'DCF value' : conflict ? 'Reference only' : 'Target'} · {pt.method.target_date || `${pt.horizon_months}mo`}
         </span>
         <span
           style={{

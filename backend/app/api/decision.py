@@ -89,6 +89,13 @@ async def get_calibration(db: AsyncSession = Depends(get_db)):
     return await compute_calibration(db)
 
 
+@router.get("/{ticker}/research-check")
+def dated_research_check(ticker: str):
+    """Optional, dated sensitivity for an issuer without a usable valuation."""
+    from app.valuation_model.research_checks import read_check
+    return read_check(ticker.upper())
+
+
 @router.get("/{ticker}/latest", response_model=DecisionResponse | None)
 async def get_latest_decision(ticker: str, db: AsyncSession = Depends(get_db)):
     """Get the most recent decision for a ticker."""

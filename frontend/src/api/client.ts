@@ -274,6 +274,11 @@ export interface ReverseDcfTest {
 }
 
 export interface PriceTargetInfo {
+  pricing_test?: {
+    role: "sensitivity_only"; price_date: string; first_eps: number; next_eps: number;
+    current_pe: number; flat_price_pe: number; base_dcf_pe: number; same_pe_price: number;
+    peer: {count: number; largest: string; yield_share: number} | null;
+  };
   model_trial?: NonNullable<PriceTargetInfo["reference_check"]>["outlook"];
   reference_check?: {
     title: string; through?: string; summary: string; detail?: string; sources?: string[]; outlook_issue?:string;

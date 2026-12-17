@@ -4,6 +4,58 @@ Open [Track Record](http://localhost:3000/track-record) to inspect published opi
 [Technical](http://localhost:3000/track-record#technical) to inspect simulated accounts.
 Opening either view reads saved data and makes no analyst calls.
 
+## What a DCF can tell you
+
+For a fully weighted DCF, the future value discounts the cash flows remaining at
+the stated horizon. The judge weights the business cases. Neither step estimates
+how quickly the market will converge, the probability of losing money, or the
+return from selling short. Legacy forecasts retain their original labels and
+horizon for scoring.
+
+On the current stock page, open **What would move the share price?** when available.
+This reads the saved, funded base case and uses two consecutive 12-month GAAP EPS
+windows. Each is prorated by days using the existing earnings calculator.
+
+* Reference close divided by first-window EPS gives the starting forward P/E.
+* The same close divided by second-window EPS gives the multiple for a flat
+  price at the horizon, before dividends. Base DCF divided by second-window EPS
+  gives the multiple consistent with the base valuation.
+* Starting P/E times second-window EPS isolates the effect of forecast earnings
+  if the multiple stays constant. This assumes no change in the multiple and has
+  no assigned likelihood. All figures depend on the same earnings path.
+* For compatible peer baskets, the largest contribution to earnings yield is
+  the largest weight times EPS divided by price, divided by the sum of those
+  products. A single stock can dominate even with similar investment weights.
+
+The comparison requires complete positive earnings windows, three DCF cases,
+matching dates and a reproducible weighted value. It never substitutes current
+data into the dated analyst packet or changes a score.
+
+## Specialist research checks
+
+When the stock lacks a publishable target, the brief can show a separate, dated
+example. Python reads a private, reviewed snapshot from
+`backend/config/research/specialist-inputs/<ticker>.check.json`. Only the
+read-only stock view requests it. The date on the example and its reference
+close remain fixed until a new snapshot is reviewed. These calculations have no
+connection to an order path, signal, eligible universe or recorded target.
+
+* Bank common equity excludes preferred capital. Inverting a steady-state
+  residual income model gives required ROE = growth + price/book × (equity cost − growth).
+* The property check removes the specified net disposition gains and the share
+  compensation addback from trailing AFFO. The denominator includes matching
+  common shares and units. The growth test assumes full distribution of that cash.
+* The utility check estimates regulated equity from trailing segment earnings
+  and allowed ROE, subtracts the equity required to fund growth and discounts the
+  residual distributions. The remainder of the price belongs to the other operations.
+* The liquidity check replays 12 quarters of operating cash less cash capex. The
+  financing and securities tests are optimistic capacity bounds before servicing
+  costs. The treasury check reconciles purchases to net inventory at constant
+  issued shares. Neither is a substitute for an audited forecast of funding or dilution.
+
+The cost and growth assumptions are illustrative. See `research_checks.py` for
+input types and `test_research_checks.py` for examples and identities.
+
 ## Read an investment call
 
 1. Choose the portfolio or all coverage, a checkpoint and the history to examine. The

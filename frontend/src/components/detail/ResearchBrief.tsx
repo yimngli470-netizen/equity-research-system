@@ -15,6 +15,37 @@ const reasons = {
 type Review = {review:string; session:string; status:string; decisions?:{symbol:string;action:string;thesis:string}[]};
 type Paper = {verified?:string;first:string;reviews:Review[]};
 
+type DatedCheck = {
+  observed: string; through: string; price_date: string; price: number;
+  title: string; summary: string; detail: string; limit: string; sources: string[];
+};
+
+function DatedResearchCheck({ticker}:{ticker:string}) {
+  const [check, setCheck] = useState<DatedCheck | null>(null);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    async function load() {
+      try {
+        const response = await fetch('/api/decision/' + encodeURIComponent(ticker) + '/research-check',
+          {signal: ctrl.signal, cache:'no-store'});
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!ctrl.signal.aborted && data?.role === 'sensitivity_only') setCheck(data);
+      } catch { /* A missing optional example leaves the published decision intact. */ }
+    }
+    void load();
+    return () => ctrl.abort();
+  }, [ticker]);
+  if (!check) return null;
+  return <details className="brief-method">
+    <summary>{check.title} · {check.observed} · Research only</summary>
+    <p><b>{check.summary}</b> {check.detail}</p>
+    <p>{check.limit}</p>
+    <p>Snapshot through {check.through} · {usd.format(check.price)} on {check.price_date} · No rating or price forecast.
+      {check.sources.map((source,i) => <span key={source}> <a href={source} target="_blank" rel="noreferrer">Filing {i+1}</a></span>)}</p>
+  </details>;
+}
+
 function PaperRead({ticker}:{ticker:string}) {
   const [paper,set] = useState<Paper | null>();
   useEffect(()=>{
@@ -54,6 +85,7 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
   const ready = pt?.method?.status === 'ready' && pt.price_target != null;
   const test = pt?.reference_check?.outlook;
   const gap = pt?.method?.disagreement;
+  const pricing = ready ? pt?.pricing_test : undefined;
   const hurdle = pt?.method?.reverse_dcf;
   const epsChecked = pt && 'eps_evidence_recheck' in pt && pt.eps_evidence_recheck && view?.review==='method_disagreement';
   const reason = test?.historical ? pt?.notice?.reason
@@ -71,16 +103,25 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
         <strong>{view?.entry ?? 'Unrated'}</strong>
         <small>{view?.review ? 'Review pending' : view?.label ? 'House · '+view.label : 'No current view'}</small>
       </div>
-      <div><span>{pt?.horizon_months || 12}-month house {ready && pt.method?.disagreement ? 'reference' : 'target'}</span>
+      <div><span>{pt?.horizon_months || 12}-month house {pricing ? 'DCF value' : ready && pt.method?.disagreement ? 'reference' : 'target'}</span>
         <strong>{ready ? usd.format(pt.price_target!) : test ? 'Test only' : pt?.notice ? 'Withheld' : 'Unavailable'}</strong>
-        <small>{ready && pt.method?.disagreement ? 'Entry deferred' : ready ? (pt.method.target_date ? 'Due '+pt.method.target_date : 'Published') : test?.historical ? 'Historical inputs' : test ? test.model : pt?.as_of ? 'Reviewed '+pt.as_of : 'No estimate'}</small>
+        <small>{ready && pt.method?.disagreement ? 'Entry deferred' : pricing ? 'Market price path unknown' : ready ? (pt.method.target_date ? 'Due '+pt.method.target_date : 'Published') : test?.historical ? 'Historical inputs' : test ? test.model : pt?.as_of ? 'Reviewed '+pt.as_of : 'No estimate'}</small>
       </div>
       <PaperRead key={ticker} ticker={ticker}/>
     </div>
     {reason && <div className="brief-why"><b>Key issue</b> <span>{reason}</span></div>}
-    {(gap?.check || hurdle) && <details className="brief-method">
-      <summary>{gap ? 'Why the valuations differ' : 'What the price requires'}</summary>
+    {!ready && <DatedResearchCheck key={ticker} ticker={ticker}/>}
+    {(gap?.check || hurdle || pricing) && <details className="brief-method">
+      <summary>{gap ? 'Why the valuations differ' : pricing ? 'What would move the share price?' : 'What the price requires'}</summary>
       {gap && <p>{gap.message}</p>}
+      {pricing && pt?.price_at != null && <>
+        <p>The headline weighs three estimates of intrinsic value. The model does not predict when the market will reach that value.</p>
+        <p><b>Base earnings.</b> The house estimates GAAP EPS of {usd.format(pricing.first_eps)} in the next 12 months and {usd.format(pricing.next_eps)} in the following 12.
+          At that second estimate, a {pricing.flat_price_pe.toFixed(1)}× forward P/E would keep the price at the {pricing.price_date} close of {usd.format(pt.price_at)} before dividends. The base DCF implies {pricing.base_dcf_pe.toFixed(1)}×.</p>
+        <p><b>If the multiple stays flat.</b> Keeping {pricing.current_pe.toFixed(1)}× on those earnings gives {usd.format(pricing.same_pe_price)}.
+          This tests one assumption. No probability is assigned.</p>
+        {pricing.peer && <p><b>Peer check.</b> {pricing.peer.largest} supplies {(100*pricing.peer.yield_share).toFixed(0)}% of the weighted earnings yield across {pricing.peer.count} peers. The comparison also uses house earnings forecasts.</p>}
+      </>}
       {hurdle && <ReverseDcf test={hurdle}/>}
       {gap?.check?.explanation.map(line => <p key={line}>{line}</p>)}
       {gap && <Link to={'/track-record?ticker='+encodeURIComponent(ticker)+'#disagreements'}>Compare the dated reports →</Link>}
