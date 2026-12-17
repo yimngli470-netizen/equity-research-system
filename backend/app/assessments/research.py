@@ -11,7 +11,9 @@ from app.assessments.scenario_math import INSTRUCTION, SCENARIOS
 STANCES = ["Strong Buy", "Buy", "Hold", "Sell", "Strong Sell", "Insufficient evidence"]
 QUESTION = """Make your own long-term investment decision for this company's stock at today's valuation,
 with a three-year horizon. You decide which questions to ask, sources to investigate, valuation
-method to use and how to weigh the evidence. You have live public web research. Investigate
+method to use and how to weigh the evidence. Use the live public web tools only for searching
+and reading public sources. Every tool call must contain a web lookup or await one in progress.
+Avoid standalone code, calculations or tool discovery calls. Python computes scenario means. Investigate
 current material facts and the reference price as needed. The supplied dated financials are a
 starting point. Verify reporting currency, listing share basis and any USD conversions. Distinguish facts from assumptions and form your own view. Explain the investment
 case, what the price implies, key uncertainties and what would change your mind. Cite the actual

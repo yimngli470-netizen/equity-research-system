@@ -99,6 +99,26 @@ def explain_gap(method, scenarios, close, *, as_of=None):
                 eps=eps, median_pe=pe, price_implied_pe=close / eps, recent_pe=recent,
                 excluding_recent_pe=earlier, recent_value=round(recent * eps, 2),
                 excluding_recent_value=round(earlier * eps, 2), explanation=lines)
+    normalized = base.get("normalized_pe") or {}
+    if normalized and "historical mid-cycle margin" in anchor["source"]:
+        # When the same constant net margin is used for all historical samples
+        # and for the forecast, it cancels exactly. The sensitivity is to sales.
+        m = normalized.get("historical_margin")
+        sales = normalized.get("sales")
+        shares = (base.get("dcf") or {}).get("target_shares")
+        if (all(_positive(v) for v in (m, sales, shares)) and m <= 1
+                and normalized.get("applied_margin") == m
+                and math.isclose(eps, sales*m/shares, rel_tol=1e-8)):
+            ps = pe * m
+            info["sales_test"] = sales_test = dict(target_sales=sales, equivalent_ps=ps,
+                                                  flat_price_sales=close*shares/ps)
+            lines.append(f"The same {m:.1%} margin cancels on both sides of the calculation. "
+                         f"The multiple is equivalent to {ps:.2f}× sales on ${sales/1e9:.2f}B of target-year revenue. "
+                         f"At the same shares and multiple, ${close*shares/ps/1e9:.2f}B would leave the price flat.")
+            if latest["end"] == method.get("financial_end"):
+                last_sales = latest["denominator"] / m
+                sales_test.update(last_sales=last_sales, flat_sales_value=round(ps*last_sales/shares,2))
+                lines.append(f"At trailing revenue of ${last_sales/1e9:.2f}B, this gives ${ps*last_sales/shares:,.2f}.")
     margin = terms.get("sustainable_net_margin")
     if (cycle and not base.get("normalized_pe") and _positive(margin) and latest["end"] == method.get("financial_end")
             and "historical mid-cycle margin" in anchor["source"]):

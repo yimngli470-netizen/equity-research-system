@@ -135,6 +135,14 @@ def reconcile(rows, evidence, at):
                  **({"equity_note": note} if note else {})))
 
 
+def evidence_marker(ticker):
+    """Invalidate cached valuation text on addition, removal or revision of a supplement."""
+    if not re.fullmatch(r"[A-Z0-9.-]{1,15}", ticker):
+        return None
+    path = ROOT / (ticker + ".compensation.json")
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
 def supplement(ticker, rows, at):
     if (not re.fullmatch(r"[A-Z0-9.-]{1,15}", ticker) or len(rows) != 8
             or all(r.stock_based_comp is not None for r in rows)):

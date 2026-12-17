@@ -121,6 +121,14 @@ and the next observation that could change the conclusion.
   reports may show a valuation passage or a scenario from that report.
   Missing explanations stay missing. A flagged share distribution stops
   return comparisons until the entitlement is understood.
+* When both independent analysts use weighted scenarios on the same dated
+  quote, Python splits their three-year gap into weighted gains and losses
+  relative to that quote. Each model keeps its own case definitions. If the
+  weighted price cannot be reproduced, the comparison omits this attribution.
+* When a cyclical P/E uses the same margin on both sides, that margin
+  cancels. The comparison shows the equivalent sales multiple and revenue
+  needed for a flat 12-month share price. A matching last filing also
+  allows a sensitivity holding sales at the trailing level.
 * Python reconciles the original base cash flows to the original present
   value, then solves for constant annual earnings growth after year three
   that would support the dated market price. The first three years, share

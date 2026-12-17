@@ -67,6 +67,29 @@ def test_valuation_basis_and_drawdown_are_logged_without_an_eps_growth_veto():
         assert fails(bad)
 
 
+async def test_valuation_context_tracks_formula_and_compensation_changes(db, tmp_path, monkeypatch):
+    from app.agents.valuation_agent import _regime, ValuationAgent
+    from app.valuation_model import compensation
+    from app.agents.base import compare_fingerprints
+
+    route = {"profile":"structural"}
+    assert _regime(route, "cyclical-commodity") == "secular-grower"
+    assert _regime({"profile":"equipment"}, "secular-grower") == "cyclical-commodity"
+    monkeypatch.setattr(compensation, "ROOT", tmp_path)
+    monkeypatch.setattr("app.agents.valuation_agent.route_for", lambda ticker: route)
+    agent = object.__new__(ValuationAgent)
+    fp = await agent.compute_fingerprint(db, "CHIP")
+    assert fp["multiples_policy"] == "earnings_yield_v1"
+    assert "weighted median" not in agent.get_system_prompt()
+    p = tmp_path/"CHIP.compensation.json"
+    p.write_text("v1")
+    updated = await agent.compute_fingerprint(db, "CHIP")
+    assert not compare_fingerprints(fp, updated)
+    p.write_text("v2")
+    assert not compare_fingerprints(updated, await agent.compute_fingerprint(db, "CHIP"))
+    assert compensation.evidence_marker("../CHIP") is None
+
+
 def test_reverse_reproduces_constant_profit_case_and_fails_closed():
     at=date(2026,1,1)
     q=quarters(at,growth=0)

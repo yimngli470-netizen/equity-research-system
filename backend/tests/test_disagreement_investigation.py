@@ -50,6 +50,79 @@ def test_house_provenance_and_no_cross_run_replacement():
     assert house_gap(b,ev,pt) is None
 
 
+def test_display_only_duplicate_does_not_hide_an_exact_judge_explanation(monkeypatch):
+    from tests.test_valuation_presentation import target
+    from app.valuation_model import presentation
+
+    pt = target()
+    gap = dict(dcf=100, multiple=150)
+    check = {"role": "sensitivity_only", "price": 153}
+    packet = dict(disagreement=gap, forecast_id=3, multiple_check=check)
+    pt.method.update(disagreement=gap, scenario_packet=packet)
+    monkeypatch.setattr(presentation, "explain_gap", lambda *a, **kw: check)
+    displayed = presentation.price_target_payload(pt)["method"]
+    assert displayed["disagreement"]["check"] == check
+    assert "check" not in displayed["scenario_packet"]["disagreement"]
+    b = dict(method_disagreement=gap, scenarios={"base":gap})
+    older = {**packet, "disagreement":{**gap, "check":check}}
+    evidence = {"valuation":{"method":{"scenario_packet":older}},
+        "judge":{"reviewed_scenarios":packet, "scenario_review":{
+            "gap_driver":"A temporary shortage.", "resolution_test":"Watch Q2 pricing."}}}
+    assert house_gap(b,evidence)["driver"] == "A temporary shortage."
+    assert house_gap(b,evidence)["test"] == "Watch Q2 pricing."
+    older["disagreement"]["check"] = {"price":172}
+    assert not house_gap(b,evidence)["driver"]
+    older["disagreement"]["check"] = check
+    older["forecast_id"] = 4
+    assert not house_gap(b,evidence)["test"]
+
+
+def test_independent_weighted_upside_and_downside_require_exact_price_and_valid_means():
+    def item(lower, higher):
+        cases = [{"price_usd":p, "probability_pct":50, "name":str(p)} for p in (lower, higher)]
+        target = (lower+higher)/2
+        return {"value":target, "body":{"quote_usd":100, "quote_date":"2026-10-23",
+            "scenario_calculation":dict(status="calculated", basis="weighted",
+                                         cases=cases, weighted_usd=target)}}
+    pair = dict(opus=item(80,200), astra=item(50,150))
+    why = comparison(36,pair,False)["detail"]
+    assert "+$25.00" in why[0] and "+$15.00" in why[0]
+    assert "Opus +$50.00" in why[1] and "Astra +$25.00" in why[1]
+    assert not comparison(12,pair,False)["detail"]
+    assert not comparison(36,pair,True)["detail"]
+    pair["astra"]["body"]["quote_date"] = "2026-10-22"
+    assert not comparison(36,pair,False)["detail"]
+    pair["astra"] = item(50,150)
+    pair["astra"]["value"] = 101
+    assert not comparison(36,pair,False)["detail"]
+    pair["astra"] = item(50,150)
+    pair["astra"]["body"]["scenario_calculation"]["basis"] = "discretionary"
+    assert not comparison(36,pair,False)["detail"]
+
+
+def test_margin_matched_multiple_explains_sales_and_omits_unverified_coordinates():
+    from app.valuation_model.bridge import explain_gap
+
+    samples = [dict(end=f"{year}-06-30", filed=f"{year}-07-31", date=f"{year}-08-01",
+                    close=20, denominator=1e9, shares=1e9, ratio=20) for year in range(2019,2027)]
+    method = dict(comparable_anchor=dict(samples=samples, multiple=20,
+        source="Own post-filing closes at the historical mid-cycle margin"),
+        price_date="2026-10-01", financial_end="2026-06-30", disagreement={"multiple":40,"dcf":10})
+    norm = dict(sales=20e9, historical_margin=.1, applied_margin=.1)
+    case = dict(multiple_type="P/E", multiple_eps=2, multiple_value=40, multiple_pe=20,
+                cycle_income=1e9, normalized_pe=norm, dcf=dict(target_shares=1e9))
+    check = explain_gap(method, {"base":case}, 30)
+    assert check["sales_test"] == dict(equivalent_ps=2, last_sales=10e9, target_sales=20e9,
+                                        flat_sales_value=20, flat_price_sales=15e9)
+    gap = dict(dcf=10, multiple=40, check=check)
+    result = house_gap(dict(scenarios={"base":gap}, method_disagreement=gap), {})
+    assert "2.00× sales" in result["lead"] and "$15.00B" in result["detail"][0]
+    method["financial_end"]="2026-09-30"
+    assert "last_sales" not in explain_gap(method, {"base":case}, 30)["sales_test"]
+    norm["applied_margin"]=.12
+    assert "sales_test" not in explain_gap(method, {"base":case}, 30)
+
+
 def test_method_pairs_wait_for_their_own_close_and_keep_deferrals():
     start, entry, due = date(2025,1,2),date(2025,1,3),date(2026,1,2)
     bars = {"X":{start:(75,75), entry:(80,80), due:(100,100)},

@@ -81,6 +81,43 @@ def analyst_reason(author, item, months, distribution):
     return _excerpt(b.get("report_markdown"), item["value"], distribution=distribution)
 
 
+def _weighted_bridge(offered):
+    """Compare matching USD quotes without forcing different scenario narratives into common cases."""
+    from .scenario_math import calculate
+
+    if set(offered) != {"opus", "astra"}:
+        return []
+    totals, prices = [], []
+    for author in ("opus", "astra"):
+        item = offered[author]
+        body = item["body"]
+        calc = body.get("scenario_calculation") or {}
+        quote = number(body.get("quote_usd"))
+        if (not quote or quote <= 0 or not body.get("quote_date")
+                or calc.get("status") != "calculated" or calc.get("basis") != "weighted"):
+            return []
+        cases = calc.get("cases")
+        expected, _ = calculate({"basis": "weighted", "cases": cases}, None)
+        if expected is None or expected != item.get("value") or expected != calc.get("weighted_usd"):
+            return []
+        prices.append((quote, body["quote_date"]))
+        up = sum(c["probability_pct"] * max(c["price_usd"] - quote, 0) / 100 for c in cases)
+        down = sum(c["probability_pct"] * max(quote - c["price_usd"], 0) / 100 for c in cases)
+        totals.append((author.capitalize(), up, down))
+    if prices[0] != prices[1]:
+        return []
+    up_delta = totals[0][1] - totals[1][1]
+    down_delta = totals[1][2] - totals[0][2]
+    def effect(delta):
+        return ("+" if delta >= 0 else "−") + f"${abs(delta):,.2f}"
+    return [
+        f"At the same ${prices[0][0]:,.2f} close, the Opus minus Astra gap breaks down into "
+        f"{effect(up_delta)} from gains above that price and {effect(down_delta)} from losses below it.",
+        " · ".join(f"{label} +${up:,.2f} upside − ${down:,.2f} downside" for label, up, down in totals) +
+        ". These are probability-weighted dollars per share across each analyst’s own scenarios, rounded."
+    ]
+
+
 def comparison(months, offered, distribution):
     participants = []
     for author, item in offered.items():
@@ -111,7 +148,9 @@ def comparison(months, offered, distribution):
                         "would meet that hurdle. Compare the earnings and multiple each analyst needs.")
             elif a["quote"]!=b["quote"]:
                 lead += " The analysts used different starting prices."
-    return dict(title=f"{months}-month analyst views", lead=lead, analysts=participants, test=test)
+    details = _weighted_bridge(offered) if months == 36 and not distribution else []
+    return dict(title=f"{months}-month analyst views", lead=lead, analysts=participants, test=test,
+                detail=details)
 
 
 def _peer_bridge(method, case, multiple):
@@ -154,6 +193,15 @@ def _peer_bridge(method, case, multiple):
     return lead, detail
 
 
+def _archive_packet(packet):
+    """Remove only an exact duplicate of an already-reviewed sensitivity in an older display."""
+    gap = packet.get("disagreement")
+    if (isinstance(gap, dict) and packet.get("multiple_check")
+            and gap.get("check") == packet["multiple_check"]):
+        return {**packet, "disagreement": {k: v for k, v in gap.items() if k != "check"}}
+    return packet
+
+
 def house_gap(body, evidence, pt=None):
     """Use only that run's saved evidence. A current target cannot fill a missing historical case."""
     gap = body.get("method_disagreement") or {}
@@ -167,19 +215,25 @@ def house_gap(body, evidence, pt=None):
     test = _short(review.get("resolution_test"))
     val = evidence.get("valuation") or {}
     method = val.get("method") or {}
-    packet = method.get("scenario_packet") or {}
-    saved = (evidence.get("judge") or {})
-    if not test and packet and packet == saved.get("reviewed_scenarios"):
-        test = _short((saved.get("investment_action") or {}).get("review_trigger"))
+    packet = _archive_packet(method.get("scenario_packet") or {})
+    saved = evidence.get("judge") or {}
+    if packet and packet == saved.get("reviewed_scenarios"):
+        assessment = saved.get("scenario_review")
+        if isinstance(assessment, dict):
+            driver = driver or _short(assessment.get("gap_driver"))
+            test = test or _short(assessment.get("resolution_test"))
+        test = test or _short((saved.get("investment_action") or {}).get("review_trigger"))
     lines = []
-    hurdle = body.get("reverse_dcf")
+    hurdle = body.get("reverse_dcf") or packet.get("reverse_dcf")
     bridge = gap.get("check") or packet.get("multiple_check") or {}
     if (pt and packet and pt.as_of.isoformat() == body.get("valuation_day")
             and pt.price_at == body.get("price_at") and packet == pt.method.get("scenario_packet")
             and packet.get("forecast_id") == body.get("forecast_id")
             and scenario_summary(pt.scenarios) == body.get("scenarios")):
         hurdle = hurdle or reverse_dcf(pt.scenarios["base"],pt.as_of,pt.price_at)
-        bridge = bridge or explain_gap(pt.method,pt.scenarios,pt.price_at,as_of=pt.as_of) or {}
+        rebuilt = explain_gap(pt.method,pt.scenarios,pt.price_at,as_of=pt.as_of) or {}
+        if not bridge or rebuilt.get("sales_test"):
+            bridge = rebuilt
     if hurdle:
         n, end = hurdle["year_three_income"],hurdle["mature_income"]
         lines.append(f"Annual net income moves from {_money(n)} in year three to {_money(end)} "
@@ -190,6 +244,13 @@ def house_gap(body, evidence, pt=None):
         lines.append(f"The historical P/E assumes {bridge['historical_margin']:.2%} net margins. "
                      f"The model applies it at {bridge['scenario_margin']:.2%}. "
                      f"Using the same margin gives ${bridge['same_margin_value']:,.2f} on that sales base.")
+    scale = bridge.get("sales_test")
+    if scale:
+        lines.append(f"At the same share count and sales multiple, {_money(scale['flat_price_sales'])} "
+                     "of annual revenue would leave the share price flat over 12 months.")
+        if scale.get("flat_sales_value") is not None:
+            lines.append(f"Keeping sales at the trailing {_money(scale['last_sales'])} gives "
+                         f"${scale['flat_sales_value']:,.2f} instead of ${multiple:,.2f} at the same multiple.")
     cash = bridge.get("cash_after_capex_margins")
     if cash:
         lines.append("Cash after capital spending as a share of sales in years one to three · " +
@@ -214,6 +275,9 @@ def house_gap(body, evidence, pt=None):
     if peers:
         lead, detail = peers
         lines.insert(0, detail)
+    elif scale:
+        lead = (f"The same margin on both sides cancels out. The P/E estimate is equivalent to "
+                f"{scale['equivalent_ps']:.2f}× sales on {_money(scale['target_sales'])} of forecast annual revenue.")
     elif bridge.get("same_margin_value") is not None:
         lead = (f"The multiple came from a {bridge['historical_margin']:.1%} margin but was applied "
                 f"at {bridge['scenario_margin']:.1%}. Matching the margins gives "

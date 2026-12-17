@@ -234,6 +234,9 @@ HOW TO SET CONVICTION — do this in ORDER, do not skip steps:
      Identify the assumption with the greatest numerical effect in the supplied sensitivities,
      what evidence supports or challenges it and an observable, dated test. Do not manufacture
      causality or an alternative price. Flag a change of revenue scale or margin basis.
+     If multiple_check.sales_test is present, check whether target-year revenue reflects
+     sustainable volumes or temporary shortage pricing. Explain what justifies sales above or
+     below the level needed for a flat price, including whether the downside case spans a full cycle.
      If multiple_check is present, distinguish the dated post-filing median from the multiple
      implied by the current quote. Audit the EPS denominator and any change in sustainable margin.
      The sensitivities are diagnostics only. Do not replace scenario prices with them.

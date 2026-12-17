@@ -56,6 +56,20 @@ class SubscriptionWorker(unittest.TestCase):
             self.assertEqual((audit["searches"], len(audit["wrappers"])), (1, index + 1))
             self.assertNotIn("private", json.dumps(audit))
 
+    def test_search_mismatch_has_content_free_position_and_counts(self):
+        other = item("started", "tool_call", "another", tool="exec")
+        done = item("completed", "tool_call", "another", tool="exec")
+        with self.assertRaisesRegex(ValueError, "not associated"):
+            worker.inspect_research(turn(OPEN, START, END, CLOSE, other, done),
+                                    [], self.root, "offline")
+        record = host.load(self.root / "web-events.json")
+        self.assertEqual(record["status"], "rejected")
+        self.assertEqual(record["completed_search_events"], 1)
+        self.assertEqual(record["preceding_searches"], 1)
+        self.assertEqual(record["unassociated_wrapper_number"], 2)
+        self.assertNotIn("private", json.dumps(record))
+        self.assertNotIn("example", json.dumps(record))
+
     def test_original_streams(self):
         calls = []
         for events in ((), (END,)):

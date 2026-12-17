@@ -4,7 +4,8 @@ import logging
 import json
 import hashlib
 from app.valuation_model.economics import MODEL_VERSION
-from app.valuation_model.routes import route_for
+from app.valuation_model.routes import CYCLE, route_for
+from app.valuation_model.compensation import evidence_marker
 from datetime import date
 
 from sqlalchemy import select
@@ -71,6 +72,16 @@ def _format_normalized_earnings(archetype: str | None, ne, market_cap: float | N
     return "\n".join(lines)
 
 
+def _regime(assignment, archetype):
+    """Keep prose on the same earnings basis as the assigned price model."""
+    profile = (assignment or {}).get("profile")
+    if profile in CYCLE:
+        return "cyclical-commodity"
+    if profile == "structural":
+        return "secular-grower"
+    return archetype
+
+
 class ValuationAgent(BaseAgent):
     agent_type = "valuation"
     max_age_days = 7  # refresh weekly
@@ -85,6 +96,16 @@ class ValuationAgent(BaseAgent):
         f = await _latest_forecast(db, ticker)
         from app.models.forecast import Forecast
         stock = await db.get(Stock, ticker)
+        assignment = route_for(ticker)
+        profile = (assignment or {}).get("profile")
+        extra = {}
+        supplement = evidence_marker(ticker)
+        if supplement:
+            extra["compensation_evidence"] = supplement
+        if profile in ("structural", "earnings") or not assignment:
+            extra["multiples_policy"] = "cycle-matched-v2" if (
+                not assignment and stock and stock.archetype == "cyclical-commodity"
+            ) else "earnings_yield_v1"
         peers = (await db.execute(select(Forecast.ticker, Forecast.as_of, Forecast.projections)
             .join(Stock, Stock.ticker == Forecast.ticker)
             .where(Stock.industry == stock.industry if stock else False)
@@ -92,7 +113,8 @@ class ValuationAgent(BaseAgent):
         peer_marker = hashlib.sha256(json.dumps([(p.ticker, str(p.as_of), p.projections) for p in peers], sort_keys=True).encode()).hexdigest()[:16]
         return {
             "valuation_model": MODEL_VERSION,
-            "house_assignment": route_for(ticker),
+            "house_assignment": assignment,
+            **extra,
             "peer_forecasts": peer_marker,
             "financials": await fp.financial_marker(db, ticker),
             "statement_values": await fp.statement_values(db, ticker),
@@ -115,7 +137,7 @@ class ValuationAgent(BaseAgent):
         # Regime-aware valuation (roadmap 2.2): give the agent the archetype + the through-cycle
         # normalized-earnings view so it values cyclicals on mid-cycle, not peak, earnings.
         stock = await db.get(Stock, ticker)
-        archetype = stock.archetype if stock else None
+        archetype = _regime(route_for(ticker), stock.archetype if stock else None)
         ne = await compute_normalized_earnings(db, ticker, archetype)
         market_cap = (snapshot.valuation or {}).get("market_cap") if snapshot.valuation else None
         regime_block = _format_normalized_earnings(archetype, ne, market_cap)
@@ -208,9 +230,9 @@ The primary method prices the scenarios. Never average competing valuation metho
 Explain whether this company's growth duration, operating margin path, reinvestment/cash conversion,
 dilution and risk justify the chosen method. Companies sharing an archetype can have different
 economics. Small market cap by itself earns no premium. Cyclicals use normalized earning power;
-financial companies need capital/distribution models. For a cyclical, distinguish the common
-normalized-earnings assumption from the sensitivity that holds each case's final forecast earnings
-through maturity. Explain which business development would support a different long-run earnings level.
+financial companies need capital/distribution models. For a cyclical, describe the modeled sales
+scale and sustainable margin separately. Check the P/E on the same margin for history and forecast.
+For structural growth, assess the case-specific sales path after year three and mature profitability.
 Identify unsupported assumptions honestly.
 Compare like periods and accounting bases: fiscal-year estimates are not NTM; provider-unspecified
 EPS is not GAAP. Do not infer Wall Street price targets or use editorial opinions. A large downside gap calls for thesis/assumption review,
@@ -225,8 +247,9 @@ and each other prose field at most 60 words. The interface already displays all 
 outputs. Do not repeat dollar prices, EPS amounts, percentages, or multiples in prose, and do not
 perform new arithmetic or numeric comparisons in prose. Explain the business assumptions and
 the meaning of differences instead. Compare growth only over matching periods: a reported
-year-over-year quarter and a modeled future year are not interchangeable. Peer distance weights
-are relative closeness scores used in a weighted median; they do not need to sum to one.
+year-over-year quarter and a modeled future year are not interchangeable. For a peer basket, economic similarity weights
+are normalized across eligible peers. The reciprocal of their pooled earnings yield gives the
+basket P/E before any company adjustment. Distinguish it from a company's own historical median.
 When cash flow constrains buybacks, the calculator carries additional dilution into the funded
 EPS and DCF path. The requested forecast remains in the audit; no revenue or profit is raised
 to fund repurchases. Explain any adjustment as a capital-allocation assumption.

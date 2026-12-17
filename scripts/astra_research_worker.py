@@ -7,9 +7,13 @@ import astra_host as host
 from arena_astra import inspect_web
 
 
-def check_search_context(events):
+def check_search_context(events, audit):
     """An exec may start a search that finishes during wait. Reject unrelated wrappers."""
     active, pending, completed = {}, set(), set()
+    audit["completed_search_events"] = sum(
+        event.get("type") == "item.completed" and event.get("item", {}).get("type") == "web_search"
+        for event in events)
+    finished_wrappers = 0
     for event in events:
         kind, item = event["type"], event.get("item", {})
         ident = item.get("id")
@@ -18,8 +22,13 @@ def check_search_context(events):
                 raise ValueError("Invalid research tool envelope")
             if kind == "item.started":
                 active[ident] = bool(pending)
-            elif kind == "item.completed" and not active.pop(ident, False):
-                raise ValueError("Research tool was not associated with a web search")
+            elif kind == "item.completed":
+                finished_wrappers += 1
+                if not active.pop(ident, False):
+                    # Retain counts only. No request, query, host code or analyst answer.
+                    audit.update(unassociated_wrapper_number=finished_wrappers,
+                                 preceding_searches=len(completed))
+                    raise ValueError("Research tool was not associated with a web search")
         elif item.get("type") == "web_search":
             if not isinstance(ident, str) or not ident or ident in completed:
                 raise ValueError("Missing or repeated web search ID")
@@ -50,7 +59,7 @@ def inspect_research(raw, calls, path, key):
                  tools=sorted({name if name in ("exec", "wait") else "other" for name in labels}))
     wrappers, searches = [], []
     try:
-        check_search_context(events)
+        check_search_context(events, audit)
         # The shared adapter checks exec/wait IDs and lifecycles, requires a
         # completed search and delegates every other event to the strict host.
         result = inspect_web(raw, searches, wrappers)

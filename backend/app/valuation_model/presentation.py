@@ -100,7 +100,9 @@ def price_target_payload(pt, *, today=None, latest_financial_end=None):
     if method.get("disagreement"):
         check = explain_gap(method, pt.scenarios, pt.price_at, as_of=pt.as_of)
         if check:
-            method["disagreement"]["check"] = check
+            # The in-memory target can share this dict with the exact judge input.
+            # Keep presentation details out of that reviewed packet.
+            method["disagreement"] = {**method["disagreement"], "check": check}
     ready = method.get("status") == "ready"
     if ready:
         if any(str(adj).startswith("revenue_yoy_path ") and "adjusted to" in adj
