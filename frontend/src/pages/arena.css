@@ -11,7 +11,10 @@
 .arena-grid {display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:start}
 .arena-grid article, .arena-curves {padding:18px 21px; background:var(--color-surface); border:1px solid var(--color-rule); border-radius:11px; min-width:0}
 .arena-grid h3 {font-size:15px; font-weight:650; letter-spacing:-.15px}
-.arena-grid details,.arena-method {border-top:1px solid var(--color-rule); margin-top:12px; padding-top:10px}
+.arena-grid details,.arena-average {margin:14px 0 10px; padding:12px 16px; border-radius:8px; background:var(--color-surface-2); font-size:13px}
+.arena-average summary {font-weight:560; cursor:pointer}
+.arena-average small {display:block; margin-top:10px}
+.arena-method {border-top:1px solid var(--color-rule); margin-top:12px; padding-top:10px}
 .arena-grid details details {margin:0; padding:9px 0; border-color:var(--color-rule-soft)}
 .arena-grid p strong {color:var(--color-ink); font-weight:580}
 .arena-value {align-items:baseline; justify-content:flex-start; margin-top:11px; gap:10px}

@@ -1,4 +1,4 @@
-"""Stock-only Arena accounting. All allocations are locked before the next opening print."""
+"""Stock-only Arena accounting. Prospective orders and explicitly identified assumed fills."""
 from copy import deepcopy
 from math import floor, isclose
 
@@ -71,6 +71,17 @@ def corporate_actions(state, symbol, row):
         eng.event(state, "dividend", symbol=symbol, amount=amount)
 
 
+def purchase(state, order, qty, cost):
+    """Post a funded purchase, preserving the original thesis across additions."""
+    require(qty > 0 and 0 < cost <= state["cash"], "Unfunded purchase")
+    state["cash"] = money(state["cash"] - cost)
+    p = state["positions"].setdefault(order["symbol"], dict(
+        entry_session=state["last_session"], quantity=0, cost_basis=0.,
+        thesis=order["thesis"], invalidation=order["invalidation"]))
+    p["quantity"] += qty
+    p["cost_basis"] = money(p["cost_basis"] + cost)
+
+
 def fill(state, order, ref):
     s, quantity = order["symbol"], order["quantity"]
     day = state["last_session"]
@@ -90,12 +101,7 @@ def fill(state, order, ref):
             return
         fee = eng.fee(qty, RULES)
         cost = eng.fill_cash(qty, price, fee, True)
-        state["cash"] = money(state["cash"] - cost)
-        if not p:
-            p = state["positions"][s] = dict(entry_session=day, quantity=0, cost_basis=0.,
-                                             thesis=order["thesis"], invalidation=order["invalidation"])
-        p["quantity"] += qty
-        p["cost_basis"] = money(p["cost_basis"] + cost)
+        purchase(state, order, qty, cost)
         change, pnl = -cost, None
     else:
         qty = quantity
@@ -122,7 +128,13 @@ def audit(state):
         s, kind = event["symbol"], event["kind"]
         if kind in ("buy_fill", "sell_fill"):
             qty = event["quantity"]
-            change = eng.fill_cash(qty, event["price"], eng.fee(qty, RULES), kind == "buy_fill")
+            charges = eng.fee(qty, RULES)
+            if event.get("method") == "session_average":
+                # The assumed price is exactly the mean. Charge friction separately, once.
+                friction = money(qty * event["price"] * RULES["slippage_bps"] / 10000)
+                require(kind == "buy_fill" and event["slippage_cost"] == friction, "Average cost mismatch")
+                charges = money(charges + friction)
+            change = eng.fill_cash(qty, event["price"], charges, kind == "buy_fill")
             cash = money(cash + (change if kind == "sell_fill" else -change))
             fees = money(fees + eng.fee(qty, RULES))
             shares[s] = shares.get(s, 0) + (qty if kind == "buy_fill" else -qty)
@@ -140,6 +152,16 @@ def audit(state):
     gain = sum(p["quantity"]*p["last_close"] - p["cost_basis"] for p in positions.values())
     require(abs(eng.equity(state) - RULES["initial_cash"] - state["realized_pnl"]
                 - state["dividends"] - gain) < .011, "P&L discrepancy")
+
+
+def close_session(state, prices):
+    day = state["last_session"]
+    for s, p in state["positions"].items():
+        p["last_close"] = prices[s][day]["close"]
+    audit(state)
+    eq = eng.equity(state)
+    state["history"].append(dict(session=day, equity=eq, cash=state["cash"],
+                                 gross_fraction=1-state["cash"]/eq))
 
 
 def advance(previous, prices, days):
@@ -161,10 +183,5 @@ def advance(previous, prices, days):
         for o in sorted(state["pending"], key=lambda order: order["action"] == "buy"):
             fill(state, o, prices[o["symbol"]][day]["open"])
         state["pending"] = []
-        for s, p in state["positions"].items():
-            p["last_close"] = prices[s][day]["close"]
-        audit(state)
-        eq = eng.equity(state)
-        state["history"].append(dict(session=day, equity=eq, cash=state["cash"],
-                                     gross_fraction=1-state["cash"]/eq))
+        close_session(state, prices)
     return state

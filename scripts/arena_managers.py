@@ -120,6 +120,34 @@ def unique_fields(pairs):
     return dict(pairs)
 
 
+def citation(value):
+    """Accept a bare HTTP(S) URL or one complete Markdown link. Never render the label."""
+    if not isinstance(value, str) or len(value) > 4096 or any(
+            ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError("Malformed citation")
+    url = value.strip()
+    if url.startswith("["):
+        match = re.fullmatch(r"\[[^\[\]]{1,2048}\]\((https?://[^\s<>]+)\)", url, re.I)
+        if not match:
+            raise ValueError("Malformed citation")
+        url = match[1]
+        # Don't absorb a second link, prose or a trailing parenthesis into the destination.
+        depth = 0
+        for char in url:
+            depth += (char == "(") - (char == ")")
+            if depth < 0:
+                break
+        if depth or "](" in url:
+            raise ValueError("Malformed citation")
+    if len(url) > 2048 or any(c.isspace() or c in '<>"\\' for c in url):
+        raise ValueError("Malformed citation")
+    link = urlsplit(url)
+    if (link.scheme not in ("http", "https") or not link.hostname
+            or link.username is not None or link.port == 0):
+        raise ValueError("Invalid citation")
+    return url
+
+
 def decode(raw, job):
     if isinstance(raw, str):
         block = re.fullmatch(r"```(?:json)?\s*(.+?)\s*```", raw.strip(), re.S)
@@ -132,14 +160,11 @@ def decode(raw, job):
     sources = raw["sources"]
     if not isinstance(sources, list) or not 1 <= len(sources) <= 128:
         raise ValueError("Missing or excessive citations")
-    for url in sources:
-        if not isinstance(url, str) or len(url) > 2048 or any(c.isspace() for c in url):
-            raise ValueError("Malformed citation")
-        link = urlsplit(url)
-        if link.scheme not in ("http", "https") or not link.hostname or link.username is not None:
-            raise ValueError("Invalid citation")
     if not isinstance(raw["decisions"], list):
         raise ValueError("Expected a list of decisions")
+    # Preserve the original provider response for replay and audit.
+    raw = dict(raw, sources=[citation(s) for s in sources],
+               decisions=[dict(d) if isinstance(d, dict) else d for d in raw["decisions"]])
     seen, count, total = set(), 0, 0.
     for row in raw["decisions"]:
         if not isinstance(row, dict) or set(row) != {"symbol", "action", "target_pct", "thesis", "invalidation"}:

@@ -53,6 +53,29 @@ def load_days(folder, reg):
                   and all(revised["accounts"][k] == result["accounts"][k] for k in ("spy","qqq"))
                   and set(revised["managers"]) == set(MANAGERS) and set(revised["accounts"]) == set(BOOKS))
             head, result = digest(seal), revised
+        correction = folder / "dec17-average"
+        if day == "2026-12-17" and correction.exists():
+            seal = read(correction/"seal.json")
+            check(seal["previous"] == head and result["session"] == "2026-12-16"
+                  and result["managers"]["astra"]["status"] == "failed")
+            amended = sealed(correction, seal)
+            note, accounts, analyst = (amended[k] for k in ("average_execution", "accounts", "astra"))
+            check(note["method"] == "session_average" and note["minutes"] == 390 and note["session"] == day
+                  and note["original_error"] == "Malformed citation" and analyst["status"] == "assumed"
+                  and set(accounts) == set(BOOKS) and len(analyst["checks"]) == 10)
+            for k in BOOKS:
+                check(accounts[k]["history"][:-1] == result["accounts"][k]["history"]
+                      and accounts[k]["last_session"] == accounts[k]["history"][-1]["session"] == day
+                      and not accounts[k]["pending"])
+            fills = [e for e in accounts["astra"]["events"] if e.get("method") == "session_average"]
+            check(len(fills) == 10 and all(e["session"] == day and e["kind"] == "buy_fill" for e in fills)
+                  and [(e["symbol"],e["quantity"],e["price"]) for e in fills] ==
+                      [(c["symbol"],c["quantity"],c["price"]) for c in analyst["checks"]])
+            # A new close, but no extra model review. Keep the original decision date.
+            result = dict(result, accounts=accounts, marked_through=day,
+                          managers=dict(result["managers"], astra=analyst),
+                          average_execution={k:note[k] for k in ("session", "recorded_at", "minutes", "original_error")})
+            head = digest(seal)
         records.append(result)
     check(head == verification["head"])
     return verification, records
@@ -139,7 +162,7 @@ def snapshot(root):
     end = records[-1]
     states = end["accounts"]
     dates = [r["session"] for r in states["astra"]["history"]]
-    check(dates == sorted(set(dates)) and dates[0] == records[0]["session"] and dates[-1] == end["session"])
+    check(dates == sorted(set(dates)) and dates[0] == records[0]["session"] and dates[-1] == end.get("marked_through", end["session"]))
     books = {k: measure(v, dates) for k,v in states.items()}
     check(all(b["start"] == reg["rules"]["initial_cash"] for b in books.values()))
     # Evening marks can lead the morning studies by one session. Compare only exact common dates.
@@ -157,7 +180,8 @@ def snapshot(root):
                 comparison.update(peers)
     except ERRORS:
         comparison = {}
-    reviews = [dict(day=r["day"], session=r["session"], launch_correction=r.get("launch_correction"), managers={
+    reviews = [dict(day=r["day"], session=r["session"], launch_correction=r.get("launch_correction"),
+                    average_execution=r.get("average_execution"), managers={
         k: {field: v[field] for field in ("status", "at", "report", "searches", "orders", "checks")}
         for k, v in r["managers"].items()}) for r in records]
     return dict(phase="running", eligible=end["eligible"], dates=dates, books=books, reviews=reviews,

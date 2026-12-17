@@ -86,6 +86,29 @@ class ArenaView(unittest.TestCase):
         store(correction/"result.json",{})
         self.assertEqual(arena.view()["phase"], "unavailable")
 
+    def test_post_close_correction_does_not_create_a_review(self):
+        self.publish(2)
+        path = self.folder/"dec17-average"
+        books = {k:account(self.days[:3],[100000,105000,90000]) for k in arena.BOOKS}
+        checks = [dict(symbol="U"+str(i),quantity=5,price=101.,status="assumed") for i in range(10)]
+        books["astra"]["events"] = [dict(c,kind="buy_fill",session=self.days[2],method="session_average")
+                                     for c in checks]
+        note = dict(session=self.days[2],recorded_at="2026-12-17T22:01:00Z",original_error="Malformed citation",
+                    minutes=390,method="session_average")
+        amended = dict(accounts=books, astra=dict(self.at,status="assumed",checks=checks),
+                       average_execution=note, protocol="private")
+        self.head = seal(path,self.head,amended)
+        self.assertEqual(arena.view()["phase"], "unavailable")
+        view = self.publish(2)
+        self.assertEqual(view["dates"], self.days[:3])
+        self.assertEqual(len(view["reviews"]),2)
+        self.assertEqual(view["reviews"][-1]["managers"]["astra"]["status"],"assumed")
+        self.assertEqual(view["books"]["astra"]["fills"],10)
+        self.assertNotIn("private",json.dumps(view))
+        self.assertEqual(self.publish(3)["reviews"][1]["average_execution"]["minutes"],390)
+        store(path/"result.json",{})
+        self.assertEqual(arena.view(),{"phase":"unavailable"})
+
     def test_unchanged_history_and_broken_receipt(self):
         result = self.publish(3)
         self.assertAlmostEqual(result["books"]["opus"]["drawdown"],1-90000/105000)

@@ -812,3 +812,25 @@ the original receipt chain. It retains the failed attempts and records whether
 a replacement Astra request was made. Opus uses the exact first report. The
 correction requires the original source hashes and failure conditions. Ordinary
 daily runs cannot use this exception or request a second opinion.
+
+### December 17 assumed entries
+
+The Arena now accepts a bare HTTP(S) address or a single Markdown link per
+citation. It validates the extracted destination and keeps the original
+response. Allocation, identity, timing and public research checks still apply.
+
+A separate, user-authorized paper adjustment follows the December 16 review.
+Its original rejection remains sealed. A linked receipt holds the prior and
+revised protocol evidence, the actual recording time and the market data.
+Astra's ten targets came from the saved pre-open submission. The December 16
+close determines whole shares. The assumed December 17 price is the arithmetic
+mean of all 390 regular-session one-minute closes, excluding any extra closing
+summary print. Missing or duplicate minutes invalidate the calculation.
+Commissions and the usual 5 bp of slippage are charged separately so the
+recorded entry price equals the mean.
+
+Only those Astra entries use this assumption. The other books follow their
+original instructions. The adjustment marks all books at the same close and
+does not generate a new opinion or consume the evening review. The journal
+identifies the affected entries. Returns including that session reflect
+different entry conventions.

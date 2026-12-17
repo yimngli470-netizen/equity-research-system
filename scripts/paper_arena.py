@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import tempfile
 
+import arena_average as average
 import arena_book as book
 import arena_market as market
 from arena_market import f, require, PASSIVE
@@ -38,7 +39,7 @@ def registration(first):
     paths = [Path(__file__), Path(f.__file__), Path(f.eng.__file__), Path(f.cal.__file__),
              Path(f.model.__file__), api/"assessments/opus.py", api/"llm/client.py"]
     paths.extend(Path(__file__).with_name(name+".py") for name in
-                 ("arena_managers", "arena_market", "arena_book", "arena_astra"))
+                 ("arena_managers", "arena_market", "arena_book", "arena_astra", "arena_average"))
     return dict(study="arena-013", first=first, models=MODELS, rules=book.RULES, passive=PASSIVE,
                 source={p.name: f.checksum(p) for p in paths},
                 universe="Open US exchange-listed equities", horizon="3–5 years",
@@ -246,24 +247,32 @@ def launch_amendment(original, start, head, states, jobs, listed, memory, curren
 
 
 
-def replay(reg, command="verify"):
+def replay(reg, command="verify", expected_head=None):
     current = registration(reg["first"])
-    legacy = reg != current
+    prior = average.prior_protocol(current)
+    upgraded = reg == launch_protocol(prior)
+    base = prior if upgraded else current
+    legacy = reg != base
     repairing = command in ("repair-opus", "repair-both")
-    require(reg == (launch_protocol(current) if legacy else current)
-            and (legacy or not repairing), "Changed Arena protocol")
+    issuing = command == "assume-dec17"
+    require(reg == (launch_protocol(base) if legacy else base)
+            and (legacy or not repairing) and (upgraded or not issuing), "Changed Arena protocol")
+    require(not upgraded or issuing or (ROOT/average.FOLDER).exists(), "Missing average correction")
+    require(upgraded or not (ROOT/average.FOLDER).exists(), "Unexpected average correction")
     require(not legacy or repairing or (ROOT/"launch-receipt").exists(), "Missing launch correction")
     require(not any((ROOT/"attempts").glob("*")), "Unsealed Arena attempt. Preserve for inspection.")
     head = f.digest(reg)
     states = {k: book.empty() for k in (*MODELS, *PASSIVE)}
     memory, days = {}, []
+    last_review = None
     for path in sorted((ROOT/"days").glob("*")):
         seal = f.read(path / "seal.json")
         require(seal == dict(previous=head, hashes=f.files(path)), "Changed Arena seal " + path.name)
         start = f.model.load(path/"start.json")
         session = start["session"]
         require(session >= reg["first"] and f.eng.next_session(session) == path.name
-                and (not days or session > states["astra"]["last_session"]), "Review sequence mismatch")
+                and (not last_review or session > last_review), "Review sequence mismatch")
+        last_review = session
         marked, benchmarks = mark(path, states, session, False)
         directory = f.read(path/"listings.json")
         listed = market.listings(directory, session, start["at"])
@@ -273,13 +282,20 @@ def replay(reg, command="verify"):
         require(expected == f.read(path/"result.json"), "Research or portfolio replay mismatch")
         head, states = f.digest(seal), expected["accounts"]
         if legacy and not days:
-            head, states = launch_amendment(path, start, head, states, jobs, listed, memory, current, command)
+            head, states = launch_amendment(path, start, head, states, jobs, listed, memory, base, command)
+        if upgraded and path.name == average.DAY:
+            if issuing:
+                require(expected_head == head == f.read(ROOT/"dashboard.json")["head"],
+                        "Expected the last verified pre-correction head")
+            head, states = average.continuation(ROOT, head, current, states, memory, start,
+                                                jobs["astra"], listed, issue=issuing)
         days.append(path.name)
     require(not legacy or days, "Missing initial failed receipt")
+    require(not upgraded or average.DAY in days, "No original average correction review")
     return head, states, memory, days
 
 
-def run(command):
+def run(command, expected_head=None):
     manifest = ROOT / "manifest.json"
     session = review_session(f.now())
     if command == "preview":
@@ -292,12 +308,14 @@ def run(command):
         first = session or f.eng.next_session((local-timedelta(days=1)).isoformat())
         f.write_once(manifest, registration(first))
     reg = f.read(manifest)
-    if command in ("repair-opus", "repair-both"):
-        replay(reg, command)
+    if command in ("repair-opus", "repair-both", "assume-dec17"):
+        replay(reg, command, expected_head)
     head, states, memory, days = replay(reg)
     status = "registered" if command == "register" else "verified"
     if command == "tick":
-        status = tick(reg, head, states, memory, states["astra"]["last_session"])
+        # An accounting correction can mark a close before its scheduled review.
+        last_review = f.read(ROOT/"days"/days[-1]/"result.json")["session"] if days else None
+        status = tick(reg, head, states, memory, last_review)
         if status == "recorded":
             head, states, _, days = replay(reg)
     last = days[-1] if days else None
@@ -311,17 +329,24 @@ def run(command):
     with tempfile.NamedTemporaryFile("w", dir=ROOT, delete=False) as fp:
         json.dump(snapshot, fp, allow_nan=False)
     os.replace(fp.name, ROOT/"dashboard.json")
-    return dict(status=status, first_close=reg["first"], next_open=last, head=head,
+    reviews = {k: v["status"] for k,v in f.read(source/"result.json")["managers"].items()} if last else {}
+    if last == average.DAY and (ROOT/average.FOLDER).is_dir():
+        reviews["astra"] = "assumed"
+    return dict(status=status, first_close=reg["first"], next_open=f.eng.next_session(through) if through else None, head=head,
                 missed=snapshot["missed"], through=through,
                 accounts={k: dict(equity=f.eng.equity(v), pending=len(v["pending"])) for k,v in states.items()},
-                reviews={k: v["status"] for k,v in f.read(source/"result.json")["managers"].items()}
-                if last else {})
+                reviews=reviews)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["preview", "register", "verify", "tick", "repair-opus", "repair-both"])
-    command = parser.parse_args().command
+    parser.add_argument("command", choices=["preview", "register", "verify", "tick", "repair-opus", "repair-both",
+                                            "assume-dec17"])
+    parser.add_argument("--expected-head", help="Required for the one-time December 17 correction")
+    args = parser.parse_args()
+    command = args.command
+    if bool(args.expected_head) != (command == "assume-dec17"):
+        parser.error("--expected-head is required only for assume-dec17")
     f.activate()
     if command == "preview":
         print(json.dumps(run(command)))
@@ -336,7 +361,7 @@ def main():
         except BlockingIOError:
             print("in_progress")
             return
-        print(json.dumps(run(command)))
+        print(json.dumps(run(command, args.expected_head)))
 
 
 if __name__ == "__main__":

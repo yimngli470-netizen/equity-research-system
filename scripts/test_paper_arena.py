@@ -101,7 +101,7 @@ class Arena(unittest.TestCase):
             with self.assertRaises(ValueError):
                 arena_astra.inspect_web(stream(*items), [], [])
 
-    def launch(self, retry):
+    def launch(self, retry, stop_at_launch=False):
         reg = arena.launch_protocol(arena.registration(SESSIONS[0]))
         (self.root/"manifest.json").write_text(json.dumps(reg))
         def reject(path, job):
@@ -129,6 +129,8 @@ class Arena(unittest.TestCase):
         self.assertEqual(self.analyst.call_count, int(retry))
         if retry:
             self.assertEqual(self.analyst.call_args.args[1]["author"], "astra")
+        if stop_at_launch:
+            return
         self.set_day(1)
         self.rows["opus"] = report(decision("OTHER",None))
         self.assertEqual(arena.run("tick")["accounts"]["opus"]["equity"],99996.5)
@@ -142,6 +144,110 @@ class Arena(unittest.TestCase):
 
     def test_launch_recovery(self):
         self.launch(True)
+
+    def test_citations_accept_one_link_without_changing_evidence(self):
+        job = question("astra", SESSIONS[1], {}, book.empty(), book.RULES, None)
+        source = "https://example.org/a_(filing)?x=1&y=2"
+        doc = dict(report(decision()), sources=[f"[Company filing]({source})", "https://sec.gov/"])
+        raw = deepcopy(doc)
+        self.assertEqual(decode(doc, job)["sources"], [source, "https://sec.gov/"])
+        self.assertEqual(doc, raw)
+        for link in ["[link](javascript:alert(1))", "[A](https://bad.example) [B](https://example.org)",
+                     "[A](https://user@example.org)", "[A](https://example.org) some prose",
+                     "[A](https://example.org/a b)", "[A](https://example.org/a))", "https://a\\b",
+                     "https://example.org:bad/", "[A](data:text/html,hello)", "ftp://example.org",
+                     "[A](https://example.org/\n)", "https://example.org" + "x"*2050]:
+            with self.subTest(link=link[:30]), self.assertRaises(ValueError):
+                decode(dict(doc, sources=[link]), job)
+        with self.assertRaisesRegex(ValueError, "allocation"):
+            decode(dict(doc, decisions=[decision(target=17)]), job)
+
+    @staticmethod
+    def minutes(s):
+        pkg = chart(s, [SESSIONS[2]])
+        data = pkg["chart"]["result"][0]
+        data["meta"]["dataGranularity"] = "1m"
+        start, end = arena.average.session_seconds()
+        data["timestamp"] = list(range(start, end + 1, 60))
+        data["indicators"]["quote"] = [{"close":[99.,103.]*195 + [9999.]}]
+        return pkg
+
+    def test_average_checks_every_regular_minute(self):
+        data = self.minutes("EXTRA")
+        day = dict(low=96., high=104., split=1.)
+        self.assertEqual(arena.average.minute_mean("EXTRA", data, day), 101.)
+        for change in ("duplicate", "gap", "null", "wrong", "nan"):
+            pkg = deepcopy(data)
+            d = pkg["chart"]["result"][0]
+            if change == "duplicate":
+                d["timestamp"][3] = d["timestamp"][2]
+            elif change == "gap":
+                d["timestamp"].pop(200)
+            elif change == "wrong":
+                d["meta"]["symbol"] = "OTHER"
+            else:
+                d["indicators"]["quote"][0]["close"][0] = None if change == "null" else float("nan")
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                arena.average.minute_mean("EXTRA", pkg, day)
+
+    def test_average_correction_preserves_record_and_evening_decision(self):
+        current = arena.registration(SESSIONS[0])
+        prior = arena.average.prior_protocol(current)
+        symbols = ["U"+str(i) for i in range(10)]
+        def old_decode(raw, job):
+            if job["author"] == "astra":
+                raise ValueError("Malformed citation")
+            return decode(raw, job)
+        with patch.object(arena, "registration", return_value=prior), \
+             patch.object(arena.average, "prior_protocol", return_value=current):
+            self.launch(False, stop_at_launch=True)
+            self.set_day(1)
+            self.rows["opus"] = report(decision("OTHER",None))
+            self.rows["astra"] = dict(report(*(decision(s, 9.6) for s in symbols)),
+                                      sources=["[Original research](https://example.org/)"])
+            with patch.object(arena, "decode", side_effect=old_decode):
+                failed = arena.run("tick")
+        self.assertEqual(failed["reviews"]["astra"], "failed")
+        self.analyst.reset_mock()
+        self.set_day(2)
+        before = f.files(self.root/"days")
+        def with_minutes(url):
+            if "interval=1m" in url:
+                return json.dumps(self.minutes(urlsplit(url).path.rsplit("/",1)[1]))
+            return self.fetch(url)
+        self.feed.side_effect = with_minutes
+        with self.assertRaisesRegex(ValueError, "pre-correction head"):
+            arena.run("assume-dec17", "wrong")
+        applied = arena.run("assume-dec17", failed["head"])
+        self.assertEqual(f.files(self.root/"days"), before)
+        self.assertEqual(applied["accounts"]["astra"], dict(equity=98981.5, pending=0))
+        self.assertEqual(applied["reviews"]["astra"], "assumed")
+        self.assertEqual(applied["through"],SESSIONS[2])
+        self.assertEqual(applied["next_open"],SESSIONS[3])
+        self.feed.reset_mock()
+        self.assertEqual(applied,arena.run("verify"))
+        self.feed.assert_not_called()
+        self.analyst.assert_not_called()
+        with self.assertRaises(ValueError):
+            arena.run("assume-dec17",failed["head"])
+        self.rows["astra"] = report(*(decision(s,None) for s in symbols))
+        self.rows["astra"]["sources"] = ["[New research](https://example.org/after)"]
+        regular = arena.run("tick")
+        self.assertEqual(regular["status"], "recorded")
+        self.assertEqual(regular["reviews"]["astra"], "accepted")
+        self.assertEqual(regular["accounts"], applied["accounts"])
+        self.assertEqual(arena.run("tick")["status"], "already_recorded")
+        self.assertEqual(self.analyst.call_count, 2)
+        packets = {c.args[1]["author"]:c.args[1]["prompt"]["portfolio"] for c in self.analyst.call_args_list}
+        self.assertEqual(set(packets["astra"]["holdings"]),set(symbols))
+        self.assertEqual(len(packets["astra"]["recent_activity"]),10)
+        self.assertEqual(packets["astra"]["prior_review"]["sources"], ["https://example.org/"])
+        self.assertEqual(set(packets["opus"]["holdings"]),{"OTHER"})
+        self.set_day(3)
+        self.assertEqual(arena.run("tick")["accounts"],applied["accounts"])
+        (self.root/arena.average.FOLDER/"minutes"/"U1.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError,"average correction seal"):
+            arena.run("verify")
 
     def test_calendar_and_registration(self):
         self.assertIsNone(arena.review_session("2026-12-15T15:00:00Z"))

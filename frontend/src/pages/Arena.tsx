@@ -20,15 +20,16 @@ type Board = Partial<Record<Lane,Book>> & Record<Manager|'spy'|'qqq',Book>;
 type Decision = {symbol:string; thesis:string; invalidation:string; action:string; target_pct:Metric};
 type Order = Decision & {quantity:number; activation_session:string; reference:number};
 type Activity = {id:number; kind:string; session:string; symbol:string; quantity?:number; price?:number;
-  net_pnl?:number; amount?:number; ratio?:number; reason?:string; fee?:number};
+  net_pnl?:number; amount?:number; ratio?:number; reason?:string; fee?:number; method?:string; slippage_cost?:number; cash_change?:number};
 type Detail = {positions:{symbol:string; quantity:number; price:number; close:number; since:string;
   net:number; thesis:string; invalidation:string}[]; pending:Order[]; events:Activity[];
   costs:number; realized:number; outside:Metric; dividends:number};
 type Verdict = {status:string; searches:number; at:string; orders:Order[];
-  checks:{symbol:string; reason?:string; status:string}[];
+  checks:{symbol:string; reason?:string; status:string; quantity?:number; price?:number; sizing_price?:number}[];
   report:{summary:string; decisions:Decision[]; sources:string[]} | null};
 type Review = {session:string; day:string; managers:Record<Manager,Verdict>;
-  launch_correction?:{at:string; astra_recovery:boolean}|null};
+  launch_correction?:{at:string; astra_recovery:boolean}|null;
+  average_execution?:{session:string; recorded_at:string; minutes:number; original_error:string}|null};
 type Settings = {first:string; in_progress:boolean; models:Record<Manager,string>; verified:string;
   missed:string[]; rules:{initial_cash:number; target_limit_pct:number; max_positions:number;
   slippage_bps:number; minimum_commission:number; commission_per_share:number}};
@@ -51,6 +52,8 @@ function Key({lane}:{lane:Lane}) {
 
 function ManagerBook({data, name}:{data:Live; name:Manager}) {
   const book=data.books[name], m=data.managers[name], review=data.reviews.at(-1)!.managers[name];
+  const latest=data.reviews.at(-1)!;
+  const posted=latest.average_execution?.session===data.dates.at(-1);
   const buys=m.pending.filter(o=>o.action==='buy').length, sells=m.pending.length-buys;
   return <article className="arena-book">
     <header><h3><Key lane={name}/></h3><small>{data.models[name]}</small></header>
@@ -59,7 +62,9 @@ function ManagerBook({data, name}:{data:Live; name:Manager}) {
     <div className="arena-line"><span>{cash(book.cash)} cash</span><span>{book.holdings.length} held</span>
       <span>{book.fills} {book.fills===1?'fill':'fills'}</span></div>
     <div className="arena-action">
-      {review.status !== 'accepted' ? 'Review '+words(review.status)+' · no new orders' :
+      {review.status==='assumed' ? 'Assumed purchases · session averages' :
+        posted && review.orders.length ? 'Filled at the open · '+dayLabel(latest.day) :
+        review.status !== 'accepted' ? 'Review '+words(review.status)+' · no new orders' :
         m.pending.length ? [buys && buys+' buy'+(buys===1?'':'s'),sells && sells+' sell'+(sells===1?'':'s')].filter(Boolean).join(' · ')+' pending' :
           review.checks.some(c=>c.reason) ? 'No eligible orders' : m.positions.length ? 'Hold positions' : 'Stay in cash'}
       {m.pending.length>0 && <small>For {dayLabel(m.pending[0].activation_session)} open</small>}
@@ -76,12 +81,34 @@ function ManagerBook({data, name}:{data:Live; name:Manager}) {
         <p>{p.thesis}</p><p><strong>Revisit if </strong>{p.invalidation}</p>
       </details>)}
       {m.events.length===0 && <p>No fills or corporate actions yet.</p>}
-      {m.events.slice().reverse().map(e=><p key={e.id}><b>{e.session} · {e.symbol}</b> · {words(e.kind)}
+      {m.events.slice().reverse().map(e=><p key={e.id}><b>{e.session} · {e.symbol}</b> · {e.method==='session_average'?'assumed buy at session average':words(e.kind)}
         {e.quantity!=null && ' × '+e.quantity}{e.price!=null && ' at '+cash(e.price)}
+        {e.slippage_cost!=null && ' · '+cash(e.slippage_cost)+' slippage'}
         {e.fee!=null && ' · '+cash(e.fee)+' fee'}{e.net_pnl!=null && ' · '+cash(e.net_pnl)+' net'}
         {e.amount!=null && ' · '+cash(e.amount)}{e.ratio && ' × '+e.ratio}{e.reason && ' · '+e.reason}</p>)}
     </details>
   </article>;
+}
+
+function AverageEntries({data}:{data:Live}) {
+  const review=data.reviews.find(r=>r.average_execution);
+  const note=review?.average_execution;
+  if (!note || !review) return null;
+  const fills=data.managers.astra.events.filter(e=>e.method==='session_average' && e.session===note.session);
+  return <details className="arena-average">
+    <summary>Astra · {fills.length} assumed buys at {dayLabel(note.session)} average prices</summary>
+    <p>The {dayLabel(review.session)} report was initially rejected because its citations used Markdown.
+      We used the saved targets and prior closing prices to size whole shares. Each assumed entry is the mean of
+      {' '}{note.minutes} one-minute closing prices during regular trading. Commission and slippage are separate costs.</p>
+    <div className="perf-table arena-table" tabIndex={0}><table aria-label="Assumed Astra purchase prices">
+      <thead><tr>{['Stock','Shares','Average entry','Commission','Slippage','Cash spent'].map(h=><th key={h}>{h}</th>)}</tr></thead>
+      <tbody>{fills.map(e=><tr key={e.id}><td>{e.symbol}</td><td>{e.quantity}</td>
+        <td>{cash(e.price!)}</td><td>{cash(e.fee!)}</td><td>{cash(e.slippage_cost!)}</td>
+        <td>{cash(-e.cash_change!)}</td></tr>)}</tbody>
+    </table></div>
+    <small>Recorded after the close on {new Date(note.recorded_at).toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'})}.
+      {' '}The original rejection remains in the audit history.</small>
+  </details>;
 }
 
 function Curves({dates,books,shown}:{dates:string[];books:Board;shown:Lane[]}) {
@@ -172,8 +199,10 @@ function ReviewNotes({name,review,reference}:{name:Manager;review:Review;referen
         const outside=reference.length>0 && !reference.includes(d.symbol);
         return <details key={d.symbol}>
           <summary><b>{d.symbol}</b>{outside && <sup title="Outside the technical universe">⁕</sup>}
-            <span>{order?words(order.action)+' × '+order.quantity:check?.reason || 'Hold'}</span>
+            <span>{check?.status==='assumed'?'Assumed buy × '+check.quantity+' at '+cash(check.price!):
+              order?words(order.action)+' × '+order.quantity:check?.reason || 'Hold'}</span>
             {d.target_pct!=null && <small>{d.target_pct}% target</small>}</summary>
+          {check?.sizing_price!=null && <p>Sized at {cash(check.sizing_price)} · {dayLabel(review.day)} session average fill.</p>}
           {order && <p>Submitted for {dayLabel(review.day)} · {cash(order.reference)} sizing price</p>}
           <p>{d.thesis}</p><p><strong>What changes the view</strong> · {d.invalidation}</p>
         </details>;
@@ -182,7 +211,7 @@ function ReviewNotes({name,review,reference}:{name:Manager;review:Review;referen
         <ol>{report.sources.map((url,i)=><li key={i}>
           <a target="_blank" rel="noopener noreferrer" href={url}>{url}</a></li>)}</ol>
       </details>
-      <small className="arena-time">Recorded {new Date(r.at).toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'})}</small>
+      <small className="arena-time">{r.status==='assumed'?'Original submission':'Recorded'} {new Date(r.at).toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'})}</small>
     </>}
   </article>;
 }
@@ -197,7 +226,9 @@ function Journal({data}:{data:Live}) {
         {data.reviews.slice().reverse().map(v=><option key={v.session} value={v.session}>{dayLabel(v.session)}</option>)}
       </select>
     </div>
-    <p>{dayLabel(r.session)} close · Orders for {dayLabel(r.day)} open. Select a stock to see the thesis and exit criteria.
+    <p>{dayLabel(r.session)} close · {r.average_execution?
+      'Opus used the '+dayLabel(r.day)+' open. Astra used assumed session averages.':
+      'Orders for '+dayLabel(r.day)+' open.'} Select a stock to see the thesis and exit criteria.
       {data.reference.length>0 && ' ⁕ Outside the technical universe.'}</p>
     {r.launch_correction && <details className="arena-correction">
       <summary>First review corrected before the open</summary>
@@ -245,6 +276,7 @@ export default function Arena({data}:{data:ArenaData}) {
         {' '}{data.eligible.toLocaleString()} listings before price checks</p>
       {data.missed.length>0 && <p className="perf-pending">Missed reviews · {data.missed.join(', ')}</p>}
       <div className="arena-grid">{managers.map(k=><ManagerBook key={k} name={k} data={data}/>)}</div>
+      <AverageEntries data={data}/>
       {data.dates.length === 1 && <p>Pending instructions have no effect on equity. Fills are checked after the next market close.</p>}
       {data.dates.length===1 && <Journal data={data}/>}
       <Scoreboard data={data}/>
