@@ -72,3 +72,52 @@ def test_mismatches_fail_closed(problem):
         evidence[comp.TOTAL][-1]["accn"] = "other"
     with pytest.raises(ValueError):
         comp.reconcile(rows, evidence, TODAY)
+
+
+def partial():
+    rows, evidence = sample()
+    evidence[comp.TOTAL] = []
+    accession = "0000000123-26-000001"
+    years = {}
+    for item in list(evidence[comp.EXPENSE]):
+        if item["form"] == "10-K":
+            years[item["end"]] = {"equity": item["val"], "expense": item["val"]}
+            if item["end"] == "2024-12-31":
+                evidence[comp.EXPENSE].append(dict(item, filed="2026-01-24", accn=accession))
+            else:
+                item["accn"] = accession
+        if item["end"] == "2025-03-31":
+            evidence[comp.TOTAL].append(dict(item))
+            next(r for r in rows if str(r.period_end_date) == item["end"]).stock_based_comp = item["val"]
+    evidence["equity_note"] = dict(years=years, accession=accession, filed="2026-01-24",
+        url="https://www.sec.gov/Archives/edgar/data/123/000000012326000001/example.htm")
+    return rows, evidence
+
+
+def test_partial_disclosure_preserves_direct_fact():
+    rows, evidence = partial()
+    copy, proof = comp.reconcile(rows, evidence, TODAY)
+    assert _stock_comp_ratio(copy) == .01 and proof["equity_note"]["years"]
+    assert sum(r.stock_based_comp is not None for r in rows) == 1
+
+
+@pytest.mark.parametrize("key", ["annual", "revision", "tag", "stored", "issuer", "accession", "unfiled"])
+def test_equity_note_requires_both_years_and_matching_direct_values(key):
+    rows, evidence = partial()
+    note = evidence["equity_note"]
+    if key == "annual":
+        note["years"]["2025-12-31"]["equity"] = 30
+    if key == "revision":
+        evidence[comp.EXPENSE][-1]["val"] += 5
+    if key == "tag":
+        evidence[comp.TOTAL][0]["val"] += 5
+    if key == "stored":
+        rows[1].stock_based_comp = 100
+    if key == "issuer":
+        note["url"] = note["url"].replace("/123/", "/321/")
+    if key == "accession":
+        note["accession"] = "0000000123-26-000002"
+    if key == "unfiled":
+        note["filed"] = "2026-08-03"
+    with pytest.raises(ValueError):
+        comp.reconcile(rows, evidence, TODAY)

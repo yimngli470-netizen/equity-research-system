@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import Markdown from '../components/primitives/Markdown';
-import type { HouseView } from '../api/client';
+import type { HouseView, ReverseDcfTest } from '../api/client';
+import ReverseDcf from '../components/detail/ReverseDcf';
 import './performance.css';
 import Arena, { type ArenaData } from './Arena';
 
@@ -28,7 +29,13 @@ type Call = {
   revision?: {deferred?:boolean; day:string; rating:string; target?:number; target_day?:string; model?:string};
   target_mark?: string; actual_price?: number; target_error?: number; target_issue?: string;
 };
-type PerformanceData = {months:number; rows:Call[]; summary:Record<Desk,Score>; as_of:string; portfolio:string[]};
+type Investigation = {
+  title:string; lead:string; detail?:string[]; driver?:string; test?:string; hurdle?:ReverseDcfTest;
+  analysts?:{author:Desk; driver?:string; test?:string; target?:number; quote?:number; annual?:number}[];
+};
+type MethodScore = {profile:string; policy:number; vintage:string; method:string; paired:boolean; issued:boolean;
+  total:number; due_first:string; graded:number; tickers:number; hits:number; mae:number|null};
+type PerformanceData = {investigations?:Record<string,Investigation[]>; method_scores?:MethodScore[]; months:number; rows:Call[]; summary:Record<Desk,Score>; as_of:string; portfolio:string[]};
 type Account = {
   fees:number; modeled_slippage:number;
   equity:number; return_fraction:number; max_drawdown:number; mean_close_exposure:number; closed_trades:number;
@@ -145,6 +152,28 @@ function Explanation({r}:{r:Call}) {
   </div>;
 }
 
+function MethodScores({scores}:{scores:MethodScore[]}) {
+  const graded = scores.reduce((n,r)=>n+r.graded,0);
+  const total = scores.reduce((n,r)=>n+r.total,0);
+  if (!total) return null;
+  return <details className="perf-guide">
+    <summary>12-month valuation methods · {graded} of {total} estimates graded</summary>
+    <p>Each estimate is one base-case calculation. A paired run has both methods on the same stock and date.
+      We count a hit within 10% of the actual close. Average absolute error uses that close as the denominator.
+      Deferred entries stay separate. Repeated forecasts can overlap.</p>
+    {!graded && <p>No method has a verified outcome here yet. First due {scores.map(s=>s.due_first).sort()[0]}.</p>}
+    <div className="perf-table" role="region" aria-label="Base case accuracy" tabIndex={0}>
+      <table><thead><tr>{['Profile','Method','Comparison','Entry','Estimates','Stocks','Graded','Hits','Avg. error','Model'].map(h=><th key={h}>{h}</th>)}</tr></thead>
+        <tbody>{scores.map(s=><tr key={[s.profile,s.policy,s.vintage,s.method,s.paired,s.issued].join('|')}>
+          <td>{clean(s.profile)} · v{s.policy}</td><td>{s.method}</td><td>{s.paired?'Paired':'Single'}</td>
+          <td>{s.issued?'Issued':'Deferred'}</td><td>{s.total}</td><td>{s.tickers}</td><td>{s.graded}</td>
+          <td>{s.graded?ratio(s.hits,s.graded):'—'}</td><td>{pct(s.mae)}</td><td>{s.vintage}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+  </details>;
+}
+
 function Fundamentals(){
   const [months,setMonths] = useState(3);
   const [annual,setAnnual] = useState(false);
@@ -169,6 +198,7 @@ function Fundamentals(){
     {data && <>
       {annual && <p>Same-run 12-month calls · House entry rating and 12-month target vs each analyst’s one-year outlook. This view begins with the first recorded request for a one-year outlook. Missing outlooks stay ungraded.</p>}
       <Scores summary={data.summary}/>
+      <MethodScores scores={data.method_scores ?? []}/>
       <details className="perf-guide"><summary>How we score a {months}-month checkpoint</summary>
         <p>Buy needs to beat SPY by more than 5 percentage points. Reduce and Sell need to trail by more than 5. Hold covers the middle. Strong calls share their direction. Ratings use adjusted returns from the next session’s close through the first close on or after the checkpoint. An open row shows progress only. The headline counts all issued ratings, including precautionary Holds. The house opinion score separately excludes decisions deferred for missing evidence or conflicting calculations. Ownership shows the judge’s thesis before risk checks. Entry reflects the final decision after those checks. Runs flagged for a possible distribution remain ungraded until share entitlements are reconciled.</p>
         <p>Targets use the nominal closing price at their own due date or next session. The direction test uses the frozen reference. Error divides the distance from the target by the actual price. A missing price, uncertain split basis or undated target leaves that test ungraded.</p>
@@ -411,37 +441,65 @@ function Technical(){
   </>;
 }
 
+function Comparison({note, insight}:{note:string; insight?:Investigation}) {
+  const [heading, ...rest] = note.split(' · ');
+  if (!insight) return <div className="perf-comparison">
+    <strong>{rest.length ? heading : 'House valuation methods'}</strong>{rest.length ? rest.join(' · ') : note}
+  </div>;
+  return <div className="perf-comparison">
+    <strong>{insight.analysts ? note : insight.title}</strong>
+    <div>{insight.lead}</div>
+    <details className="perf-why">
+      <summary>What drives the gap?</summary>
+      {insight.driver && <p><b>House judge</b> · {insight.driver}</p>}
+      {insight.analysts?.map(a=><div className="perf-source" key={a.author}>
+        <b>{desks[a.author]} · {price(a.target)}</b>
+        {a.annual != null && <small>From {price(a.quote)} · {pct(a.annual)} annualized before dividends</small>}
+        <p>{a.driver || 'No comparable assumption in this report.'}</p>
+        {a.test && <p><b>Reassessment trigger</b> · {a.test}</p>}
+      </div>)}
+      {insight.hurdle && <ReverseDcf test={insight.hurdle}/>}
+      {!!insight.detail?.length && <ul>{insight.detail.map(line=><li key={line}>{line}</li>)}</ul>}
+      {insight.test && <div className="perf-evidence"><b>What to check</b> · {insight.test}</div>}
+      <small>{insight.analysts ? 'Uses the original reports. Earnings definitions can differ.' :
+        'Sensitivity tests use the saved run. They leave the original assessment unchanged.'}</small>
+    </details>
+  </div>;
+}
+
 function Disagreements() {
-  const {data, error} = useLive<PerformanceData>('performance');
-  // A notice belongs to a run, even though the scorecard repeats it on each analyst's row.
+  const ticker = new URLSearchParams(useLocation().search).get('ticker')?.toUpperCase();
+  const {data, error} = useLive<PerformanceData>('performance'+(ticker?'?ticker='+encodeURIComponent(ticker):''));
   const reviews = new Map<string, Call>();
   for (const row of data?.rows ?? []) {
-    if (!row.legacy && row.differences?.length && !reviews.has(row.key)) reviews.set(row.key, row);
+    if (!row.legacy && row.status==='published' && row.differences?.length && !reviews.has(row.key)) reviews.set(row.key, row);
   }
   return <div className="perf-disputes">
     <div className="perf-disputes-heading">
-      <h2>Material disagreements</h2>
+      <h2>Material disagreements{ticker && ' · '+ticker}</h2>
       {data && <span>{reviews.size} {reviews.size === 1 ? 'assessment' : 'assessments'}</span>}
+      {ticker && <Link to="/track-record#disagreements">All companies</Link>}
     </div>
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p>Loading assessments…</p>}
     {data && !reviews.size && <p>No material disagreements in published assessments.</p>}
     {[...reviews.values()].map(row =>
-      <Link className="perf-dispute" key={row.key}
-        to={'/stock/' + encodeURIComponent(row.ticker) + '?assessment=' + encodeURIComponent(row.key) + '#assessment-history'}>
-        <span className="perf-dispute-ticker"><strong>{row.ticker}</strong>
-          <span>Last report · {new Date(row.issued).toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'})}</span>
-        </span>
-        <span>{row.differences?.map(note => {
-          const split = note.indexOf(' · ');
-          return <span key={note} className="perf-comparison">
-            <strong>{split < 0 ? 'House valuation methods' : note.slice(0, split)}</strong>
-            {split < 0 ? note : note.slice(split + 3)}
-          </span>;
-        })}</span>
-        <span className="perf-dispute-open">View reports <span aria-hidden="true">→</span></span>
-      </Link>)}
-    <p>Each comparison uses the same research run and horizon. We flag opposing buy and sell views, a target at least 35% above the lower target, or targets at least 10% on either side of the reference price. House valuation methods are checked separately.</p>
+      <article className="perf-dispute" key={row.key}>
+        <div className="perf-dispute-ticker"><strong>{row.ticker}</strong>
+          <span>{row.day}</span>
+          {row.distribution_review && <span>Share basis under review</span>}
+        </div>
+        <div>{row.differences?.map(note => {
+          const insight = data?.investigations?.[row.key]?.find(i=> i.analysts
+            ? note.startsWith(i.title.split(' ')[0]+' disagreement') : !/^\d+-month disagreement/.test(note));
+          return <Comparison key={note} note={note} insight={insight}/>;
+        })}</div>
+        <Link className="perf-dispute-open"
+          to={'/stock/' + encodeURIComponent(row.ticker) + '?assessment=' + encodeURIComponent(row.key) + '#assessment-history'}>
+          View reports <span aria-hidden="true">→</span>
+        </Link>
+      </article>)}
+    <p>Each comparison uses one research run and horizon. We flag opposing buy and sell views, a target at least 35% above the lower target, or targets at least 10% on either side of the reference price. House valuation methods are checked separately.</p>
   </div>;
 }
 

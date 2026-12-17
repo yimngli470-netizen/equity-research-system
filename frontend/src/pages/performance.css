@@ -78,8 +78,8 @@
 .perf-disputes p { margin: 16px 0; max-width: 95ch; line-height: 1.65; }
 .perf-dispute {
   display: grid;
-  grid-template-columns: minmax(180px, .28fr) 1fr auto;
-  align-items: center;
+  grid-template-columns: minmax(132px, .24fr) minmax(0, 1fr) auto;
+  align-items: start;
   background: var(--color-surface);
   border: 1px solid var(--color-rule);
   border-radius: 12px;
@@ -96,6 +96,19 @@
 .perf-comparison strong { font-size: var(--text-small, 12px); font-weight: 570; color: var(--color-ink-2); }
 .perf-dispute-open { align-items: center; font-size: var(--text-body, 13px); font-weight: 570; }
 .perf-dispute-open span { font-size: 17px; }
+.perf-dispute-open:hover, .perf-disputes-heading a:hover { text-decoration: underline; }
+.perf-comparison { line-height: 1.5; overflow-wrap: anywhere; }
+.perf-comparison > strong { color: var(--color-ink); font-size: 14px; font-weight: 630; }
+.perf-why { font-size: 13px; }
+.perf-why summary { padding: 4px 0; color: var(--color-ink-2); }
+.perf-why[open] summary { color: var(--color-ink); margin-bottom: 8px; }
+.perf-why ul { margin: 10px 0; padding-left: 17px; list-style: disc; }
+.perf-why li { margin: 6px 0; }
+.perf-why p { color: var(--color-ink); font-size: 13px; margin: 6px 0 10px; }
+.perf-why small { display: block; margin-top: 4px; }
+.perf-source { padding: 10px 0 2px; border-top: 1px solid var(--color-rule); }
+.perf-evidence { margin: 10px 0; padding: 12px; background: var(--color-surface-2); border-radius: 8px; }
+.perf-dispute .reverse-dcf { padding-top: 10px; border-top: 1px solid var(--color-rule); }
 @media (max-width: 730px) {
   .performance > nav { display: grid; grid-template-columns: auto auto; gap: 0 14px; font-size: 13px; }
   .performance > nav a { min-height: 44px; display: flex; align-items: center; }

@@ -250,7 +250,46 @@ def supported_rule(rule, facts):
     return not historical_eps_rule(text) or _quote_supports_claim(text, rule.get("eps_basis_quote"), facts)
 
 
-def unsupported_claims(lines, quotes, facts, *, table_matches=None):
+# A distant "from" or "growth" can refer to the stock price or to cash flows.
+# Keep these mentions for audit, but don't assert that an EPS comparison exists.
+def _valuation_context(clause):
+    labels = list(EPS.finditer(clause))
+    if len(labels) != 1:
+        return False
+    label = labels[0]
+    before, after = clause[:label.start()], clause[label.end():]
+    # A forward denominator with no stated amount or rate. A comparison or
+    # amount before the label, even if in parentheses, remains subject to review.
+    local = re.split(r"[,;:—]|\b(?:and|whereas|while|but)\b", before, flags=re.I)[-1]
+    # A valuation in the same phrase may put the share price and P/E first.
+    basis = re.split(r"\b(?:based on|rests? on|uses?|using|assumes?|at)\s+", local, flags=re.I)[-1]
+    if (re.search(r"\b(?:FY\s*\d{2,4}|forward|estimate[ds]?|projected|forecast)\b",
+                  basis+" "+label[0], re.I)
+            and not (_compares(basis+after) or _PERCENT.search(basis+after)
+                     or _NUMBER.search(basis+after) or _PLAIN_DECIMAL.search(basis+after))
+            and not re.search(r"\b(?:past|yesterday|last|prior|previous|reported|historical|yoy)\b", local+after, re.I)
+            and not re.search(r"\b(?:EPS|per share)\b", before, re.I)
+            and not re.search(r"[+-]\s*\d+\s*%?\b|\b\d+\s*(?:percent|points)\b", basis+after, re.I)
+            and re.search(r"\b(?:multiple|valuation|P/E|price target)\b", before, re.I)):
+        return True
+
+    # A single normalized earnings level followed immediately by the price
+    # multiple. Strip only an explicitly labelled observation date. Keep
+    # comparators and rates on either side, including trailing qualifications.
+    if not re.match(r"\s*,?\s*(?:(?:the )?(?:stock|shares?|company|equity) )?"
+                    r"(?:is |trades? (?:for |at )?)?(?:roughly |about |around |~)?"
+                    r"\d+(?:\.\d+)?[x×](?!\w)", after, re.I):
+        return False
+    if len(_NUMBER.findall(before)) != 1 or _NUMBER.search(after):
+        return False
+    rest = re.sub(r"\bfrom \d{4}-\d\d-\d\d\b", "", clause, flags=re.I)
+    rest = re.sub(r"\b(?:buying|selling|trading) (?:the |a )?\d+(?:\.\d+)?% (?:drawdown|rally|selloff)\b",
+                  "", rest, flags=re.I)
+    return not (_compares(rest) or _PERCENT.search(rest) or re.search(
+        r"\b(?:prior|reported|previous|last|qoq|sequential|[qy]/[qy])\b", rest, re.I))
+
+
+def unsupported_claims(lines, quotes, facts, *, table_matches=None, context_only=None):
     from app.measurement.eps_table import verified_comparison
     unverified = []
     for line in lines:
@@ -258,6 +297,10 @@ def unsupported_claims(lines, quotes, facts, *, table_matches=None):
             continue
         for clause in _CLAUSE_BREAK.split(line):
             if not historical_eps_rule(clause) or not re.search(r"\d", clause):
+                continue
+            if _valuation_context(clause):
+                if context_only is not None:
+                    context_only.append(clause.strip())
                 continue
             if _scenario_level_only(clause):
                 continue
@@ -312,9 +355,10 @@ def recheck_saved_judge(report, fingerprint, facts):
         return report
     quotes = [c.get("issuer_quote") for c in (report.get("adjusted_eps_comparisons") or [])
               if isinstance(c, dict)]
-    matches = []
-    if unsupported_claims(claims, quotes, facts, table_matches=matches):
+    matches, context = [], []
+    if unsupported_claims(claims, quotes, facts, table_matches=matches, context_only=context):
         return report
     # Attach proof to the new decision without editing the saved assessment.
     return {**report, "adjusted_eps_review_required": False, "unsupported_adjusted_eps_claims": [],
+            "adjusted_eps_context": [*(report.get("adjusted_eps_context") or []), *context],
             "adjusted_eps_table_matches": [*(report.get("adjusted_eps_table_matches") or []), *matches]}

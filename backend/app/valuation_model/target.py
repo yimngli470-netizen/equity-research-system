@@ -6,7 +6,6 @@ scenarios. Legacy "blended" stores the selected price for compatibility with dat
 from dataclasses import replace
 from datetime import date, timedelta
 import logging
-import statistics
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,12 +20,13 @@ from app.models.price_target import PriceTarget
 from app.models.stock import Stock
 from app.models.valuation import Valuation
 from app.valuation_model.economics import (MODEL_VERSION, adjusted_multiple, comparable_weight,
-    forecast_economics, number, select_policy, weighted_median, window_total)
+    forecast_economics, number, select_policy, peer_basket, window_total)
 from app.valuation_model.equity import TailFundingGap, equity_dcf
 from app.valuation_model.funding import funded_share_path
 from app.valuation_model.wacc import build_wacc
 from app.valuation_model.review import scenario_packet, check_review
-from app.valuation_model.routes import CYCLE, route_for, validate_inputs, duration, cash_path
+from app.valuation_model.routes import CYCLE, SCALE_PROFILES, directions, route_for, validate_inputs, duration, cash_path
+from app.valuation_model.scale import scale_inputs
 from app.valuation_model.history import historical_anchor
 from app.assessments.differences import disagreement
 
@@ -214,36 +214,11 @@ async def _comparable_anchor(db, subject, at):
         "gaap_history_requirement": "Complete latest four quarters of reported NI/OI/revenue/shares with positive aggregate NI and OI",
         "earnings_basis": "our GAAP forecast", "earnings_start": at.isoformat(),
         "earnings_end": _add_months(at, 12).isoformat(),
-        "source": "peer market price / same-period modeled GAAP EPS; economic-distance weighted median"}
+        "source": "peer market price / same-period modeled GAAP EPS; P/E of a basket weighted by economic similarity"}
     if len(constituents) < 2:
         return None, {**meta, "reason": "Fewer than two fresh, economically eligible GAAP forecast peers; DCF only"}
-    for key in ("pe", "revenue_growth", "operating_margin"):
-        meta[key] = weighted_median([(c[key], c["weight"]) for c in constituents])
+    meta.update(peer_basket(constituents))
     return meta["pe"], meta
-
-
-async def _through_cycle_pe(db, ticker, at):
-    # Market-cap / reported NI avoids historical price-versus-split-adjusted EPS mismatches.
-    vals = list((await db.execute(select(Valuation).where(Valuation.ticker == ticker, Valuation.date <= at,
-        Valuation.market_cap > 0).order_by(Valuation.date))).scalars())
-    fins = list((await db.execute(select(Financial).where(Financial.ticker == ticker,
-        Financial.filed_date.is_not(None)).order_by(Financial.period_end_date))).scalars())
-    samples = {}
-    for val in vals:
-        known = [f for f in fins if f.filed_date <= val.date and f.period_end_date <= val.date][-4:]
-        if len(known) < 4 or any(f.net_income is None for f in known):
-            continue
-        if any(not 75 <= (b.period_end_date - a.period_end_date).days <= 100 for a, b in zip(known, known[1:])):
-            continue
-        if (val.date - known[-1].period_end_date).days > 150:
-            continue
-        ni = sum(f.net_income for f in known)
-        if ni > 0:
-            samples[(val.date.year, (val.date.month - 1) // 3)] = (val.date, val.market_cap / ni)
-    observations = list(samples.values())
-    if len(observations) < 8 or (max(d for d, _ in observations) - min(d for d, _ in observations)).days < 700:
-        return None
-    return statistics.median(p for _, p in observations)
 
 
 async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict | None,
@@ -265,7 +240,10 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
     fins = list((await db.execute(select(Financial).where(Financial.ticker == ticker, Financial.period_end_date <= at)
                                  .order_by(Financial.period_end_date.desc()).limit(24))).scalars())
     assignment = route_for(ticker)
-    profile = assignment["profile"] if assignment else None
+    # Unassigned commodity businesses use the same margin on both sides too.
+    # No company-specific assumptions are inserted into the forecast.
+    profile = assignment["profile"] if assignment else (
+        "cycle" if stock and stock.archetype == "cyclical-commodity" else None)
     probs, prob_source = scenario_probabilities(judge_report)
     method = {"version": MODEL_VERSION, "assignment": assignment, "status": "unavailable", "issues": [], "warnings": [],
         "valuation_date": at.isoformat(), "target_date": target_date.isoformat(),
@@ -337,6 +315,9 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             raise ValueError("Missing filed share count or financial history.")
         debt = next((r.total_debt for r in fins if r.total_debt is not None), 0)
         cap = px.close * shares
+        prior_method = (f.input_fingerprint or {}).get("house_method")
+        if prior_method and prior_method != directions(assignment):
+            raise ValueError("Company valuation instructions changed. Refresh the forecast and review first.")
         raw = (f.assumptions or {}).get("scenarios") or {}
         validate_inputs(assignment, raw)
         inputs = {n: (raw.get(n) or {}).get("valuation_inputs") or {} for n in ("base", "bear", "bull")} if assignment else {}
@@ -368,10 +349,12 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             raise ValueError("Forecast must cover the next 24 months with complete revenue and earnings data.")
         if profile in CYCLE:
             e = replace(e, archetype="cyclical-commodity")
+        elif profile == "structural":
+            e = replace(e, archetype="secular-grower")
         policy = duration(select_policy(e), inputs.get("base"))
         method.update(policy=policy.to_dict(), terminal_growth=policy.terminal_growth,
                       w_dcf=policy.dcf_weight, growth=e.revenue_growth, operating_margin=e.operating_margin)
-        cyclical = profile in CYCLE if assignment else stock.archetype == "cyclical-commodity"
+        cyclical = profile in CYCLE
         ne = await compute_normalized_earnings(db, ticker, archetype="cyclical-commodity" if cyclical else stock.archetype)
         normalized_income = ne.normalized_net_income if cyclical and ne else None
         if cyclical and (not normalized_income or normalized_income <= 0):
@@ -385,22 +368,29 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             method["multiple_basis"] = anchor["source"]
             if cyclical:
                 method.update(earnings_basis="normalized mid-cycle", normalized_net_income=normalized_income)
-        elif cyclical:
-            pe = await _through_cycle_pe(db, ticker, at)
-            anchor = {"pe": pe, "source": "own market-cap / filed TTM NI, quarter-sampled over at least two years"}
-            method["earnings_basis"] = "normalized mid-cycle"
-            method["normalized_net_income"] = normalized_income
-            method["multiple_basis"] = "normalized mid-cycle EPS × own through-cycle P/E"
         else:
             pe, anchor = await _comparable_anchor(db, e, at)
             method["multiple_basis"] = "GAAP EPS for 12 months after target date × economically matched peer P/E"
+            if pe is None and profile == "structural":
+                method["warnings"].append("Insufficient comparable forward P/E evidence. Checking own trailing P/E instead.")
+                method["peer_exclusions"] = anchor
+                own = True
+                anchor = await historical_anchor(db, ticker, fins, at, supplement=supplement)
+                pe = anchor["multiple"]
+                method["multiple_basis"] = anchor["source"]
         method["comparable_anchor"] = anchor
+        if anchor.get("aggregation"):
+            method["peer_aggregation"] = anchor["aggregation"]
+            method["multiple_basis"] += " using the weighted basket earnings yield"
         if pe is None:
             method["warnings"].append(anchor.get("reason") or "Insufficient through-cycle multiple history. DCF only.")
-        cycle_paths = profile in CYCLE and all("sustainable_net_margin" in x for x in inputs.values())
+        cycle_paths = profile in CYCLE and len(inputs) == 3 and all("sustainable_net_margin" in x for x in inputs.values())
         if profile in CYCLE and not cycle_paths:
             method["warnings"].append("Using historical cycle margins. Incomplete evidence for a structural shift.")
-        if own:
+        if profile in CYCLE:
+            method["scale_version"] = 2
+            method["multiple_basis"] += ". Same historical margin on target-year sales (equivalent to historical P/S)."
+        if own or profile in CYCLE:
             method["multiple_window"] = f"{_add_months(target_date, -12)} to {target_date}"
         if assignment and not all(inputs.values()):
             method["warnings"].append("Growth duration falls back to the forecast growth policy where missing.")
@@ -431,7 +421,13 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 if year_income <= 0 or year_cash <= 0:
                     raise ValueError("Reinvestment requires a positive final-year cash and earnings base.")
                 case_conv = year_cash / year_income
+            # Trailing earnings are retained for comparison only on assigned cycle routes.
             case_income = ne.ttm_revenue * terms["sustainable_net_margin"] if cycle_paths else normalized_income
+            scale = None
+            if profile in SCALE_PROFILES:
+                scale = scale_inputs(quarters, terms if cycle_paths or profile == "structural" else {},
+                                     profile, ne.midcycle_net_margin if cyclical else None)
+            income_anchor = None if scale else case_income
             # Liquidity stress budget, never an assertion about unrestricted cash.
             # A draw is research-only until reviewed against actual commitments.
             reserves = None
@@ -460,10 +456,12 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 raise ValueError(f"{name} forecast does not cover the target-date earnings window through {end}.")
             if profile in CYCLE:
                 economics = replace(economics, archetype="cyclical-commodity")
+            elif profile == "structural":
+                economics = replace(economics, archetype="secular-grower")
             sp = duration(select_policy(economics), terms)
             try:
                 dcf = equity_dcf(qs, case_conv, discount.cost_of_equity, sp, at, target_date, shares,
-                                 normalized_income=case_income, reference_price=px.close, stock_comp_ratio=sbc_ratio)
+                                 normalized_income=income_anchor, sales_path=scale, reference_price=px.close, stock_comp_ratio=sbc_ratio)
             except TailFundingGap as exc:
                 details = dict(exc.details, scenario=name)
                 # Scale only. Gross cash is not verified unencumbered liquidity.
@@ -477,16 +475,24 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             if name == "base":
                 from app.valuation_model.stress import conversion_history, stress_cash
                 stress = stress_cash(quarters, case_conv, discount.cost_of_equity, sp, at, target_date,
-                                     shares, px.close, sbc_ratio, case_income, reserves["limit"] if reserves else 0.,
-                                     dcf, conversion_history(fins))
+                                     shares, px.close, sbc_ratio, income_anchor, reserves["limit"] if reserves else 0.,
+                                     dcf, conversion_history(fins), sales_path=scale)
                 method["cash_stress"] = stress
                 if stress["crosses_price"]:
                     method["warnings"].append("Base DCF sensitivities fall on both sides of the reference price.")
                 if stress["blocked"]:
                     method["warnings"].append("Some DCF stresses lack funding or valid economic inputs. Inspect the rejected paths.")
             mult_pe, factor = None, None
-            if cyclical:
-                mult_eps = case_income * (1 + sp.terminal_growth) ** (horizon_months / 12) / dcf["target_shares"]
+            norm_pe = None
+            if profile in CYCLE:
+                # Both sides use the same margin. An assumed structural margin gain
+                # belongs to the DCF and never re-rates the historical multiple.
+                sales_at_due = window_total(qs, _add_months(target_date, -12), target_date, "revenue")
+                if not sales_at_due or sales_at_due <= 0:
+                    raise ValueError("Missing target-year sales for normalized earnings")
+                norm_pe = dict(sales=sales_at_due, historical_margin=ne.midcycle_net_margin,
+                               applied_margin=ne.midcycle_net_margin)
+                mult_eps = sales_at_due * ne.midcycle_net_margin / dcf["target_shares"]
             elif own:
                 total = window_total(qs, _add_months(target_date, -12), target_date, "revenue" if sales else "net_income")
                 mult_eps = total / dcf["target_shares"] if total is not None else None
@@ -500,11 +506,11 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             if opconv is not None:
                 try:
                     op = equity_dcf(qs, opconv, discount.cost_of_equity, sp, at, target_date, shares,
-                                    operating=True, normalized_income=case_income,
+                                    operating=True, normalized_income=income_anchor, sales_path=scale,
                                     reference_price=px.close, stock_comp_ratio=sbc_ratio)
                 except ValueError as exc:
                     method["warnings"].append(f"{name.capitalize()} operating sensitivity unavailable: {exc}")
-            scenarios[name] = {"dcf": dcf, "dcf_operating": op,
+            scenarios[name] = {"dcf": dcf, "dcf_operating": op, "normalized_pe": norm_pe,
                 "multiple_value": round(multiple, 2) if multiple is not None else None,
                 "multiple_pe": None if sales else mult_pe, "multiple_ps": mult_pe if sales else None,
                 "multiple_type": "P/S" if sales else "P/E", "multiple_adjustment": factor, "eps_at_horizon": eps, "multiple_eps": None if sales else mult_eps, "sales_per_share": mult_eps if sales else None,
@@ -517,11 +523,11 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             method["warnings"].append("Cash-limited buybacks increase ending shares versus the requested path ("
                 + ", ".join(funding_notes) + "). EPS and both valuation legs include this additional dilution.")
         complete = all(s["multiple_value"] is not None for s in scenarios.values())
-        prefer_multiple = cyclical or profile == "earnings"
+        prefer_multiple = (cyclical and profile != "equipment") or profile == "earnings"
         use_multiple = prefer_multiple and complete
         if use_multiple:
             selected = (assignment or {}).get("primary", "Mid-cycle P/E")
-        elif cyclical:
+        elif cyclical and profile != "equipment":
             selected = "Cycle DCF"
         elif profile == "reinvestment" and not reinvest:
             selected = "Historical conversion DCF"
@@ -562,7 +568,9 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         rates = [discount.cost_of_equity + d for d in (-.01, 0, .01)]
         growths = [policy.terminal_growth + d for d in (-.005, 0, .005)]
         grid = [[equity_dcf(funded_projections["base"], scenarios["base"]["dcf"]["fcf_conversion"], r, replace(policy, terminal_growth=g),
-                at, target_date, shares, normalized_income=scenarios["base"]["cycle_income"], reference_price=px.close, stock_comp_ratio=sbc_ratio)["fair_value_per_share"]
+                at, target_date, shares, normalized_income=None if profile in SCALE_PROFILES else scenarios["base"]["cycle_income"],
+                sales_path=scenarios["base"]["dcf"].get("sales_path"),
+                reference_price=px.close, stock_comp_ratio=sbc_ratio)["fair_value_per_share"]
                 if r > g else None for g in growths] for r in rates]
         values.update(fair_value=round(fv, 2), price_target=round(pt, 2), upside=round(pt / px.close - 1, 4),
                       scenarios=scenarios, modes=modes, sensitivity={"discount_basis": "cost_of_equity", "rates": rates, "terminal_growths": growths, "grid": grid})

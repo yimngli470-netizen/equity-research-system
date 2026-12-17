@@ -15,7 +15,7 @@ def disagreement(a, b, reference=None):
             isinstance(reference, (int, float)) and reference > 0 and 10 * lo <= 9 * reference and 10 * hi >= 11 * reference)
 
 
-def differences(reports, reference=None):
+def differences(reports, reference=None, *, splits=None):
     """Compare latest attempts in ONE run. Unpriced calls and mismatched horizons are not votes."""
     current = {}
     for r in sorted(reports, key=lambda r: r["attempt"]):
@@ -53,6 +53,9 @@ def differences(reports, reference=None):
                     "BUY" in views and views.intersection({"REDUCE", "SELL"})):
                 flagged.update((a, b))
         if flagged:
+            if splits is not None:
+                splits[months] = {a.lower(): {"body": current[a.lower()]["body"], "value": x.get("usd")}
+                                  for a, x, _ in values if a in flagged}
             labels = [f"{a} {v}" + (f" ${x['usd']:,.2f}" if x.get("usd") is not None else "")
                       for a, x, v in values if a in flagged]
             notes.append(f"{months}-month disagreement · " + " vs ".join(labels))

@@ -28,6 +28,18 @@ async def publish_decision(db, run_id, decision, target, judge):
             "status": method.get("status", "unavailable"), "issues": method.get("issues", []),
             "forecast_id": (method.get("scenario_packet") or {}).get("forecast_id"),
             "probabilities": target.get("probabilities"), "scenarios": target.get("scenarios")}
+    packet = method.get("scenario_packet") or {}
+    body["valuation_version"] = method.get("version")
+    body["peer_aggregation"] = method.get("peer_aggregation")
+    body["scale_version"] = method.get("scale_version")
+    body["target_date"] = method.get("target_date")
+    body["reverse_dcf"] = packet.get("reverse_dcf")
+    # Save only a response to this exact packet. Other analysts never see it.
+    if judge and judge.get("reviewed_scenarios") == packet:
+        review = judge.get("scenario_review") or {}
+        if isinstance(review, dict):
+            body["gap_review"] = {k: review[k].strip() for k in ("gap_driver", "resolution_test")
+                                  if isinstance(review.get(k), str) and review[k].strip()}
     from app.models.accountability import ResearchEvidence
     from app.reconciliation.service import house_checks
     facts = (await db.get(ResearchEvidence, run.evidence_id)).payload

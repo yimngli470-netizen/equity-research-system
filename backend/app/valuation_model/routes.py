@@ -12,7 +12,8 @@ PROFILES = {
     "franchise": ("Growth-duration DCF", "Own trailing P/E"),
     "subscription": ("Dilution-aware DCF", "Margin-matched trailing P/S"),
     "earnings": ("Comparable forward P/E", "Equity DCF"),
-    "equipment": ("Mid-cycle P/E", "Cycle DCF"),
+    "equipment": ("Through-cycle DCF", "Mid-cycle P/E"),
+    "structural": ("Multi-stage growth DCF", "Comparable forward P/E"),
     "cycle": ("Mid-cycle P/E", "Cycle DCF"),
     "bank": ("Residual income", "Common equity and excess ROE"),
     "utility": ("Regulated earnings", "Allowed ROE and rate base"),
@@ -20,6 +21,7 @@ PROFILES = {
     "fund": ("Holdings look-through", "NAV and distributions"),
 }
 CYCLE = {"cycle", "equipment"}
+SCALE_PROFILES = CYCLE | {"structural"}
 
 
 def route_for(ticker):
@@ -34,7 +36,7 @@ def route_for(ticker):
             not isinstance(row.get("driver"), str) or not row["driver"].strip()):
         raise ValueError(f"Invalid house valuation assignment for {name}")
     primary, check = PROFILES[row["profile"]]
-    route = dict(version=1, profile=row["profile"], driver=row["driver"], primary=primary, check=check)
+    route = dict(version=2 if row["profile"] in SCALE_PROFILES else 1, profile=row["profile"], driver=row["driver"], primary=primary, check=check)
     if "reporting_currency" in row:
         currency = row["reporting_currency"]
         if (not isinstance(currency, str) or not currency.isascii() or len(currency) != 3
@@ -63,9 +65,18 @@ def directions(route):
                  "of sales (forecast quarters 1–4, 5–8, 9–12). Use cash from operations including SBC, "
                  "and positive cash capex, with no buyback deduction. Explain replacement vs expansion, "
                  "the lag to utilization and incremental returns. Omit both if unsupported.")
-    if profile in CYCLE:
-        extra = (" Include sustainable_net_margin as the justified full-cycle net margin fraction on "
-                 "today's sales scale. Explain the transition and structural changes or omit if unsupported.")
+    if profile in SCALE_PROFILES:
+        extra = (" Include sustainable_net_margin as a fraction of mature revenue, after all costs and tax. "
+                 "Separate changes in business scale from temporary margins. Explain the investment "
+                 "needed to sustain growth. Omit unsupported inputs.")
+        if profile == "structural":
+            extra += (" Also give post_forecast_sales_growth, annual revenue growth as a signed fraction "
+                      "from the year-three sales level to maturity. Justify with segment demand, capacity, "
+                      "competitive share and pricing. The maturity margin applies to that future scale.")
+        else:
+            extra += (" For DCF, sales at maturity use the three annual sales forecasts grown to maturity "
+                      "at the stable growth rate, then averaged. For the P/E check use the same historical "
+                      "cycle margin on both sides.")
     return (base + " For EACH scenario include a valuation_inputs object with maturity_year "
             "(integer 5–12 counting from forecast start), basis (specific evidence and rationale "
             "for the persistence or erosion of excess growth and margins)." + extra +
@@ -84,9 +95,13 @@ def validate_inputs(route, assumptions):
                 or not inputs["basis"].strip() or type(inputs.get("maturity_year")) is not int
                 or not 5 <= inputs["maturity_year"] <= 12):
             raise ValueError(f"Unjustified or invalid {case} growth duration")
-        if "sustainable_net_margin" in inputs and (route["profile"] not in CYCLE or
+        if "sustainable_net_margin" in inputs and (route["profile"] not in SCALE_PROFILES or
                 not 0 < (number(inputs["sustainable_net_margin"]) or 0) <= 1):
             raise ValueError(f"Invalid {case} mid-cycle margin")
+        if "post_forecast_sales_growth" in inputs:
+            growth = number(inputs["post_forecast_sales_growth"])
+            if route["profile"] != "structural" or growth is None or not -1 < growth <= 1:
+                raise ValueError(f"Invalid {case} post-forecast sales growth")
         keys = ("operating_cash_margin", "capex_margin")
         if any(k in inputs for k in keys):
             for key in keys:

@@ -268,6 +268,11 @@ export interface ResearchNote {
   changes: string[] | null;
 }
 
+export interface ReverseDcfTest {
+  as_of:string; price:number; year_three_income:number; mature_income:number; end:string; years:number;
+  rate:number; stable_growth:number; required_growth:number|null; terminal_share:number; present_value:number;
+}
+
 export interface PriceTargetInfo {
   model_trial?: NonNullable<PriceTargetInfo["reference_check"]>["outlook"];
   reference_check?: {
@@ -309,6 +314,7 @@ export interface PriceTargetInfo {
     price_date?: string;
     street_as_of?: string;
     policy?: { maturity_year: number; rationale: string; source: string };
+    reverse_dcf?: ReverseDcfTest;
     cash_stress?: {
       retrospective?:boolean;
       low:number; high:number; crosses_price:boolean; blocked:number;

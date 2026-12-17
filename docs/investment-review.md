@@ -49,6 +49,14 @@ must be consistent with rounding. A new decision can recheck a previously
 flagged claim only if the original evidence fingerprint still matches. Other
 review reasons, including valuation disagreements, remain in force.
 
+A single valuation denominator can occur in a sentence about a change in
+cash flow or a price decline. The Python checker records those mentions in
+`adjusted_eps_context` when the scope is clear. It does not certify the
+estimate. A historical change, a quoted pair or a rate still requires evidence.
+For a labelled quarter containing year-over-year and sequential changes, the
+test compares the stated amounts, direction, periods and stated rate with
+the matching year-over-year row. There is no second AI verification call.
+
 The history filter isolates these deferrals. The headline and matched results
 retain all originally issued ratings under the existing score rules, including
 precautionary Holds. A separate house score excludes these deferrals and shows
@@ -98,6 +106,36 @@ no statistical confidence level. New exposure is deferred. A verified impairment
 of the business can still support an exit. The judge can weight reviewed cases
 within a method. The methods themselves are never averaged in new calculations.
 
+### What drives the gap?
+
+Open **Track Record → Material disagreements**. The compact view names the
+run and the competing estimates. Expand a comparison for the assumptions
+and the next observation that could change the conclusion.
+
+* The existing house judge receives the actual scenario prices and the
+  dated sensitivity tests. It can name a business driver and an observable
+  test. The result is saved only against the packet it reviewed.
+* Independent authors see their own question and evidence. They can
+  describe the most important assumption and a falsification test in their
+  original report. Python assembles a comparison after publication. Older
+  reports may show a valuation passage or a scenario from that report.
+  Missing explanations stay missing. A flagged share distribution stops
+  return comparisons until the entitlement is understood.
+* Python reconciles the original base cash flows to the original present
+  value, then solves for constant annual earnings growth after year three
+  that would support the dated market price. The first three years, share
+  path, cash conversion, discount rate and terminal growth stay fixed.
+  Growth can require additional investment. This test neither estimates
+  its cost nor identifies a unique set of market expectations.
+* Historical detail is recovered only from the saved run or a matching
+  calculator record. Tests on margins and cash flows never replace a target.
+
+The house scorecard also groups dated 12-month base-case estimates by model
+version, policy, business profile, pairing and deferral status. Both methods
+in a pair use the same due-date close and eligibility checks. Unpaired
+estimates and missing or suspect closes cannot establish a winner. The
+scorecard measures base-case error separately from the weighted house target.
+
 ## Set house methods privately
 
 The backend reads the ignored file `backend/config/valuation-routes.private.json`
@@ -119,7 +157,9 @@ question to resolve for that company. A fictional example follows.
 | franchise | DCF with an explicit growth duration | Own trailing P/E |
 | subscription | DCF with funded shares and dilution | Own trailing P/S at comparable operating margins |
 | earnings | Comparable forward P/E | Equity DCF |
-| cycle, equipment | Mid-cycle earnings and P/E | Cycle DCF |
+| structural | Multi-stage DCF | Economically matched forward P/E, then own trailing P/E |
+| equipment | Through-cycle DCF | Mid-cycle P/E |
+| cycle | Mid-cycle P/E | Cycle DCF |
 | bank | Residual income per share | Compare against discounted distributions, research only |
 | foreign listing | Normalized earnings, growth and payout | Translate to the listing currency once, research only |
 | fund | Holdings and currency shocks on NAV | Check sponsor price, separate income, research only |
@@ -132,6 +172,32 @@ restatements. An unsupported multiple cannot determine the target. A valid cash-
 method can then price all three scenarios. An incomplete reinvestment budget falls
 back to documented historical conversion when supported. Cash-funded share
 repurchases use the same budget as the valuation.
+
+For structural growth, apply the case-specific revenue growth rate after
+year three to that year's sales, then apply the sustainable net margin at
+maturity. Both require explicit evidence. For cyclical and equipment
+companies, bring each projected year's sales to the maturity date at the
+stable growth rate and average the three. Earnings transition from the
+explicit path to that scale at the sustainable margin. For the multiple,
+apply the same historical margin to historical and projected sales.
+It cancels mathematically, so this is economically a historical price to
+sales check. The two models share sales assumptions.
+
+The forward peer multiple is the P/E of one dollar invested in the eligible
+peers at their normalized economic similarity weights. Divide one by the
+weighted average of peer EPS divided by peer price. Use those same weights
+for growth and margin comparisons. This avoids switching from one company's
+entire P/E to another's as a weight crosses 50%. Low multiples have more
+influence on this calculation. Small peer sets still warrant caution. The
+judge receives each constituent, underlying dates and economics. Previous
+weighted-median calculations remain in their own dated records.
+
+A missing share-compensation field cannot be valued at zero. The optional
+dated compensation supplement can use two annual checks against the issuer's
+equity statement and expense note, plus same-filing quarterly changes,
+where the standard annual cash-flow tag is absent. A direct observation
+must match. The supplement is private, dated, hashed and confined to the
+calculation. When newer filings arrive, check the evidence again.
 
 On a temporary SEC connection failure, the pipeline retries the statement read once.
 A conflict in the financials stops that path. The next full run checks the sources

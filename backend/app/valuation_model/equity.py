@@ -31,7 +31,7 @@ class TailFundingGap(ValueError):
 def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: ValuationPolicy,
                as_of: date, target_date: date, shares_now: float, *, reference_price: float,
                stock_comp_ratio: float, operating=False,
-               tax_rate=.21, terminal_roe=.15, normalized_income=None) -> dict:
+               tax_rate=.21, terminal_roe=.15, normalized_income=None, sales_path=None) -> dict:
     """Value one continuing share, including dilution after the target date.
 
     ``shares_now`` anchors the forecast's first quarter at its preceding actual date.
@@ -109,6 +109,13 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
     annual_incomes, deficits = [], []
     cycle_start = latest_income
     cycle_terminal = normalized_income * (1 + policy.terminal_growth) ** policy.maturity_year if normalized_income else None
+    scale = None
+    if sales_path is not None:
+        from .scale import maturity
+        if normalized_income is not None or len(qs) != 12 or policy.maturity_year <= 3:
+            raise ValueError("Invalid or duplicate maturity income basis")
+        scale = maturity(sales_path, policy.maturity_year, policy.terminal_growth)
+        cycle_terminal = scale["income"]
     for i in range(1, tail_years + 1):
         fraction = i / tail_years
         g = growth + (policy.terminal_growth - growth) * fraction
@@ -143,6 +150,7 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
     if now <= 0 or future <= 0:
         raise ValueError("Equity cash-flow model does not support positive equity value")
     return {
+        **({"sales_path": scale} if scale else {}),
         "fair_value_per_share": round(now, 2),
         "price_at_horizon": round(future, 2),
         "equity_value": round(now * current_shares), "enterprise_value": None,
@@ -162,10 +170,11 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
                   "no separate cash/investment asset value is added. Refinancing and asset sales are not modeled.",
                   "Terminal retention = terminal growth / declared sustainable ROE (15% policy prior).",
                   "Operating mode normalizes the earnings-to-cash bridge; it is not adjusted EPS."]
+                 + (["Profit moves from year three to mature net margin times forecast-scale sales."] if scale else [])
                  + (["Cyclical tail reverts to normalized earning power, rather than extrapolating peak margins."] if normalized_income else [])
                  + ["SBC = forecast revenue × historical SBC/revenue. Repurchase cash = max(0, SBC − net share issuance × constant reference price). "
                     "Share issuance supplies no assumed financing proceeds; repurchases must be funded by forecast FCF.",
                     "Each distribution uses its projected share count, including dilution after the target date. "
                     "After the explicit forecast, diluted shares freeze and compensation is cash settled; the cash bridge fades to terminal retention without a second SBC charge."]
-                 + ([f"Tail earnings growth {raw_growth:.1%} limited to {growth:.1%}"] if growth != raw_growth else []),
+                 + ([f"Tail earnings growth {raw_growth:.1%} limited to {growth:.1%}"] if cycle_terminal is None and growth != raw_growth else []),
     }

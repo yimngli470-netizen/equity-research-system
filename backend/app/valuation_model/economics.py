@@ -124,15 +124,21 @@ def comparable_weight(subject: Economics, peer: Economics, measured_weight: floa
     return (.8 * economic + .2 * max(0, min(1, measured_weight))) * size
 
 
-def weighted_median(values: list[tuple[float, float]]) -> float | None:
-    xs = sorted((v, w) for v, w in values if number(v) is not None and number(w) is not None and w > 0)
-    total = sum(w for _, w in xs)
-    cumulative = 0.0
-    for v, w in xs:
-        cumulative += w
-        if cumulative >= total / 2:
-            return v
-    return None
+def peer_basket(eligible: list[dict]) -> dict:
+    """P/E of a dollar invested at normalized economic similarity weights.
+
+    A discrete weighted median with two close weights can jump between the
+    entire multiples. Pool the earnings of the same basket instead. The
+    growth and margin adjustments use its identical investment weights.
+    """
+    if (len(eligible) < 2 or len({p["ticker"] for p in eligible}) != len(eligible)
+            or any(not (number(p[k]) or 0) > 0 for p in eligible for k in ("weight","eps","price"))):
+        raise ValueError("Two distinct positive earnings peers are required.")
+    weight = math.fsum(p["weight"] for p in eligible)
+    income = math.fsum(p["weight"] * p["eps"] / p["price"] for p in eligible)
+    return {"aggregation": "earnings_yield_v1", "pe": weight / income,
+            **{k: math.fsum(p["weight"] * p[k] for p in eligible) / weight
+               for k in ("revenue_growth", "operating_margin")}}
 
 
 def adjusted_multiple(anchor: float, subject: Economics, peer_growth: float, peer_margin: float) -> tuple[float, float]:

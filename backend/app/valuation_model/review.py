@@ -1,6 +1,7 @@
 """The exact, unweighted valuation cases presented to the house judge."""
 from app.valuation_model.economics import number
 from .bridge import explain_gap
+from .hurdle import reverse_dcf
 
 CASES = ("bear", "base", "bull")
 
@@ -23,7 +24,10 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
         cases[name] = dict(dcf_target=dcf.get("price_at_horizon"), multiple_target=s.get("multiple_value"),
                            multiple_basis=method.get("multiple_basis"), multiple_window=method.get("multiple_window"),
                            sales_multiple=s.get("multiple_ps"), valuation_inputs=s.get("valuation_inputs"),
-                           cycle_income=s.get("cycle_income"), target=price, forward_gaap_eps=round(eps, 4),
+                           cycle_income=None if dcf.get("sales_path") else s.get("cycle_income"),
+                           **({"maturity": dcf["sales_path"], "normalized_pe": s.get("normalized_pe")}
+                              if dcf.get("sales_path") else {}),
+                           target=price, forward_gaap_eps=round(eps, 4),
                            implied_forward_pe=round(price / eps, 2) if eps > 0 else None,
                            upside_pct=round(100 * (price / price_at - 1), 2),
                            operating_margin=s["operating_margin"], revenue_growth=s["revenue_growth"],
@@ -40,7 +44,17 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                            dcf_conversion_path=[f.get("cash_conversion") for f in dcf.get("cash_flows", [])
                                                 if f.get("phase") == "cash_settled_tail"])
     gap = explain_gap(method, scenarios, price_at)
-    return dict(**({"treasury": method["treasury"]} if method.get("treasury") else {}),
+    hurdle = reverse_dcf((scenarios or {}).get("base"), method.get("valuation_date"), price_at)
+    anchor = method.get("comparable_anchor") or {}
+    peers = {}
+    if anchor.get("aggregation"):
+        peers = {"basis": anchor["aggregation"], "pe": anchor["pe"],
+                 "inputs": sorted([{k: p[k] for k in ("ticker", "price_date", "forecast_as_of", "eps",
+                                     "price", "weight", "pe", "revenue_growth", "operating_margin")}
+                                   for p in anchor["constituents"]], key=lambda p: p["ticker"])}
+    return dict(**({"reverse_dcf": hurdle} if hurdle else {}),
+                **({"peer_basket": peers} if peers else {}),
+                **({"treasury": method["treasury"]} if method.get("treasury") else {}),
                 **({"multiple_check": gap} if gap else {}),
                 **({"compensation_evidence": method["compensation_evidence"]} if method.get("compensation_evidence") else {}),
                 **({"reference_only": method["reference_check"]} if method.get("reference_check") else {}),

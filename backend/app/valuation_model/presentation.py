@@ -6,6 +6,7 @@ from app.valuation_model.equity import equity_dcf
 from app.valuation_model.target import scenario_summary
 from app.valuation_model.notice import valuation_notice
 from .bridge import explain_gap
+from .hurdle import reverse_dcf
 
 
 def _date(value):
@@ -25,6 +26,11 @@ def _current_method(method, *, as_of, forecast_as_of=None, today=None, latest_fi
     if method.get("version") != MODEL_VERSION:
         method["status"] = "refresh_required"
         issues.append("Previous valuation model: refresh analysis to replace the old target and rebuild earnings paths.")
+    from .routes import SCALE_PROFILES
+    assignment = method.get("assignment") or {}
+    if assignment.get("profile") in SCALE_PROFILES and assignment.get("version") != 2:
+        method["status"] = "refresh_required"
+        issues.append("Old cycle model used trailing sales at maturity. Refresh the forecast and judge review.")
     artifact_date = _date(as_of)
     if artifact_date is None or artifact_date > today:
         method["status"] = "refresh_required"
@@ -42,7 +48,8 @@ def _current_method(method, *, as_of, forecast_as_of=None, today=None, latest_fi
 
 def _cycle_sensitivity(pt, method):
     """Reprice the saved funded paths with each final explicit year's earnings held to maturity."""
-    if not method.get("normalized_net_income") or any(
+    if (method.get("scale_version") == 2 or (method.get("assignment") or {}).get("version") == 2
+            or not method.get("normalized_net_income")) or any(
             (s.get("valuation_inputs") or {}).get("sustainable_net_margin") for s in (pt.scenarios or {}).values()):
         return None
     scenarios = pt.scenarios or {}
@@ -80,11 +87,16 @@ def price_target_payload(pt, *, today=None, latest_financial_end=None):
             f["level"] == "block" for f in (method.get("reconciliation") or {}).get("findings", [])):
         method.pop("disagreement", None)
         method.pop("cash_stress", None)
-    elif not method.get("cash_stress"):
-        from .stress import saved_cash_test
-        past = saved_cash_test(pt, method)
-        if past:
-            method["cash_stress"] = past
+        method.pop("reverse_dcf", None)
+    else:
+        test = reverse_dcf((pt.scenarios or {}).get("base"), pt.as_of, pt.price_at)
+        if test:
+            method["reverse_dcf"] = test
+        if not method.get("cash_stress"):
+            from .stress import saved_cash_test
+            past = saved_cash_test(pt, method)
+            if past:
+                method["cash_stress"] = past
     if method.get("disagreement"):
         check = explain_gap(method, pt.scenarios, pt.price_at, as_of=pt.as_of)
         if check:

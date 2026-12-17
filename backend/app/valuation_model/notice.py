@@ -29,7 +29,7 @@ def _challenge_reason(method, explanation):
             return value
 
     rate, cash = shared("dcf_cost_of_equity"), shared("dcf_earnings_to_cash")
-    income = method.get("normalized_net_income")
+    income = None if method.get("scale_version") == 2 else method.get("normalized_net_income")
     reason = ""
     if (type(income) in (float, int) and income > 0 and "shared" in words
             and re.search(r"normalized[ -]income", words)):

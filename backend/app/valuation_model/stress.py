@@ -18,7 +18,7 @@ def conversion_history(rows):
 
 
 def stress_cash(quarters, conversion, rate, policy, at, due, shares, price, sbc, normalized,
-                reserve_limit, base, history):
+                reserve_limit, base, history, *, sales_path=None):
     """Hold sales, earnings and duration fixed. Fund repurchases from the changed cash path."""
     explicit = "capex_margin" in quarters[0]
     values = []
@@ -45,7 +45,7 @@ def stress_cash(quarters, conversion, rate, policy, at, due, shares, price, sbc,
                 raise ValueError("Cash conversion outside the supported range")
             funded, changes = funded_share_path(q, shares, conversion=ratio, reference_price=price,
                                                 stock_comp_ratio=sbc, reserve_limit=reserve_limit)
-            result = equity_dcf(funded, ratio, discount, policy, at, due, shares, normalized_income=normalized,
+            result = equity_dcf(funded, ratio, discount, policy, at, due, shares, normalized_income=normalized, sales_path=sales_path,
                                 reference_price=price, stock_comp_ratio=sbc)
             target = result["price_at_horizon"]
             if number(target) is None or target <= 0:
@@ -97,11 +97,12 @@ def saved_cash_test(pt, method):
                 q.pop(key, None)
             requested.append(q)
         opening = rows[0]["shares"] - dcf["cash_flows"][0]["net_share_change"]
-        normalized = case.get("cycle_income", method.get("normalized_net_income"))
+        path = dcf.get("sales_path")
+        normalized = None if path else case.get("cycle_income", method.get("normalized_net_income"))
         stress = stress_cash(requested, dcf["fcf_conversion"], dcf["discount_rate"],
             ValuationPolicy(**case["policy"]), pt.as_of, date.fromisoformat(method["target_date"]),
             opening, pt.price_at, dcf["stock_comp_ratio"], normalized,
-            (case.get("operating_reserve") or {}).get("limit",0.), dcf, [])
+            (case.get("operating_reserve") or {}).get("limit",0.), dcf, [], sales_path=path)
         if abs(stress["tests"][0]["end_shares"] - dcf["terminal_shares"]) > .0001:
             return None
         return dict(stress, retrospective=True)

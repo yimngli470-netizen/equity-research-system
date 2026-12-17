@@ -101,9 +101,12 @@ class JudgeAgent(BaseAgent):
             if isinstance(case, dict):
                 material.append(case.get("mechanism"))
             report["adjusted_eps_table_matches"] = []
+            report["adjusted_eps_context"] = []
+            if isinstance(report.get("scenario_review"), dict):
+                material.extend(report["scenario_review"].get(k) for k in ("gap_driver", "resolution_test"))
             report["unsupported_adjusted_eps_claims"] = unsupported_claims(
                 material, [c["issuer_quote"] for c in verified], facts,
-                table_matches=report["adjusted_eps_table_matches"])
+                table_matches=report["adjusted_eps_table_matches"], context_only=report["adjusted_eps_context"])
             report["adjusted_eps_review_required"] = bool(report["unsupported_adjusted_eps_claims"])
             for key in ("tracked_kill_signals", "kill_criteria"):
                 if isinstance(report.get(key), list):
@@ -225,6 +228,12 @@ HOW TO SET CONVICTION — do this in ORDER, do not skip steps:
      values. Follow the assigned house methodology. Check the primary and challenger
      separately. A material conflict means deferred entry. Explain the decisive business
      assumption and one observable resolution trigger. Do not average competing methods.
+     For reverse_dcf compare the required constant annual growth in net income AFTER year three
+     until maturity with the modeled path. It holds funded cash conversion and dilution fixed.
+     For any method disagreement fill gap_driver and resolution_test in scenario_review.
+     Identify the assumption with the greatest numerical effect in the supplied sensitivities,
+     what evidence supports or challenges it and an observable, dated test. Do not manufacture
+     causality or an alternative price. Flag a change of revenue scale or margin basis.
      If multiple_check is present, distinguish the dated post-filing median from the multiple
      implied by the current quote. Audit the EPS denominator and any change in sustainable margin.
      The sensitivities are diagnostics only. Do not replace scenario prices with them.
@@ -267,6 +276,8 @@ Respond with valid JSON only, this exact schema:
   "total_bear_points": 0,            // integer: how many bear points there were
   "conviction": 0.0-1.0,            // pick from the band above that matches your unresolved count
   "scenario_review": {"status": "accepted | challenged | unavailable",
+     "gap_driver": "one short business explanation if methods disagree, else null",
+     "resolution_test": "one dated, measurable test if methods disagree, else null",
      "guidance_exceptions": {"eps": "why the cited departure is or is not credible, one entry per departed metric, {} if none"},
      "cases": {"bear": {"target": exact supplied number, "implied_forward_pe": exact supplied number or null,
                         "reason": "operating and valuation conditions and plausibility"},

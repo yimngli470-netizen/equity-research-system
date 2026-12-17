@@ -1,4 +1,4 @@
-"""Optional dated filing evidence for issuers reporting only annual cash-flow SBC.
+"""Optional dated filing evidence for gaps in cash-flow SBC.
 
 The alternative expense tag is NOT interchangeable in general. Require two
 reconciled annual bridges and discrete quarterly confirmation. Keep the original
@@ -17,10 +17,36 @@ TOTAL = "ShareBasedCompensation"
 EXPENSE = "AllocatedShareBasedCompensationExpense"
 
 
+def _equity_note(evidence, facts):
+    """An opt-in second basis for partial disclosures, reviewed against a 10-K.
+
+    Both years must match the stockholders' equity statement and the expense
+    note in the same 10-K. Never treat an option-only APIC line as total SBC.
+    """
+    note = evidence["equity_note"]
+    accession, filed = note["accession"], date.fromisoformat(note["filed"])
+    cik = int(evidence["source"].split("CIK")[1].split(".")[0])
+    root = f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/"
+    if (not re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession)
+            or not note["url"].startswith(root)
+            or not re.fullmatch(r"[\w.-]+\.htm", note["url"][len(root):])
+            or len(note["years"]) != 2 or filed > date.fromisoformat(evidence["captured"])):
+        raise ValueError("Check equity note citation.")
+    for end, v in note["years"].items():
+        found = [r for (tag, start, stop), data in facts.items() if tag == EXPENSE
+                 and str(stop) == end and 350 <= (stop-start).days <= 380 for r in data
+                 if r["accn"] == accession and r["form"] == "10-K" and r["filed"] == str(filed)]
+        if (len(found) != 1 or (number(v["equity"]) or 0) <= 0
+                or v["equity"] != v["expense"] or v["equity"] != found[0]["val"]):
+            raise ValueError("The annual equity and expense amounts do not reconcile.")
+    return note
+
+
 def reconcile(rows, evidence, at):
     """Return a private calculation copy and audit trail, or decline the whole substitution."""
-    if len(rows) != 8 or any(r.stock_based_comp is not None for r in rows):
-        raise ValueError("Expected eight unfilled stock-compensation quarters.")
+    partial = "equity_note" in evidence
+    if len(rows) != 8 or (not partial and any(r.stock_based_comp is not None for r in rows)):
+        raise ValueError("Expected an eight-quarter compensation window.")
     captured = date.fromisoformat(evidence["captured"])
     if not rows[0].period_end_date <= captured <= at or (at - rows[0].period_end_date).days > 150:
         raise ValueError("Review the stock-compensation evidence date.")
@@ -51,6 +77,7 @@ def reconcile(rows, evidence, at):
             raise ValueError("Missing or revised share-compensation disclosure.")
         return current[0]["val"], current[0]["accn"]
 
+    note = _equity_note(evidence, facts) if partial else None
     quarters = []
     previous = None
     prior_total = 0
@@ -80,7 +107,10 @@ def reconcile(rows, evidence, at):
         if amount < 0:
             raise ValueError("Negative incremental share compensation.")
         if n == 4:
-            if (ytd, accn) != value(TOTAL, start, end, filed, form):
+            if note and str(end) not in note["years"]:
+                raise ValueError("Annual compensation note is stale.")
+            if (not note or any(tag == TOTAL and b == end for tag, a, b in facts)) and (
+                    (ytd, accn) != value(TOTAL, start, end, filed, form)):
                 raise ValueError("Allocated expense and cash-flow compensation differ.")
             years += 1
         elif n > 1:
@@ -89,7 +119,11 @@ def reconcile(rows, evidence, at):
                     or (amount, accn) != value(EXPENSE, discrete[0], end, filed, form)):
                 raise ValueError("Standalone compensation differs from the cumulative change.")
         if n < 4 and any(tag == TOTAL and b == end for tag, a, b in facts):
-            raise ValueError("Check the direct interim cash-flow disclosure before using an alternate tag.")
+            if not note or (ytd, accn) != value(TOTAL, start, end, filed, form):
+                raise ValueError("Check the direct interim cash-flow disclosure before using an alternate tag.")
+        if row.stock_based_comp is not None and (row.stock_based_comp != amount or not any(
+                tag == TOTAL and b == end for tag, a, b in facts)):
+            raise ValueError("Direct quarterly expense differs from the proposed supplement.")
         quarters.append(dict(end=str(end), amount=amount, ytd=ytd, accession=accn))
         previous = (n, int(fy), end, start)
         prior_total = ytd
@@ -97,19 +131,23 @@ def reconcile(rows, evidence, at):
         raise ValueError("Two complete annual comparisons are required.")
     return ([SimpleNamespace(stock_based_comp=q["amount"], revenue=r.revenue)
              for q, r in zip(reversed(quarters), rows)],
-            dict(captured=str(captured), source=url, tags=[EXPENSE, TOTAL], quarters=quarters))
+            dict(captured=str(captured), source=url, tags=[EXPENSE, TOTAL], quarters=quarters,
+                 **({"equity_note": note} if note else {})))
 
 
 def supplement(ticker, rows, at):
     if (not re.fullmatch(r"[A-Z0-9.-]{1,15}", ticker) or len(rows) != 8
-            or any(r.stock_based_comp is not None for r in rows)):
+            or all(r.stock_based_comp is not None for r in rows)):
         return rows, None
     path = ROOT / (ticker + ".compensation.json")
     if not path.is_file():
         return rows, None
     try:
         raw = path.read_bytes()
-        adjusted, proof = reconcile(rows, json.loads(raw), at)
+        data = json.loads(raw)
+        if "equity_note" not in data and any(r.stock_based_comp is not None for r in rows):
+            return rows, None
+        adjusted, proof = reconcile(rows, data, at)
     except (KeyError, TypeError, AttributeError, OSError, ValueError) as exc:
         raise ValueError("Refresh and reconcile the dated stock-compensation evidence.") from exc
     return adjusted, dict(proof, sha256=hashlib.sha256(raw).hexdigest())

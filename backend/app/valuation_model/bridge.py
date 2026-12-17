@@ -100,7 +100,7 @@ def explain_gap(method, scenarios, close, *, as_of=None):
                 excluding_recent_pe=earlier, recent_value=round(recent * eps, 2),
                 excluding_recent_value=round(earlier * eps, 2), explanation=lines)
     margin = terms.get("sustainable_net_margin")
-    if (cycle and _positive(margin) and latest["end"] == method.get("financial_end")
+    if (cycle and not base.get("normalized_pe") and _positive(margin) and latest["end"] == method.get("financial_end")
             and "historical mid-cycle margin" in anchor["source"]):
         # Same trailing sales, terminal growth and share count. Swap only the margin.
         aligned = latest["denominator"] / base["cycle_income"]

@@ -48,6 +48,10 @@ def distribution_review(reports):
         if report.status != "published":
             continue
         text = report.body.get("report_markdown") or ""
+        if (re.search(r"\bclass [a-z]\s+(?:common )?shares?\b", text, re.I)
+                and re.search(r"\b(?:distribution|share dividend|dividend of one share)\b", text, re.I)
+                and re.search(r"\b(?:for (?:each|every)|per listed share|one.for.one|per share held today)\b", text, re.I)):
+            return True
         if (re.search(r"\bspin[- ]?off\b|\bpost[- ]?spin\b", text, re.I)
                 and re.search(r"\b(?:combined value per (?:current|original) share|distribution date|"
                               r"shares? for (?:each|every)|one[- ]for[- ]one distribution)\b", text, re.I)):
@@ -67,7 +71,7 @@ def grade(row, bars, benchmark, sessions, months):
            "entry": None, "mark": None, "excess": None, "reason": "Waiting for next close"}
     if row.get("distribution_review"):
         return {**out, "reason": "Verify distribution",
-                "target_issue": "A report describes a spin-off. Check the distribution and both securities before grading."}
+                "target_issue": "Check the original share and all distributed securities before grading."}
     if i == len(sessions):
         return out
     start = sessions[i]
@@ -221,15 +225,21 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all", *, an
                    AssessmentReport.event_at <= now,
                    ResearchEvidence.payload["request"]["prompt"]["outlook_date"].as_string().is_not(None))))
     from app.assessments.differences import differences
+    reviews = {}
     for run, facts, reports in groups.values():
         if annual and run.id not in annual_runs and not any(
                 r.body.get("outlook_12m") for r in reports.values()):
             continue
+        splits = {}
         notices = differences([{"attempt": r.attempt, "author": r.author, "status": r.status,
             "verdict": r.verdict, "body": r.body, "house_view": house_view(r.verdict, r.body.get("judge_leaning"),
                 r.body.get("report_markdown")) if r.author == "house" else None}
-            for r in reports.values()], (facts.get("prior_daily_close") or {}).get("price"))
+            for r in reports.values()], (facts.get("prior_daily_close") or {}).get("price"), splits=splits)
         needs_review = distribution_review(reports)
+        if notices:
+            if annual:
+                splits.pop(36, None)
+            reviews[run.id] = run.ticker, reports, splits, needs_review
         for author in requested_authors(facts):
             p = reports.get(author)
             # Old independent-only releases never requested a linked house publication.
@@ -314,5 +324,10 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all", *, an
             # A verification fallback expresses no opinion about the implied return.
             if not r.get("deferred") and ((side and move * side < -BAND) or (side == 0 and abs(move) > 0.30)):
                 r["tension"] = True
-    return dict(rows=rows, summary=summarize(rows), months=months, as_of=sessions[-1] if sessions else None,
+    from .investigation import investigations
+    visible = {r["key"] for r in rows if r.get("differences")}
+    research = await investigations(db, {k:r for k,r in reviews.items() if k in visible})
+    from .method_scores import score_methods
+    return dict(rows=rows, investigations=research, method_scores=score_methods(rows,groups,bars,sessions),
+                summary=summarize(rows), months=months, as_of=sessions[-1] if sessions else None,
                 built_at=now, portfolio=sorted(held), band=BAND, tolerance=TOLERANCE)

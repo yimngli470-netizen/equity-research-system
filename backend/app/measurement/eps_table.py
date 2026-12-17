@@ -37,6 +37,7 @@ _Q_AND_YTD = re.compile(
 
 
 def quarterly_tables(text):
+    yield from _YOY_THEN_SEQ.finditer(text)
     for m in _Q_AND_YTD.finditer(text):
         if int(m[2]) - int(m[3]) == 1:
             yield m
@@ -157,9 +158,59 @@ def _reported_change(claim, facts):
     return excerpt
 
 
+# Quarterly results with current, year-ago and preceding quarter columns.
+# Require the printed Y/Y number and both matching EPS levels, even if prose
+# only mentions growth. A Q/Q rate never qualifies in place of the Y/Y cell.
+_YOY_THEN_SEQ = re.compile(
+    r"\bNon-GAAP(?:\s*\([^)]{0,35}\))? Quarterly Financial Results "
+    r"Q([1-4])['’](\d\d) Q\1['’](\d\d) Y/Y Q([1-4])['’](\d\d) Q/Q "
+    r"(?:(?!Quarterly Financial Results|Diluted earnings per share|Non-GAAP|GAAP ).){0,850}?"
+    + _ROW + _MONEY + " " + _MONEY + " Up " + _RATE + " " + _MONEY + r" (?:Up|Down) " + _RATE, re.I)
+_QUARTERLY_EPS = re.compile(
+    rf"\b{_LABEL}\s+(?:(?:was |of )?{_MONEY}\s+(?:vs\.?|versus)\s+{_MONEY},?\s*)?"
+    r"['‘“]?(?:grew|increased|up|rose)\s+(?:by\s+)?\+?" + _RATE + r"['’”]?", re.I)
+
+
+def _quarterly_yoy(claim, facts):
+    if not facts.url or not facts.filed or len(re.findall(r"\bEPS\b|earnings per share", claim, re.I)) != 1:
+        return
+    match = _QUARTERLY_EPS.search(claim)
+    if not match:
+        return
+    before, after = claim[:match.start()], claim[match.end():]
+    # Only stop at an explicitly named *different* metric or a distinct outlook.
+    suffix = re.split(r",?\s+(?:with|while|and)\s+(?:(?:non-GAAP|GAAP)\s+)?"
+                      r"(?:opex|revenue|gross margin|(?:a )?Q[1-4] outlook|sales|cash flow)\b", after, 1, re.I)[0]
+    if not re.fullmatch(r"(?:,?\s+(?:for matched Q[1-4] periods|year.over.year|Y/Y|YoY))?\.?", suffix, re.I):
+        return
+    if re.search(r"\b(?:Q/Q|qoq|sequential\w*|annual|full.year|constant.currency|guidance|TTM|YTD|"
+                 r"basic|exclud\w*|expected|forecast|last year|prior quarter|declin\w*|negative|"
+                 r"quarter.over.quarter|year.to.date|EUR|GBP|CAD|loss)\b|[€£¥]", before, re.I):
+        return
+    # Retain the fiscal labels governing the claim, ignoring a filing date.
+    context = re.sub(r"\bfiled (?:on )?20\d\d-\d\d-\d\d\b", "", before + suffix, flags=re.I)
+    quarters = re.findall(r"\bQ([1-4])\b", context, re.I)
+    years = re.findall(r"(?:\bFY\s*|\b)(20\d\d)\b", context, re.I)
+    if not quarters or re.search(r"\bFY\s*\d\d\b", context, re.I):
+        return
+    rows = {m[0]: m for excerpt in facts.excerpts for m in _YOY_THEN_SEQ.finditer(excerpt)}
+    if len(rows) != 1:
+        return
+    row = next(iter(rows.values()))
+    q, y, prior, prev_q, prev_y, now, old, growth = row.groups()[:8]
+    if (int(y) != int(prior)+1 or int(prev_q) != (int(q)-2) % 4 + 1
+            or int(prev_y) != int(y) - int(q == "1") or set(quarters) != {q}
+            or any(year != "20"+y for year in years) or Decimal(growth) != Decimal(match[3])
+            or not _consistent_growth(now, old, growth)):
+        return
+    if match[1] and (Decimal(now), Decimal(old)) != (Decimal(match[1]), Decimal(match[2])):
+        return
+    return row[0]
+
+
 def verified_comparison(claim, facts):
     """Narrow fallback for explicit year-over-year diluted EPS growth in USD."""
-    quarterly = _quarterly_claim(claim, facts)
+    quarterly = _quarterly_yoy(claim, facts) or _quarterly_claim(claim, facts)
     if quarterly:
         return quarterly
     reported = _reported_change(claim, facts)

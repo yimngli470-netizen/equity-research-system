@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Decision, PriceTargetInfo } from '../../api/client';
+import ReverseDcf from './ReverseDcf';
 import './ResearchBrief.css';
 
 const usd = new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'});
@@ -53,6 +54,7 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
   const ready = pt?.method?.status === 'ready' && pt.price_target != null;
   const test = pt?.reference_check?.outlook;
   const gap = pt?.method?.disagreement;
+  const hurdle = pt?.method?.reverse_dcf;
   const reason = test?.historical ? pt?.notice?.reason : (view?.review && reasons[view.review])
     || (pt?.method?.disagreement && reasons.method_disagreement) || pt?.notice?.reason;
   return <section className="research-brief" aria-label="Current research snapshot">
@@ -73,11 +75,12 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
       <PaperRead key={ticker} ticker={ticker}/>
     </div>
     {reason && <div className="brief-why"><b>Key issue</b> <span>{reason}</span></div>}
-    {gap?.check && <details className="brief-method">
-      <summary>Why the valuations differ</summary>
-      <p>{gap.message}</p>
-      {gap.check.explanation.map(line => <p key={line}>{line}</p>)}
-      <small>Each test changes one assumption. The published assessment stays unchanged.</small>
+    {(gap?.check || hurdle) && <details className="brief-method">
+      <summary>{gap ? 'Why the valuations differ' : 'What the price requires'}</summary>
+      {gap && <p>{gap.message}</p>}
+      {hurdle && <ReverseDcf test={hurdle}/>}
+      {gap?.check?.explanation.map(line => <p key={line}>{line}</p>)}
+      {gap && <Link to={'/track-record?ticker='+encodeURIComponent(ticker)+'#disagreements'}>Compare the dated reports →</Link>}
     </details>}
   </section>;
 }

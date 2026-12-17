@@ -25,6 +25,36 @@ def cash_flows(audit, scenarios, at, due):
             except (ValueError, ArithmeticError, TypeError, KeyError, AttributeError) as exc:
                 audit.add("block", "earnings_window", f"Cannot verify {name} funded earnings ({exc}).")
         eps, pe = case.get("multiple_eps"), case.get("multiple_pe")
+        path = (case.get("dcf") or {}).get("sales_path")
+        norm = case.get("normalized_pe")
+        if path:
+            try:
+                d = case["dcf"]
+                n, g = d["maturity_year"], d["terminal_growth"]
+                annual = [sum(x["revenue"] for x in funded[i:i+4]) for i in (0, 4, 8)]
+                if len(funded) != 12 or len(path["annual_sales"]) != 3:
+                    raise ValueError("Missing sales history")
+                for i, sales in enumerate(annual):
+                    audit.compare("maturity", name + " annual revenue", path["annual_sales"][i], sales, .01)
+                terms = case.get("valuation_inputs") or {}
+                if path["basis"] == "year_three":
+                    growth = terms["post_forecast_sales_growth"]
+                    sales = annual[-1] * (1+growth)**(n-3)
+                elif path["basis"] == "through_cycle":
+                    sales = sum(v / (1+g)**j for j,v in enumerate(annual,1)) * (1+g)**n / 3
+                else:
+                    raise ValueError("Unknown maturity basis")
+                margin = terms.get("sustainable_net_margin") if path.get("margin_source") == "forecast" else path["net_margin"]
+                audit.compare("maturity", name + " revenue at maturity", path["sales"], sales, .01)
+                audit.compare("maturity", name + " final profit", d["ni_years"][-1], margin * sales, .01)
+                if norm:
+                    target_sales = window_total(funded, _add_months(due,-12), due, "revenue")
+                    audit.compare("cycle_basis", name + " target sales", norm["sales"], target_sales, .01)
+                    audit.compare("cycle_basis", name + " normalized margin", norm["applied_margin"], norm["historical_margin"], 1e-9)
+                    audit.compare("cycle_basis", name + " normalized EPS", eps,
+                                  target_sales * norm["historical_margin"] / d["target_shares"], 1e-6)
+            except (ValueError, TypeError, KeyError, ArithmeticError, IndexError) as exc:
+                audit.add("block", "maturity", f"Cannot reconstruct {name} scale ({exc}).")
         if case.get("multiple_type") == "P/S" and case.get("multiple_value") is not None:
             ps = case.get("multiple_ps")
             sales = window_total(funded or [], _add_months(due, -12), due, "revenue")
@@ -103,6 +133,37 @@ def cash_flows(audit, scenarios, at, due):
     audit.measures["dcf_paths"] = count
 
 
+def peer_check(audit, method, cases, packet):
+    basket = packet.get("peer_basket")
+    anchor = method.get("comparable_anchor") or {}
+    if not (basket or method.get("peer_aggregation") or anchor.get("aggregation")):
+        return
+    if (not basket or basket.get("basis") != "earnings_yield_v1"
+            or basket["basis"] != method.get("peer_aggregation") or basket["basis"] != anchor.get("aggregation")):
+        raise ValueError("Peer basis changed")
+    inputs = basket["inputs"]
+    original = {p["ticker"]:p for p in anchor["constituents"]}
+    if len(inputs) < 2 or len(inputs) != len(original) or {p["ticker"] for p in inputs} != set(original):
+        raise ValueError("Inconsistent peer set")
+    total = sum(p["weight"] for p in inputs)
+    for member in inputs:
+        if min(member["price"],member["eps"],member["weight"]) <= 0 or any(
+                original[member["ticker"]][k] != v for k,v in member.items()):
+            raise ValueError("Peer close, EPS or weight changed")
+        audit.compare("peer_pe", member["ticker"], member["pe"], member["price"]/member["eps"], 1e-7)
+    pe = 1 / sum((p["weight"]/total)/p["pe"] for p in inputs)
+    audit.compare("peer_pe", "Reviewed peer multiple", basket["pe"], pe, 1e-7)
+    audit.compare("peer_pe", "Published peer multiple", anchor["pe"], pe, 1e-7)
+    growth, margin = [sum(p[k]*p["weight"]/total for p in inputs) for k in ("revenue_growth","operating_margin")]
+    for name,c in cases.items():
+        if c.get("multiple") is None:
+            continue
+        adjustment = .75*(c["revenue_growth"]-growth) + .5*(c["operating_margin"]-margin)
+        adjusted = pe*min(1.25,max(.75,1+adjustment))
+        audit.compare("peer_pe", name+" P/E", c["multiple_pe"], adjusted, 1e-6)
+        audit.compare("peer_pe", name+" multiple price", c["multiple"], c["eps_at_horizon"]*adjusted, .00501)
+
+
 def pricing(audit, value, judge):
     method = value.get("method") or {}
     ready = method.get("status") == "ready"
@@ -117,6 +178,7 @@ def pricing(audit, value, judge):
         audit.add("block", "cases", "Missing a complete set of scenario prices.")
         return
     try:
+        peer_check(audit, method, cases, packet)
         for name, case in cases.items():
             w = case["w_dcf"]
             if not numeric(w) or not 0 <= w <= 1:

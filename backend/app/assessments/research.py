@@ -16,7 +16,11 @@ current material facts and the reference price as needed. The supplied dated fin
 starting point. Verify reporting currency, listing share basis and any USD conversions. Distinguish facts from assumptions and form your own view. Explain the investment
 case, what the price implies, key uncertainties and what would change your mind. Cite the actual
 public sources you used. Identify any material data-access limits. Write a standalone report for an
-investor. Give your own rating and, if defensible, your estimated nominal USD per-share price at the
+investor. In report_markdown include two short standalone lines. Start one with "Key assumption — "
+and quantify the business driver with the largest effect on your three-year value. Show how it
+affects that value if estimable. Start the other with "What would change my view — " and name a
+dated, observable test. State uncertainty if you cannot quantify an assumption.
+Give your own rating and, if defensible, your estimated nominal USD per-share price at the
 specified three-year horizon (otherwise null). Also give a separate 12-month outlook using this
 same investigation. Independently value that date. Do not interpolate the three-year price.
 Give a 12-month rating, a nominal USD per-share target if defensible, and one concise sentence
