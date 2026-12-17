@@ -1,5 +1,5 @@
 """A new explicit request gets its own run even when its starting evidence is identical."""
-from datetime import timedelta
+from datetime import date, timedelta
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -17,6 +17,8 @@ from app.models.price import DailyPrice
 from app.models.stock import Stock
 
 NY = ZoneInfo("America/New_York")
+# Before this date, explicit runs requested only independent reports.
+LINKED_HOUSE_SINCE = date(2026, 12, 11)
 FINANCIAL_FIELDS = ("period", "period_end_date", "filed_date", "source", "source_url", "as_of",
                     "revenue", "gross_profit", "operating_income", "net_income", "eps",
                     "operating_cash_flow", "free_cash_flow", "stock_based_comp", "buybacks",

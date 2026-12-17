@@ -49,6 +49,9 @@ def checked_snapshot(path, paper, study):
         if hashlib.sha256(data).hexdigest() != json.loads(head.read_text())["hashes"]["result.json"]:
             raise ValueError("Unsealed paper result")
         result = json.loads(data)
+        if study == "entries-012" and (raw["reviews"][-1]["day"] != last or
+                                       raw["reviews"][-1]["cohort"] != result["cohort"]):
+            raise ValueError("House classifications differ from the sealed review")
         accounts = {"methods":result["account"]} if study == "technical-011" else result["accounts"]
         if result["session"] != raw["through"] or any(
                 not matches_balance(book, accounts[key]) for key,book in books.items()):
@@ -64,5 +67,48 @@ def companion(name, paper):
     try:
         folder, study = {"methods":("methods-011","technical-011"),"entries":("entries-012","entries-012")}[name]
         return checked_snapshot(ROOT/folder, paper, study)
+    except (ValueError, KeyError, TypeError, OSError, IndexError, ArithmeticError, AttributeError):
+        return {"verified": None, "unavailable": True}
+
+
+def open_market(paper):
+    """Project only aligned books. The read-only website cannot start or repair a study."""
+    folder = ROOT/"open-014-015"
+    try:
+        data = json.loads((folder/"dashboard.json").read_text())
+        manifest = json.loads((folder/"manifest.json").read_text())
+        review = paper["reviews"][-1]["review"]
+        control = json.loads((ROOT/"forward-010"/"days"/review/"seal.json").read_text())
+        if (not paper["verified"] or not data["verified"] or data["behind"] or
+                data["study"] != folder.name or manifest["study"] != folder.name or
+                data["first"] != manifest["first"] or data["through"] != paper["through"] or
+                data["control_review"] != review or (data["last"] or manifest["anchor"]) != review or
+                data["control_seal"] != digest(control) or set(data["books"]) != {"014", "015"} or
+                any((folder/"attempts").glob("*"))):
+            raise ValueError("Unaligned comparison")
+        if not data["last"]:
+            if (data["head"] != digest(manifest) or data["reviews"] or data["control_seal"] != manifest["anchor_seal"]
+                    or any((folder/"days").glob("*")) or any(
+                        b["equity"] != manifest["initial_cash"] or b["pending"] or b["holdings"] or b["trades"]
+                        or b["curve"] or b["fees"] or b["modeled_slippage"] for b in data["books"].values())):
+                raise ValueError("Invalid opening balances")
+        else:
+            path = folder/"days"/review
+            seal = json.loads((path/"seal.json").read_text())
+            raw = (path/"result.json").read_bytes()
+            if data["head"] != digest(seal) or hashlib.sha256(raw).hexdigest() != seal["hashes"]["result.json"]:
+                raise ValueError("Unverified day")
+            result = json.loads(raw)
+            last = data["reviews"][-1]
+            if (result["match"]["parent"] != data["control_seal"] or result["match"]["day"] != review or
+                    result["match"]["session"] != data["through"] or
+                    any(last[k] != v for k,v in result["match"].items())):
+                raise ValueError("Changed market review")
+            for arm, book in data["books"].items():
+                state = result["accounts"][arm]
+                if (not matches_balance(book, state) or state["last_session"] != data["through"] or
+                        any(last["arms"][arm][k] != v for k,v in result["answers"][arm].items())):
+                    raise ValueError("Unverified account or decision")
+        return data
     except (ValueError, KeyError, TypeError, OSError, IndexError, ArithmeticError, AttributeError):
         return {"verified": None, "unavailable": True}

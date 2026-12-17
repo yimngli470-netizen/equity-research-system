@@ -10,7 +10,7 @@ from uuid import NAMESPACE_URL, uuid5
 from sqlalchemy import func, select
 
 from app.accountability.store import lock, save_evidence
-from app.assessments.history import HOUSE_ONLY
+from app.assessments.history import HOUSE_ONLY, LINKED_HOUSE_SINCE
 from app.assessments.portfolio_audit import export
 from app.database import async_session
 from app.models.accountability import ResearchEvidence
@@ -83,7 +83,12 @@ async def plan(db, today, run=False, manifest=MANIFEST):
         return await latest(DailyPrice, DailyPrice.date, DailyPrice.date <= today,
                             DailyPrice.close > 0, DailyPrice.close < float("inf"), DailyPrice.volume > 0)
     prices = await completed_prices()
-    runs = await latest(AssessmentRun, AssessmentRun.as_of, AssessmentRun.origin != "archived_vintage")
+    # An old independent-only registration never attempted a house review. Keep the
+    # cooldown for all actual attempts, including failed and in-flight work.
+    linked = select(AssessmentReport.id).where(AssessmentReport.run_id == AssessmentRun.id,
+                                               AssessmentReport.author == "house").exists()
+    runs = await latest(AssessmentRun, AssessmentRun.as_of, AssessmentRun.origin != "archived_vintage",
+                        (AssessmentRun.as_of >= LINKED_HOUSE_SINCE) | linked)
     profiles = {t:(route_for(t) or {}).get("profile") for t in universe}
     dates = {t:(periods.get(t), prices.get(t),runs.get(t)) for t in universe}
     # Rank by review age before refreshing. The final eligibility check stays strict.

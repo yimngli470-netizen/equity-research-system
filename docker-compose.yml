@@ -47,6 +47,8 @@ services:
     environment:
       - DATABASE_URL=postgresql+asyncpg://researcher:${DB_PASSWORD:-changeme_local_dev}@db:5432/equity_research
       - REDIS_URL=redis://redis:6379/0
+      # House calculations use date.today(). Match registration and the exchange calendar.
+      - TZ=America/New_York
       - APP_ENV=${APP_ENV:-dev}
       # Dev backend: subscription token (run `claude setup-token` on the host → put in .env). The
       # API key is intentionally absent here so dev can never silently bill credits.

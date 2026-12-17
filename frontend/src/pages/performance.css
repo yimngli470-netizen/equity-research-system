@@ -120,6 +120,10 @@
 .paper-tests .perf-table td:first-child { font-weight:600; }
 .paper-tests details { border-top:1px solid var(--color-rule); padding:9px 0 2px; margin-top:9px; }
 .paper-tests details details { padding-left:12px; }
+.paper-coverage summary span { margin-left:12px; display:inline-block; color:var(--color-ink-2); font-weight:400; }
+.paper-coverage>div { display:grid; grid-template-columns:60px minmax(0,1fr); gap:10px; border-top:1px solid var(--color-rule-soft); padding:7px 0; }
+.paper-coverage>div a { font-weight:630; text-decoration:underline; text-underline-offset:3px; }
+@media(max-width:680px) { .paper-coverage summary span {display:block;margin:2px 0 0 14px;} }
 .perf-details > summary { cursor:pointer; font-weight:600; }
 @media (max-width:650px){
   .paper-tests { padding:14px; }

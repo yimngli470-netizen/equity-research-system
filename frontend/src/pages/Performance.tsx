@@ -271,25 +271,87 @@ type Methods = ExtraStudy & {
     pairs:{symbol:string;plain:string;methods:string}[];
     decisions:{symbol:string;action:string;thesis:string}[]}[];
 };
+type EntryRow = {group:string; reason:string; report?:string; as_of?:string};
 type Entries = ExtraStudy & {
   books:{house:Account; both:Account};
-  reviews:{day:string;cohort:Record<string,{group:string;reason:string}>}[];
+  reviews:{day:string;cohort:Record<string,EntryRow>}[];
+  explanations?:Record<string,string[]>;
 };
+
+function HouseCoverage({entries}:{entries:Entries}) {
+  const last = entries.reviews.at(-1);
+  if (!last) return null;
+  const rows = Object.entries(last.cohort).sort(([a],[b])=>a.localeCompare(b));
+  const missing = rows.filter(([,r])=>r.group==='missing');
+  const absent = missing.filter(([,r])=>r.reason==='No prior house report');
+  const unlinked = missing.filter(([,r])=>r.reason==='Latest review incomplete at cutoff');
+  const legacy = unlinked.filter(([s])=>entries.explanations?.[s]?.length);
+  const incomplete = unlinked.filter(([s])=>!entries.explanations?.[s]?.length);
+  const blocked = missing.filter(([,r])=>r.reason==='No supported valuation');
+  const other = missing.filter(([,r])=>!['No prior house report','Latest review incomplete at cutoff','No supported valuation'].includes(r.reason));
+  return <details className="paper-coverage">
+    <summary>House coverage · 012 · {rows.length-missing.length} of {rows.length} qualified
+      <span>{[absent.length && absent.length+' without a run',legacy.length && legacy.length+' independent only',incomplete.length && incomplete.length+' incomplete',
+        blocked.length && blocked.length+' blocked',other.length && other.length+' other gaps'].filter(Boolean).join(' · ')}</span>
+    </summary>
+    <p>At midnight Eastern on {last.day}, {rows.filter(([,r])=>r.group==='kept').length} met the buy rule. A missing or blocked report gives no opinion. Later corrections apply to future reviews.</p>
+    {absent.length>0 && <p><strong>No matching run</strong> · {absent.map(([s])=>s).join(', ')}</p>}
+    {legacy.length>0 && <p><strong>Ran before linked house history began</strong> · {legacy.map(([s])=>s).join(', ')}</p>}
+    {incomplete.length>0 && <p><strong>No house report for the latest run</strong> · {incomplete.map(([s])=>s).join(', ')}</p>}
+    {[...blocked,...other].map(([s,r])=><div key={s}>
+      <Link to={'/stock/'+s+(r.report?'?assessment='+encodeURIComponent(r.report)+'#assessment-history':'')}>{s}</Link>
+      <span>{entries.explanations?.[s]?.join(' · ')||r.reason}</span>
+    </div>)}
+  </details>;
+}
+
+const openKeys = ['014','015'] as const;
+type OpenArm = {status:string; episodes:string[]; decisions:{symbol:string;action:string;thesis:string}[]|null};
+type OpenStudy = ExtraStudy & {
+  books:Record<typeof openKeys[number],Account>;
+  reviews:{day:string; session:string; spy_veto:boolean; spy:number; sma200:number; picks:string[];
+    identical:boolean; paired:boolean; pairs:{symbol:string; '014':string; '015':string}[];
+    arms:Record<typeof openKeys[number],OpenArm>}[];
+};
+
+function MarketReviews({study}:{study:OpenStudy}) {
+  const latest = study.reviews.at(-1);
+  const matched = study.reviews.filter(r=>r.paired);
+  const pairs = matched.flatMap(r=>r.pairs);
+  return <details>
+    <summary>SPY filter off · 014 and 015 · {latest ? latest.day+' · '+latest.picks.length+' shortlisted' : 'First review '+study.first}</summary>
+    <p>Astra sees SPY and can decide to wait. Both portfolios still require positive momentum and a price above the stock’s own 200-day average. Only 015 receives the YouTube lessons. The same sizing, stops, fees and time limits apply.</p>
+    <p>Compare 014 with 010 and 015 with 011 to test the market filter. Compare 015 with 014 to test the lessons. Each started with $100,000 in cash. Earlier control days were flat.</p>
+    {latest && <p>{matched.length} paired reviews · {matched.filter(r=>r.identical).length} with identical inputs before lessons · {pairs.filter(v=>v['014']!==v['015']).length} differences over {pairs.length} shared entry decisions · {study.missed.length} missed control days.</p>}
+    {study.reviews.slice().reverse().map(r=><details key={r.day}>
+      <summary>{r.day} · {r.spy_veto?'SPY blocked control entries':'SPY allowed control entries'} · 014 {clean(r.arms['014'].status)} · 015 {clean(r.arms['015'].status)}</summary>
+      <p>{r.session} · SPY {price(r.spy)} · 200-day average {price(r.sma200)} · {r.picks.join(', ')||'No eligible stocks'}</p>
+      {openKeys.map(k=><div key={k}>
+        <strong>{k} · {clean(r.arms[k].status)} {r.arms[k].episodes.join(', ')}</strong>
+        {r.arms[k].decisions?.map(d=><p key={d.symbol}><strong>{d.symbol} · {d.action}</strong> {d.thesis}</p>)}
+      </div>)}
+    </details>)}
+  </details>;
+}
 
 function ForwardStudies({paper}:{paper:Paper}){
   const {data:m,error:em} = useLive<Methods>('methods');
   const {data:e,error:ee} = useLive<Entries>('entries');
+  const {data:o,error:oe} = useLive<OpenStudy>('open-market');
+  const open = o?.verified && !oe && o.through === paper.through ? o : null;
   const methods = m?.verified && !em && m.through === paper.through ? m : null;
   const entries = e?.verified && !ee && e.through === paper.through ? e : null;
   const accounts:[string, Account, boolean][] = [['Astra · 010', paper.forward.ai,true]];
   if(methods) accounts.push(['Astra + YouTube · 011',methods.methods,!!methods.last]);
   if(entries) accounts.push(['House entries · 012',entries.books.house,!!entries.last],
     ['House + Astra · 012',entries.books.both,!!entries.last]);
+  if(open) accounts.push(['Astra · 014 · SPY filter off',open.books['014'],!!open.last],
+    ['Astra + YouTube · 015 · SPY filter off',open.books['015'],!!open.last]);
   const latest = methods?.reviews.at(-1);
   return <section className="entry-study paper-tests">
     <header><h3>What does each approach add?</h3><span>Prospective · paper only</span></header>
-    {(!methods||!entries) && <p role="status">Waiting for matching verification of {[
-      !methods && 'the YouTube study',!entries && 'the entry portfolios'].filter(Boolean).join(' and ')}.</p>}
+    {(!methods||!entries||!open) && <p role="status">Waiting for matching verification of {[
+      !methods && 'the YouTube study',!entries && 'the entry portfolios',!open && '014 and 015'].filter(Boolean).join(', ')}.</p>}
     {methods && <p>{!methods.last ? 'YouTube registered for '+methods.first+'. No paired decisions yet.'
       : methods.paired ? <><strong>{price(methods.delta)}</strong> YouTube equity difference vs Astra · {methods.paired} paired reviews · {methods.different} of {methods.opportunities} common entry decisions differed.</>
       : 'No paired assessments yet. Latest YouTube review · '+clean(latest?.status)+'.'}</p>}
@@ -302,6 +364,8 @@ function ForwardStudies({paper}:{paper:Paper}){
         <td>{a.holdings.join(', ')||'—'} / {a.pending.map(o=>o.action+' '+o.symbol+' × '+o.quantity).join(', ')||'—'}</td></> :
         <td colSpan={6}>Awaiting first review</td>}</tr>)}</tbody></table></div>
     <p>Exposure is the average invested at each close. Net results include fees and slippage. Lower exposure can reduce losses without improving selection.</p>
+    {entries && <HouseCoverage entries={entries}/>}
+    {open && <MarketReviews study={open}/>}
     <details><summary>Costs, drawdowns, holdings and orders</summary>
       {accounts.map(([name,a,started])=><div key={name}><strong>{name}</strong>
         <p>{!started?'Awaiting first review':a.holdings.join(', ')||'In cash'} · {a.pending.map(o=>o.action+' '+o.symbol+' × '+o.quantity).join(', ')||'No orders pending'}{started && ' · '+price(a.fees+a.modeled_slippage)+' costs · '+pct(-a.max_drawdown)+' max drawdown · '+a.closed_trades+' closed'}</p>
@@ -331,7 +395,7 @@ function Technical(){
   if(error||!p?.verified) return <p>{error || (p?'Paper ledger unavailable.':'Loading paper records…')}</p>;
   return <>
     <h2>Forward paper trading <small>010 · {p.through?'Accounted through '+p.through:'First review '+p.first}</small></h2>
-    {p.reviews.length>0 && <p>Last review · {p.reviews.at(-1)?.review} · {p.reviews.at(-1)?.picks.length} shortlisted · {clean(p.reviews.at(-1)?.status)}. Fills are checked against completed daily prices the next morning.</p>}
+    {p.reviews.length>0 && <p>010 review · {p.reviews.at(-1)?.review} · {p.reviews.at(-1)?.picks.length} shortlisted · {clean(p.reviews.at(-1)?.status)}. Fills are checked against completed daily prices the next morning.</p>}
     <ForwardStudies paper={p}/>
     <details className="perf-details"><summary>Technical AI, fixed rules, random controls and SPY</summary>
       <PaperBook book={p.forward}/>

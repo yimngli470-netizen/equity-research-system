@@ -52,7 +52,9 @@ async def append_revision(db, model, ticker, values, inputs, *, identity_fields=
         return latest
     evidence = await save_evidence(db, {"kind": "prediction_inputs", "inputs": inputs})
     now = utcnow()
-    row = model(ticker=ticker, as_of=now.date(), created_at=now, status="open",
+    # Forecasts and theses use the same civil day as the valuation calculator (New York
+    # in Compose). Keep the exact UTC instant for evidence availability and grading.
+    row = model(ticker=ticker, as_of=now.astimezone().date(), created_at=now, status="open",
                 writer_version=VERSION, revision_of=latest.id if latest else None,
                 content_sha256=fingerprint, evidence_id=evidence.id, **values)
     db.add(row)

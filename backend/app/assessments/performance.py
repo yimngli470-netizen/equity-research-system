@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
-from app.assessments.history import requested_authors
+from app.assessments.history import LINKED_HOUSE_SINCE, requested_authors
 from app.decision.presentation import house_view
 from app.models.accountability import ResearchEvidence
 from app.models.assessment import AssessmentRun, AssessmentReport
@@ -233,7 +233,7 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all", *, an
         for author in requested_authors(facts):
             p = reports.get(author)
             # Old independent-only releases never requested a linked house publication.
-            if not p and author == "house" and run.as_of < date(2026, 12, 11):
+            if not p and author == "house" and run.as_of < LINKED_HOUSE_SINCE:
                 continue
             row = row_for(run, p, author, facts, now, annual=annual)
             row["differences"] = [d for d in notices if not annual or not d.startswith("36-month")]

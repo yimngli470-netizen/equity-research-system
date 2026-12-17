@@ -180,9 +180,19 @@ def method_study():
 
 
 @router.get("/entries")
-def entry_portfolios():
+async def entry_portfolios(db: AsyncSession = Depends(get_db)):
     from app.assessments.technical_studies import companion
-    return companion("entries", paper_ledger())
+    from app.assessments.entry_explanations import explain
+    snapshot = companion("entries", paper_ledger())
+    if snapshot.get("verified") and snapshot["last"]:
+        snapshot["explanations"] = await explain(db, snapshot["reviews"][-1])
+    return snapshot
+
+
+@router.get("/open-market")
+def open_market_portfolios():
+    from app.assessments.technical_studies import open_market
+    return open_market(paper_ledger())
 
 
 @router.get("/arena")

@@ -507,6 +507,67 @@ reports. The page requires aligned dates and a matching 010 account. Changes to
 registered code need a separately reviewed continuation. No real execution path
 is part of these studies.
 
+### Technical paper portfolios 014 and 015 · December 17, 2026
+
+The new pair starts from $100,000 per portfolio. At registration both controls
+were flat with no trades, so there is no inherited position or prior gain. The
+last sealed review before registration was December 16, through December 15.
+Earlier reviews do not count as observations for the new pair.
+
+| Portfolio | Selection | Comparison |
+| --- | --- | --- |
+| 014 | Isolated Astra 6.3 | Compare with 010 to test removing the SPY veto |
+| 015 | Isolated Astra 6.3 with the same reviewed notes as 011 | Compare with 011 to test removing the veto and with 014 to study the lessons |
+
+Only the hard requirement that SPY close above its 200-day average is removed.
+SPY remains visible. Preserve the 23-stock universe, positive momentum, each
+stock's own 200-day filter, ranking and five-stock limit. Both analysts can
+stay in cash. Their prompts are built from the sealed 010 observations and
+their own books, including 60 daily bars per candidate or holding reconstructed
+from that capture even if 010 had no candidates. They receive no other
+analyst's decisions. Position sizing, opening cap, sector and portfolio
+limits, costs, stops, cooldown and holding rules are unchanged.
+
+Run on the same weekday heartbeat after the verified 010 capture and existing
+companions, once per fresh review, within 08:30–09:30 New York.
+
+```sh
+/opt/homebrew/bin/python3 -B scripts/paper_open_market.py tick
+/opt/homebrew/bin/python3 -B scripts/paper_open_market.py verify
+```
+
+Registration is a one-time, pre-start action. Never re-register or backfill.
+A shared lock protects the 010 input. One paired writer commits each book’s
+protective orders first, then allows at most one isolated, tool-free ChatGPT
+subscription call per book with decision symbols and sufficient time. The
+calls can run concurrently. A failed or late call leaves that book on its
+precommitted protection. Preserve partial or invalid receipts for review.
+No inference runs during verification. Check `/api/track-record/open-market`
+against the verified head. A stale comparison stays hidden.
+
+Evaluate net equity after fees and slippage alongside exposure, missed reviews
+and drawdown. Days when SPY vetoed new entries are especially informative.
+A comparison of decisions includes only common unheld candidates where both
+calls succeeded. Book differences, missed calls and model variability can
+affect outcomes. A few trades cannot establish a reliable advantage.
+
+### House coverage for 012
+
+The latest sealed cohort governs eligibility. Track Record distinguishes
+missing, independent-only, incomplete and blocked reports. Blockers come
+from the exact linked house publication before the cutoff. They can overlap.
+A published reference can be ineligible despite correct arithmetic, and a
+qualifying neutral report is a valid assessment even though it yields no buy.
+A software fix or a data repair cannot change a historical classification.
+A new dated publication can qualify only at a later cutoff.
+
+Compose uses the New York business date for house valuations, forecasts and
+theses, matching assessment registration. Evidence timestamps stay UTC. Keep
+the strict date check on a genuine overnight mismatch. For the coverage
+rotation, independent-only requests before linked house history began on
+December 11 do not count as house attempts. Actual attempts, including
+failed or pending ones, keep the existing cooldown.
+
 ### Dated inputs and valuation disagreements
 
 The judge and publisher share a single dated Treasury observation when the
