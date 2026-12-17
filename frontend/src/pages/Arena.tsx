@@ -20,7 +20,7 @@ type Board = Partial<Record<Lane,Book>> & Record<Manager|'spy'|'qqq',Book>;
 type Decision = {symbol:string; thesis:string; invalidation:string; action:string; target_pct:Metric};
 type Order = Decision & {quantity:number; activation_session:string; reference:number};
 type Activity = {id:number; kind:string; session:string; symbol:string; quantity?:number; price?:number;
-  net_pnl?:number; amount?:number; ratio?:number; reason?:string; fee?:number; method?:string; slippage_cost?:number; cash_change?:number};
+  net_pnl?:number; amount?:number; ratio?:number; reason?:string; fee?:number; method?:string; slippage_cost?:number};
 type Detail = {positions:{symbol:string; quantity:number; price:number; close:number; since:string;
   net:number; thesis:string; invalidation:string}[]; pending:Order[]; events:Activity[];
   costs:number; realized:number; outside:Metric; dividends:number};
@@ -29,7 +29,7 @@ type Verdict = {status:string; searches:number; at:string; orders:Order[];
   report:{summary:string; decisions:Decision[]; sources:string[]} | null};
 type Review = {session:string; day:string; managers:Record<Manager,Verdict>;
   launch_correction?:{at:string; astra_recovery:boolean}|null;
-  average_execution?:{session:string; recorded_at:string; minutes:number; original_error:string}|null};
+  average_execution?:{session:string}|null};
 type Settings = {first:string; in_progress:boolean; models:Record<Manager,string>; verified:string;
   missed:string[]; rules:{initial_cash:number; target_limit_pct:number; max_positions:number;
   slippage_bps:number; minimum_commission:number; commission_per_share:number}};
@@ -88,27 +88,6 @@ function ManagerBook({data, name}:{data:Live; name:Manager}) {
         {e.amount!=null && ' · '+cash(e.amount)}{e.ratio && ' × '+e.ratio}{e.reason && ' · '+e.reason}</p>)}
     </details>
   </article>;
-}
-
-function AverageEntries({data}:{data:Live}) {
-  const review=data.reviews.find(r=>r.average_execution);
-  const note=review?.average_execution;
-  if (!note || !review) return null;
-  const fills=data.managers.astra.events.filter(e=>e.method==='session_average' && e.session===note.session);
-  return <details className="arena-average">
-    <summary>Astra · {fills.length} assumed buys at {dayLabel(note.session)} average prices</summary>
-    <p>The {dayLabel(review.session)} report was initially rejected because its citations used Markdown.
-      We used the saved targets and prior closing prices to size whole shares. Each assumed entry is the mean of
-      {' '}{note.minutes} one-minute closing prices during regular trading. Commission and slippage are separate costs.</p>
-    <div className="perf-table arena-table" tabIndex={0}><table aria-label="Assumed Astra purchase prices">
-      <thead><tr>{['Stock','Shares','Average entry','Commission','Slippage','Cash spent'].map(h=><th key={h}>{h}</th>)}</tr></thead>
-      <tbody>{fills.map(e=><tr key={e.id}><td>{e.symbol}</td><td>{e.quantity}</td>
-        <td>{cash(e.price!)}</td><td>{cash(e.fee!)}</td><td>{cash(e.slippage_cost!)}</td>
-        <td>{cash(-e.cash_change!)}</td></tr>)}</tbody>
-    </table></div>
-    <small>Recorded after the close on {new Date(note.recorded_at).toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'})}.
-      {' '}The original rejection remains in the audit history.</small>
-  </details>;
 }
 
 function Curves({dates,books,shown}:{dates:string[];books:Board;shown:Lane[]}) {
@@ -276,7 +255,6 @@ export default function Arena({data}:{data:ArenaData}) {
         {' '}{data.eligible.toLocaleString()} listings before price checks</p>
       {data.missed.length>0 && <p className="perf-pending">Missed reviews · {data.missed.join(', ')}</p>}
       <div className="arena-grid">{managers.map(k=><ManagerBook key={k} name={k} data={data}/>)}</div>
-      <AverageEntries data={data}/>
       {data.dates.length === 1 && <p>Pending instructions have no effect on equity. Fills are checked after the next market close.</p>}
       {data.dates.length===1 && <Journal data={data}/>}
       <Scoreboard data={data}/>
