@@ -16,14 +16,14 @@ const lanes = Object.keys(labels) as Lane[];
 type Metric = number | null;
 type Book = {curve:number[]; equity:number; cash:number; net:number; fills:number; holdings:string[];
   returns:Metric; exposure:Metric; drawdown:Metric; turnover:Metric};
-type Board = Partial<Record<Lane,Book>> & Record<Manager|'spy'|'qqq',Book>;
+type Board = Partial<Record<Lane,Book>> & Record<Manager,Book>;
 type Decision = {symbol:string; thesis:string; invalidation:string; action:string; target_pct:Metric};
 type Order = Decision & {quantity:number; activation_session:string; reference:number};
 type Activity = {id:number; kind:string; session:string; symbol:string; quantity?:number; price?:number;
   net_pnl?:number; amount?:number; ratio?:number; reason?:string; fee?:number; method?:string; slippage_cost?:number};
 type Detail = {positions:{symbol:string; quantity:number; price:number; close:number; since:string;
   net:number; thesis:string; invalidation:string}[]; pending:Order[]; events:Activity[];
-  costs:number; realized:number; outside:Metric; dividends:number};
+  costs:number; realized:number; dividends:number};
 type Verdict = {status:string; searches:number; at:string; orders:Order[];
   checks:{symbol:string; reason?:string; status:string; quantity?:number; price?:number; sizing_price?:number}[];
   report:{summary:string; decisions:Decision[]; sources:string[]} | null};
@@ -34,7 +34,7 @@ type Settings = {first:string; in_progress:boolean; models:Record<Manager,string
   missed:string[]; rules:{initial_cash:number; target_limit_pct:number; max_positions:number;
   slippage_bps:number; minimum_commission:number; commission_per_share:number}};
 type Live = Settings & {phase:'running'; dates:string[]; books:Board; managers:Record<Manager,Detail>;
-  reviews:Review[]; reference:string[]; eligible:number; through:string|null; common:string[];
+  reviews:Review[]; eligible:number; through:string|null; common:string[];
   comparison:Partial<Board>};
 export type ArenaData = Live | (Settings & {phase:'waiting'}) | {phase:'inactive'} | {phase:'unavailable'};
 
@@ -73,7 +73,7 @@ function ManagerBook({data, name}:{data:Live; name:Manager}) {
       <li key={o.symbol}>{o.action==='buy'?'+':'−'}{o.quantity} {o.symbol}</li>)}</ul>}
     <details><summary>Positions, costs and activity</summary>
       <dl>{([['Realized P&L',cash(m.realized)],['Distributions',cash(m.dividends)],
-        ['Fees and modeled slippage',cash(m.costs)],['Equity outside the technical universe',fmt(m.outside,'%',false)]])
+        ['Fees and modeled slippage',cash(m.costs)]])
         .map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       {m.positions.map(p=><details key={p.symbol}>
         <summary>{p.symbol} × {p.quantity} · {fmt(p.quantity*p.close/book.equity,'%',false)} · {cash(p.net)} open P&amp;L</summary>
@@ -119,7 +119,7 @@ function Curves({dates,books,shown}:{dates:string[];books:Board;shown:Lane[]}) {
 }
 
 function Scoreboard({data}:{data:Live}) {
-  const [focus, setFocus]=useState<'common'|'latest'>('common');
+  const [focus, setFocus]=useState<'common'|'latest'>('latest');
   const [hidden, setHidden]=useState<Lane[]>(['methods','both','capped','qqq']);
   const aligned=!!data.comparison.astra && data.common.length>1;
   const matched=focus==='common' && aligned;
@@ -132,9 +132,9 @@ function Scoreboard({data}:{data:Live}) {
     h.filter(i=>i!==k && !shown.includes(i)));
   return <section>
     <div className="arena-heading"><h2>Performance</h2>
-      {aligned && <div className="perf-range">{(['common','latest'] as const).map(v=>
+      {aligned && <div className="perf-range">{(['latest','common'] as const).map(v=>
         <button key={v} aria-pressed={focus===v} onClick={()=>setFocus(v)}>
-          {v==='common'?'All strategies':'Arena & indexes'}</button>)}</div>}
+          {v==='common'?'Compare strategies':'Latest Arena'}</button>)}</div>}
     </div>
     {dates.length>1 ? <>
       <p>{dayLabel(dates[0])} – {dayLabel(dates.at(-1)!)} · {dates.length-1} {dates.length===2?'session':'sessions'} · Select a portfolio name to toggle its line.</p>
@@ -145,22 +145,25 @@ function Scoreboard({data}:{data:Live}) {
         <tbody>{rows.map(k=>{const b=books[k]!;return <tr key={k}>
           <td><button onClick={()=>toggle(k)} aria-pressed={shown.includes(k)}><Key lane={k}/></button></td>
           <td className={tone(b.returns)}><strong>{fmt(b.returns)}</strong></td>
-          {(['astra','opus','spy'] as const).map(m=>{const v=gap(b.returns,books[m].returns);
+          {(['astra','opus','spy'] as const).map(m=>{const v=gap(b.returns,books[m]?.returns ?? null);
             return <td key={m} className={tone(v)}>{k===m?'—':fmt(v,' pp')}</td>;})}
           <td>{fmt(b.drawdown==null?null:-b.drawdown)}</td><td>{fmt(b.exposure,'%',false)}</td>
           <td>{fmt(b.turnover,'%',false)}</td><td>{b.fills}</td></tr>;})}</tbody>
       </table></div>
     </> : <p>Returns begin with the first close after {dayLabel(dates[0])}. No performance ranking yet.</p>}
+    {(!books.spy || !books.qqq) && <p role="status">
+      {[!books.spy && 'SPY', !books.qqq && 'QQQ'].filter(Boolean).join(' and ')} comparison pending.
+      Both managers update independently of benchmark prices.</p>}
     {!aligned && <p>The house and technical comparison needs two common closes.
       {data.through && ' The morning studies are marked through '+dayLabel(data.through)+'.'}</p>}
     {matched && (!books.house || !books.methods || !books.both) &&
       <p>Some studies are waiting for matching verified balances.</p>}
-    <p>House entries and Technical use {data.reference.length || 'a fixed set of'} stocks and shorter holding periods.
-      The managers can invest beyond that list. Compare exposure and drawdowns alongside returns.</p>
+    {matched && <p>House entries and Technical use a fixed stock list and shorter holding periods.
+      The managers can invest beyond that list. Compare exposure and drawdowns alongside returns.</p>}
   </section>;
 }
 
-function ReviewNotes({name,review,reference}:{name:Manager;review:Review;reference:string[]}) {
+function ReviewNotes({name,review}:{name:Manager;review:Review}) {
   const r=review.managers[name];
   const report=r.report;
   const [expanded, expand]=useState(false);
@@ -175,9 +178,8 @@ function ReviewNotes({name,review,reference}:{name:Manager;review:Review;referen
       {report.decisions.map(d=>{
         const order=r.orders.find(o=>o.symbol===d.symbol);
         const check=r.checks.find(o=>o.symbol===d.symbol);
-        const outside=reference.length>0 && !reference.includes(d.symbol);
         return <details key={d.symbol}>
-          <summary><b>{d.symbol}</b>{outside && <sup title="Outside the technical universe">⁕</sup>}
+          <summary><b>{d.symbol}</b>
             <span>{check?.status==='assumed'?'Assumed buy × '+check.quantity+' at '+cash(check.price!):
               order?words(order.action)+' × '+order.quantity:check?.reason || 'Hold'}</span>
             {d.target_pct!=null && <small>{d.target_pct}% target</small>}</summary>
@@ -207,8 +209,7 @@ function Journal({data}:{data:Live}) {
     </div>
     <p>{dayLabel(r.session)} close · {r.average_execution?
       'Opus used the '+dayLabel(r.day)+' open. Astra used assumed session averages.':
-      'Orders for '+dayLabel(r.day)+' open.'} Select a stock to see the thesis and exit criteria.
-      {data.reference.length>0 && ' ⁕ Outside the technical universe.'}</p>
+      'Orders for '+dayLabel(r.day)+' open.'} Select a stock to see the thesis and exit criteria.</p>
     {r.launch_correction && <details className="arena-correction">
       <summary>First review corrected before the open</summary>
       <p>Both submissions initially failed validation. The original Opus report passed after we raised the text and citation limits.
@@ -217,7 +218,7 @@ function Journal({data}:{data:Live}) {
           : ' A search format error prevented us from saving Astra’s report. Astra stayed in cash.'}
         {' '}The original records remain in the audit history.</p>
     </details>}
-    <div className="arena-grid">{managers.map(k=><ReviewNotes key={k+r.session} name={k} review={r} reference={data.reference}/>)}</div>
+    <div className="arena-grid">{managers.map(k=><ReviewNotes key={k+r.session} name={k} review={r}/>)}</div>
   </section>;
 }
 
@@ -234,12 +235,13 @@ function Method({data}:{data:Settings}) {
       The simulation uses {r.slippage_bps} basis points of slippage per side and ${r.commission_per_share}
       {' '}per share with a {cash(r.minimum_commission)} minimum. The next completed daily bar confirms fills.
       Splits adjust shares. Dividends enter cash on the ex-date. Cash earns no interest.
-      SPY and QQQ start with the same budget and buy once. The separate 010 SPY account has an 80% starting cap.</p>
+      SPY and QQQ start with the same budget and buy once. Their prices and the other paper strategies
+      enter only the performance comparison. A delayed benchmark never delays a manager review.</p>
     <p>Returns compare closing equity after modeled costs. Earlier accounts keep their positions and are
       rebased to the first Arena close. Differences are in percentage points. Drawdown uses closing peaks.
       Turnover divides the value of all buys and sells by average equity. Strategy horizons, information and exposure differ.
       <Link to="/track-record"> Fundamental forecast grades</Link> remain separate from <Link to="/track-record#technical">paper entry results</Link>.</p>
-    <p>Registered from {dayLabel(data.first)} · Last verified {new Date(data.verified).toLocaleString()}.</p>
+    <p>Reviews start at 5:30 PM Pacific on trading days. Registered from {dayLabel(data.first)} · Last verified {new Date(data.verified).toLocaleString()}.</p>
   </details>;
 }
 
@@ -251,7 +253,7 @@ export default function Arena({data}:{data:ArenaData}) {
       <span>Paper only · US-listed stocks</span></div>
     {data.in_progress && <p role="status">A review is awaiting verification. New orders appear once both attempts are recorded.</p>}
     {data.phase==='waiting' ? <p>First close {dayLabel(data.first)} · Astra and Opus each start with {cash(data.rules.initial_cash)}.</p> : <>
-      <p>Marked through {dayLabel(data.dates.at(-1)!)} · {data.reviews.length} {data.reviews.length===1?'review':'reviews'} ·
+      <p>Marked through {dayLabel(data.dates.at(-1)!)} · Last review {dayLabel(data.reviews.at(-1)!.session)} · {data.reviews.length} {data.reviews.length===1?'review':'reviews'} ·
         {' '}{data.eligible.toLocaleString()} listings before price checks</p>
       {data.missed.length>0 && <p className="perf-pending">Missed reviews · {data.missed.join(', ')}</p>}
       <div className="arena-grid">{managers.map(k=><ManagerBook key={k} name={k} data={data}/>)}</div>

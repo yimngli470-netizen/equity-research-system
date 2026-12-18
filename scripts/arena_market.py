@@ -9,7 +9,7 @@ import time
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-import paper_forward as f
+import arena_runtime as f
 
 DIRECTORY = "https://www.nasdaqtrader.com/dynamic/symdir/nasdaqtraded.txt"
 CHART = "https://query1.finance.yahoo.com/v8/finance/chart/"
@@ -39,7 +39,7 @@ def listings(text, session, now):
     lines = text.strip().splitlines()
     stamp = datetime.strptime(lines[-1].split("|")[0], "File Creation Time: %m%d%Y%H:%M").replace(tzinfo=f.NY)
     require(date.fromisoformat(session) - timedelta(days=4) <= stamp.date()
-            and stamp <= f.eng.stamp(now) + timedelta(minutes=10), "Stale or future US listing file")
+            and stamp <= f.stamp(now) + timedelta(minutes=10), "Stale or future US listing file")
     rows = csv.DictReader(lines[:-1], delimiter="|")
     eligible = {}
     for item in rows:
@@ -54,13 +54,13 @@ def listings(text, session, now):
 
 def chart_url(symbol, first, session):
     require(re.fullmatch(r"[A-Z][A-Z0-9]{0,6}(?:\.[A-Z0-9]{1,3})?", symbol), "Unsafe ticker")
-    start = int(f.eng.stamp(first + "T00:00:00Z").timestamp())
-    end = int(f.eng.stamp(session + "T00:00:00Z").timestamp()) + 86400
+    start = int(f.stamp(first + "T00:00:00Z").timestamp())
+    end = int(f.stamp(session + "T00:00:00Z").timestamp()) + 86400
     return CHART + symbol.replace(".", "-") + "?" + urlencode(dict(
         period1=start - 5*86400, period2=end, interval="1d", events="div,splits,capitalGains"))
 
 
-def parse(symbol, payload, days):
+def parse(symbol, payload, days, *, anchor=None, mark_only=False):
     """Restore earlier prices to their then-current share basis before applying split events."""
     result = payload["chart"]
     require(not result["error"] and len(result["result"]) == 1, "No chart for " + symbol)
@@ -81,16 +81,28 @@ def parse(symbol, payload, days):
             continue
         require(day not in records, "Duplicate daily bar")
         bar = {k: quotes[k][i] for k in ("open", "high", "low", "close", "volume")}
-        if bar["close"] is None:
+        # A verified holding may only need the closing print. Never pass a disputed
+        # opening price to fill(), even if an order were to slip past the caller.
+        disputed = ((mark_only or day == anchor)
+                    and not bar["low"] <= bar["open"] <= bar["high"])
+        if bar["close"] is None or (disputed and day != anchor):
             # Regular-market closing prints may be published shortly after the scheduled bell.
-            close = f.eng.stamp(f.cal.session_times(day)["market_close_utc"])
+            close = f.stamp(f.session_times(day)["market_close_utc"])
             require(day == days[-1] and 0 <= meta["regularMarketTime"] - close.timestamp() <= 600
                     and meta["regularMarketVolume"] == bar["volume"]
                     and math.isclose(meta["regularMarketDayHigh"], bar["high"], abs_tol=.01)
                     and math.isclose(meta["regularMarketDayLow"], bar["low"], abs_tol=.01),
                     "Unconfirmed regular close for " + symbol)
-            bar.update(close=meta["regularMarketPrice"], source="regularMarketPrice")
-        f.eng.validate_bar(bar)
+            if bar["close"] is None:
+                require(not disputed, "Unconfirmed close on disputed bar")
+                bar.update(close=meta["regularMarketPrice"], source="regularMarketPrice")
+            else:
+                require(math.isclose(meta["regularMarketPrice"], bar["close"], abs_tol=.01),
+                        "Conflicting regular close for " + symbol)
+        f.validate_bar(bar, close_only=disputed)
+        if disputed:
+            del bar["open"]
+            bar["source"] = "verified_close_only"
         records[day] = {**bar, "split": 1., "dividend": 0.}
     require(sorted(records) == days, "Missing completed daily price for " + symbol)
     for kind, rows in actions.items():
@@ -100,20 +112,21 @@ def parse(symbol, payload, days):
                 continue
             require(day in records, "Unexpected corporate action date")
             if kind == "splits":
-                records[day]["split"] *= f.eng.number(action["numerator"] / action["denominator"], True)
+                records[day]["split"] *= f.number(action["numerator"] / action["denominator"], True)
             else:
-                records[day]["dividend"] += f.eng.number(action["amount"], True)
+                records[day]["dividend"] += f.number(action["amount"], True)
     factor = 1.
     for day in reversed(days):
         bar = records[day]
         for k in ("open", "high", "low", "close", "dividend"):
-            bar[k] = round(bar[k] * factor, 6)
+            if k in bar:
+                bar[k] = round(bar[k] * factor, 6)
         factor *= bar["split"]
         require(math.isfinite(factor), "Invalid split")
     return records
 
 
-def prices(path, symbols, days, record, optional=False):
+def prices(path, symbols, days, record, optional=False, *, anchor=None, marks_only=()):
     def lookup(s):
         file = path / (s + ".json")
         if record:
@@ -126,7 +139,7 @@ def prices(path, symbols, days, record, optional=False):
             f.write_once(file, {"at": f.now(), "data": data})
         saved = f.read(file)
         try:
-            return parse(s, saved["data"], days)
+            return parse(s, saved["data"], days, anchor=anchor, mark_only=s in marks_only)
         except (ValueError, KeyError, TypeError, IndexError, ArithmeticError):
             if not optional:
                 raise

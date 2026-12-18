@@ -4,9 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 import fcntl
 import json
-import os
 from pathlib import Path
-import tempfile
 
 import arena_average as average
 import arena_book as book
@@ -15,13 +13,13 @@ from arena_market import f, require, PASSIVE
 from arena_managers import MODELS, decode, offer, question, receipt
 
 ROOT = f.ROOT / "arena-013"
-stamp = f.eng.stamp
+stamp = f.stamp
 
 
 def bounds(session):
-    times = f.cal.session_times(session)
-    day = f.eng.next_session(session)
-    return stamp(times["decision_time_utc"]), stamp(f.cal.session_times(day)["market_open_utc"])
+    times = f.session_times(session)
+    day = f.next_session(session)
+    return stamp(times["decision_time_utc"]), stamp(f.session_times(day)["market_open_utc"])
 
 
 def review_session(now):
@@ -34,41 +32,73 @@ def review_session(now):
     return None
 
 
+# Immutable dependency identities for replay of the original, combined ledger.
+# None of those external studies, libraries or source files are loaded at runtime.
+ARCHIVED_SOURCES = {
+    "arena_astra.py": "6d010be3fa4da0aa804e84540c7dac0d37e2d637e4fcce34db8e7c84bb9913bc",
+    "arena_average.py": "e461210c0339a043bb86799ad8253aea55ccacc775cad6def4a4aff3c7133786",
+    "arena_book.py": "2812a85ec006db7db93906095d07082fd5f1a777a3f3456d5b2ce410b46aa5af",
+    "arena_managers.py": "be2073b3aefb318867f1d19800f6b06baaba449e8a9e7033b803782157233688",
+    "arena_market.py": "c34afd9e8a6b4ff91c4bea62ed52b0ff97def583973bc82de880ca2568b5bd65",
+    "astra_host.py": "3f60578826b4e3840be619b4141f38cd3e9500d6db6ddf936e31b09d7f90f62f",
+    "client.py": "0b1a4a48e5409ffede5fea3812bd7d886bccc006ad1ea845e06b993bc53dd0f5",
+    "opus.py": "c03532503a085f3ee37da2901bfa9c2a49348c582abe04eac13de4e7c3ecd4a6",
+    "paper_arena.py": "c7cf612a72d9fc51a8bfc2646f41af1ed97bb7a02af5dce0af823e0645b1a322",
+    "paper_forward.py": "f282b6df986ad80612c94a82a81fe0fb09d760fe9d2d99669dc2e77debb18b4b",
+    "paper_pilot_engine.py": "27a4de7817d2ce3ea1b1caeb712fd79d8b4ba000d33ab8a910ab644889e694b9",
+    "qualify_replay_data.py": "36caef9837d35136cfa2fb0d198d1f4ba2fbb769dcbd02d1d2461ec233383e84",
+}
+
+
 def registration(first):
-    api = f.APP/"backend/app"
-    paths = [Path(__file__), Path(f.__file__), Path(f.eng.__file__), Path(f.cal.__file__),
-             Path(f.model.__file__), api/"assessments/opus.py", api/"llm/client.py"]
+    paths = [Path(__file__)]
     paths.extend(Path(__file__).with_name(name+".py") for name in
-                 ("arena_managers", "arena_market", "arena_book", "arena_astra", "arena_average"))
+                 ("arena_managers", "arena_market", "arena_book", "arena_astra", "arena_average",
+                  "arena_runtime", "arena_receipts", "arena_opus"))
     return dict(study="arena-013", first=first, models=MODELS, rules=book.RULES, passive=PASSIVE,
-                source={p.name: f.checksum(p) for p in paths},
+                scope="managers", source={p.name: f.checksum(p) for p in paths},
                 universe="Open US exchange-listed equities", horizon="3–5 years",
                 outcome="Change in marked equity after costs versus SPY and QQQ from the same start")
 
 
+def original_registration(first):
+    current = registration(first)
+    del current["scope"]
+    return dict(current, source=ARCHIVED_SOURCES)
+
+
 def mark(path, states, session, record):
-    first = states["astra"]["last_session"] or session
-    days = f.sessions(first, f.eng.next_session(session))
-    symbols = set(PASSIVE.values())
-    for state in states.values():
-        symbols.update(state["positions"])
-        symbols.update(o["symbol"] for o in state["pending"])
-    quotes = market.prices(path/"prices", symbols, days, record)
-    books = {k: book.advance(s, quotes, days) for k, s in states.items()}
-    return books, {s: quotes[s][session]["close"] for s in PASSIVE.values()}
+    anchor = states["astra"]["last_session"]
+    days = f.sessions(anchor or session, f.next_session(session))
+    combined = set(states) == set(MODELS) | set(PASSIVE)
+    require(combined or set(states) == set(MODELS), "Unexpected Arena accounts")
+    pending = {o["symbol"] for state in states.values() for o in state["pending"]}
+    held = {s for state in states.values() for s in state["positions"]}
+    symbols = pending | held
+    if combined:  # Exact replay of sealed jobs from before the separation.
+        symbols.update(PASSIVE.values())
+    else:
+        require(not symbols.intersection(PASSIVE.values()), "Index in manager account")
+    quotes = market.prices(path/"prices", symbols, days, record, anchor=None if combined else anchor,
+                           marks_only=() if combined else held - pending)
+    books = {k: book.advance(v, quotes, days) for k, v in states.items()}
+    return books, {s: quotes[s][session]["close"] for s in PASSIVE.values()} if combined else None
 
 
 def prepare(session, at, head, states, memory, benchmarks, directory):
     earliest, deadline = bounds(session)
     require(earliest <= stamp(at) < deadline and review_session(at) == session, "Invalid review time")
-    day = f.eng.next_session(session)
-    public = dict(session=session, as_of=at, reference_closes=benchmarks)
+    day = f.next_session(session)
+    public = dict(session=session, as_of=at)
+    if benchmarks is not None:
+        public["reference_closes"] = benchmarks
+        for key, symbol in PASSIVE.items():
+            book.benchmark(states[key], symbol, benchmarks[symbol], at)
     jobs = {k: question(k, day, public, states[k], book.RULES, memory.get(k)) for k in MODELS}
-    for key, s in PASSIVE.items():
-        book.benchmark(states[key], s, benchmarks[s], at)
     start = dict(day=day, session=session, at=at, previous=head, directory=f.digest(directory),
-                 jobs={k: f.model.digest(v) for k,v in jobs.items()},
-                 passive={k: states[k]["pending"] for k in PASSIVE})
+                 jobs={k: f.model.digest(v) for k,v in jobs.items()})
+    if benchmarks is not None:
+        start["passive"] = {k: states[k]["pending"] for k in PASSIVE}
     return start, jobs
 
 
@@ -144,7 +174,7 @@ def tick(reg, head, states, memory, last):
         return "outside_window"
     if last and session <= last:
         return "already_recorded"
-    day = f.eng.next_session(session)
+    day = f.next_session(session)
     path = ROOT / "attempts" / day
     path.mkdir(parents=True, exist_ok=False)
     try:
@@ -248,21 +278,28 @@ def launch_amendment(original, start, head, states, jobs, listed, memory, curren
 
 
 def replay(reg, command="verify", expected_head=None):
-    current = registration(reg["first"])
+    active = registration(reg["first"])
+    standalone = reg.get("scope") == "managers"
+    link = ROOT / "independent.json"
+    transition = f.model.load(link) if link.exists() else None
+    if transition:
+        require(not standalone and transition["protocol"] == active, "Changed independent Arena protocol")
+    current = active if standalone else original_registration(reg["first"])
     prior = average.prior_protocol(current)
     upgraded = reg == launch_protocol(prior)
     base = prior if upgraded else current
     legacy = reg != base
     repairing = command in ("repair-opus", "repair-both")
     issuing = command == "assume-dec17"
-    require(reg == (launch_protocol(base) if legacy else base)
+    require((not standalone or reg == active) and reg == (launch_protocol(base) if legacy else base)
             and (legacy or not repairing) and (upgraded or not issuing), "Changed Arena protocol")
     require(not upgraded or issuing or (ROOT/average.FOLDER).exists(), "Missing average correction")
     require(upgraded or not (ROOT/average.FOLDER).exists(), "Unexpected average correction")
     require(not legacy or repairing or (ROOT/"launch-receipt").exists(), "Missing launch correction")
     require(not any((ROOT/"attempts").glob("*")), "Unsealed Arena attempt. Preserve for inspection.")
     head = f.digest(reg)
-    states = {k: book.empty() for k in (*MODELS, *PASSIVE)}
+    states = {k: book.empty() for k in (MODELS if standalone else (*MODELS, *PASSIVE))}
+    transitioned = False
     memory, days = {}, []
     last_review = None
     for path in sorted((ROOT/"days").glob("*")):
@@ -270,7 +307,7 @@ def replay(reg, command="verify", expected_head=None):
         require(seal == dict(previous=head, hashes=f.files(path)), "Changed Arena seal " + path.name)
         start = f.model.load(path/"start.json")
         session = start["session"]
-        require(session >= reg["first"] and f.eng.next_session(session) == path.name
+        require(session >= reg["first"] and f.next_session(session) == path.name
                 and (not last_review or session > last_review), "Review sequence mismatch")
         last_review = session
         marked, benchmarks = mark(path, states, session, False)
@@ -290,6 +327,13 @@ def replay(reg, command="verify", expected_head=None):
             head, states = average.continuation(ROOT, head, current, states, memory, start,
                                                 jobs["astra"], listed, issue=issuing)
         days.append(path.name)
+        if transition and path.name == transition["after"]:
+            require(head == transition["previous"] and states["astra"]["last_session"] == transition["through"],
+                    "Independent protocol does not follow the verified ledger")
+            head = f.digest(transition)
+            states = {k: states[k] for k in MODELS}
+            transitioned = True
+    require(not transition or transitioned, "Missing independent protocol boundary")
     require(not legacy or days, "Missing initial failed receipt")
     require(not upgraded or average.DAY in days, "No original average correction review")
     return head, states, memory, days
@@ -305,14 +349,24 @@ def run(command, expected_head=None):
         require(not manifest.exists() and not (ROOT/"days").exists()
                 and not (ROOT/"attempts").exists(), "Existing registration or receipts")
         local = stamp(f.now()).astimezone(f.NY).date()
-        first = session or f.eng.next_session((local-timedelta(days=1)).isoformat())
+        first = session or f.next_session((local-timedelta(days=1)).isoformat())
         f.write_once(manifest, registration(first))
     reg = f.read(manifest)
     if command in ("repair-opus", "repair-both", "assume-dec17"):
         replay(reg, command, expected_head)
     head, states, memory, days = replay(reg)
     status = "registered" if command == "register" else "verified"
+    if command == "separate":
+        require(days and set(states) == set(MODELS) | set(PASSIVE) and not (ROOT/"independent.json").exists(),
+                "Expected an existing combined ledger")
+        require(expected_head == head == f.read(ROOT/"dashboard.json")["head"], "Expected the last verified head")
+        receipt = dict(protocol=registration(reg["first"]), previous=head, after=days[-1],
+                       through=states["astra"]["last_session"], at=f.now())
+        f.model.publish(ROOT/"independent.json", receipt)
+        head, states, memory, days = replay(reg)
+        status = "separated"
     if command == "tick":
+        require(set(states) == set(MODELS), "Separate the old combined ledger before the next review")
         # An accounting correction can mark a close before its scheduled review.
         last_review = f.read(ROOT/"days"/days[-1]/"result.json")["session"] if days else None
         status = tick(reg, head, states, memory, last_review)
@@ -325,29 +379,34 @@ def run(command, expected_head=None):
     through = states["astra"]["last_session"]
     expected = f.sessions(reg["first"], last) if last else []
     snapshot = dict(head=head, verified=f.now(), days=days,
-                    missed=[d for d in expected if f.eng.next_session(d) not in days])
-    with tempfile.NamedTemporaryFile("w", dir=ROOT, delete=False) as fp:
-        json.dump(snapshot, fp, allow_nan=False)
-    os.replace(fp.name, ROOT/"dashboard.json")
+                    missed=[d for d in expected if f.next_session(d) not in days])
+    # Publish managers first. No comparison file, URL or import is required to do so.
+    f.snapshot(ROOT/"dashboard.json", snapshot)
+    comparisons = {}
+    if days and set(states) == set(MODELS):
+        try:
+            import arena_indexes
+            comparisons = arena_indexes.update(ROOT, head, days, through, fetch=command in ("tick", "indexes"))
+        except Exception as exc:
+            comparisons = {"unavailable": str(exc)[:180]}
     reviews = {k: v["status"] for k,v in f.read(source/"result.json")["managers"].items()} if last else {}
     if last == average.DAY and (ROOT/average.FOLDER).is_dir():
         reviews["astra"] = "assumed"
-    return dict(status=status, first_close=reg["first"], next_open=f.eng.next_session(through) if through else None, head=head,
+    return dict(status=status, first_close=reg["first"], next_open=f.next_session(through) if through else None, head=head,
                 missed=snapshot["missed"], through=through,
-                accounts={k: dict(equity=f.eng.equity(v), pending=len(v["pending"])) for k,v in states.items()},
-                reviews=reviews)
+                accounts={k: dict(equity=f.equity(v), pending=len(v["pending"])) for k,v in states.items()},
+                reviews=reviews, benchmarks=comparisons)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["preview", "register", "verify", "tick", "repair-opus", "repair-both",
-                                            "assume-dec17"])
-    parser.add_argument("--expected-head", help="Required for the one-time December 17 correction")
+                                            "assume-dec17", "separate", "indexes"])
+    parser.add_argument("--expected-head", help="Required for a one-time protocol change")
     args = parser.parse_args()
     command = args.command
-    if bool(args.expected_head) != (command == "assume-dec17"):
-        parser.error("--expected-head is required only for assume-dec17")
-    f.activate()
+    if bool(args.expected_head) != (command in ("assume-dec17", "separate")):
+        parser.error("--expected-head is required only for separate or assume-dec17")
     if command == "preview":
         print(json.dumps(run(command)))
         return

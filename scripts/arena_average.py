@@ -18,7 +18,6 @@ PRIOR = {
     "arena_managers.py": "61d74a00dfcacac772713e14660c3ef2cbef1cca09abb38edf95d518b2a419d2",
     "paper_arena.py": "8567b04f52f351d26b6681e8fc3bc308b5e1d38ebe528657a835d7c5cddfb994",
 }
-eng = f.eng
 
 
 def prior_protocol(current):
@@ -30,8 +29,8 @@ def prior_protocol(current):
 
 
 def session_seconds():
-    times = f.cal.session_times(DAY)
-    return tuple(int(eng.stamp(times[k]).timestamp()) for k in ("market_open_utc", "market_close_utc"))
+    times = f.session_times(DAY)
+    return tuple(int(f.stamp(times[k]).timestamp()) for k in ("market_open_utc", "market_close_utc"))
 
 
 def minute_url(symbol):
@@ -56,7 +55,7 @@ def minute_mean(symbol, payload, bar):
             and len(data["indicators"]["quote"]) == 1, "Incomplete regular session for " + symbol)
     closes = data["indicators"]["quote"][0]["close"]
     require(len(closes) == len(times), "Misaligned intraday prices")
-    values = [eng.number(v, True) for v in closes[:len(regular)]]
+    values = [f.number(v, True) for v in closes[:len(regular)]]
     price = round(fsum(values) / len(values), 8)
     require(bar["low"] <= price <= bar["high"] and bar["split"] == 1,
             "Unexpected average or split for " + symbol)
@@ -96,15 +95,15 @@ def assume(previous, decisions, prices, means, recorded):
     for row in decisions:
         symbol = row["symbol"]
         anchor = prices[symbol][SESSION]["close"]
-        quantity = floor(eng.equity(previous) * row["target_pct"] / 100 / anchor)
+        quantity = floor(f.equity(previous) * row["target_pct"] / 100 / anchor)
         price = means[symbol]
-        fee = eng.fee(quantity, book.RULES)
-        friction = eng.money(quantity * price * book.RULES["slippage_bps"] / 10000)
-        cost = eng.fill_cash(quantity, price, eng.money(fee + friction), True)
+        fee = f.fee(quantity, book.RULES)
+        friction = f.money(quantity * price * book.RULES["slippage_bps"] / 10000)
+        cost = f.fill_cash(quantity, price, f.money(fee + friction), True)
         book.purchase(state, row, quantity, cost)
-        state["fees"] = eng.money(state["fees"] + fee)
-        state["slippage"] = eng.money(state["slippage"] + friction)
-        eng.event(state, "buy_fill", method="session_average", recorded_at=recorded,
+        state["fees"] = f.money(state["fees"] + fee)
+        state["slippage"] = f.money(state["slippage"] + friction)
+        f.event(state, "buy_fill", method="session_average", recorded_at=recorded,
                   symbol=symbol, quantity=quantity, price=price, reference=price, sizing_price=anchor,
                   fee=fee, slippage_cost=friction, cash_change=-cost, net_pnl=None)
         checks.append(dict(symbol=symbol, status="assumed", quantity=quantity, price=price,
@@ -130,7 +129,7 @@ def continuation(root, head, current, states, memory, original, job, listed, *, 
             and failure["error"] == "Malformed citation" and not (source/"astra-accepted.json").exists()
             and original["jobs"]["astra"] == f.model.digest(job), "Wrong failed Astra review")
     response = receipt(source/"astra", job, original["at"], failure["at"])
-    require(eng.stamp(failure["at"]).timestamp() < session_seconds()[0], "No pre-open evidence")
+    require(f.stamp(failure["at"]).timestamp() < session_seconds()[0], "No pre-open evidence")
     report = decode(response["answer"], job)
     decisions = report["decisions"]
     require(len(decisions) == 10 and all(d["action"] == "target" and d["symbol"] in listed for d in decisions)
@@ -140,15 +139,15 @@ def continuation(root, head, current, states, memory, original, job, listed, *, 
     for state in states.values():
         symbols.update(state["positions"])
         symbols.update(o["symbol"] for o in state["pending"])
-    deadline = eng.stamp(f.cal.session_times(eng.next_session(DAY))["market_open_utc"])
+    deadline = f.stamp(f.session_times(f.next_session(DAY))["market_open_utc"])
     if issue:
-        require(session_seconds()[1] <= eng.stamp(f.now()).timestamp() < deadline.timestamp(),
+        require(session_seconds()[1] <= f.stamp(f.now()).timestamp() < deadline.timestamp(),
                 "Issue only after the close and before the next open")
         path.mkdir(parents=True, exist_ok=False)
     prices, means, observed = quotes(path, symbols, buys, issue)
     recorded = f.now() if issue else f.read(path/"result.json")["average_execution"]["recorded_at"]
-    require(eng.stamp(recorded) < deadline and all(
-        session_seconds()[1] <= eng.stamp(t).timestamp() <= eng.stamp(recorded).timestamp()
+    require(f.stamp(recorded) < deadline and all(
+        session_seconds()[1] <= f.stamp(t).timestamp() <= f.stamp(recorded).timestamp()
         for t in observed), "Invalid evidence window")
     note = dict(session=DAY, recorded_at=recorded, original_error=failure["error"],
                 received_at=response["received_at"], method="session_average", minutes=390)

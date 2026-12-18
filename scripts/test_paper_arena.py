@@ -37,7 +37,6 @@ def chart(s, days):
 
 class Arena(unittest.TestCase):
     def setUp(self):
-        f.activate()
         stack = ExitStack()
         self.addCleanup(stack.close)
         self.root = Path(stack.enter_context(tempfile.TemporaryDirectory()))/"arena-013"
@@ -82,6 +81,68 @@ class Arena(unittest.TestCase):
                 actual_models=[job["model"]], auth="Claude subscription", effort="high",
                 web_calls=[dict(name="WebSearch")])))
 
+    def test_host_subscription_receipts_use_only_the_intended_credentials_and_web_tools(self):
+        import os
+        import subprocess
+        import arena_managers
+        import arena_opus
+
+        def completed(args, **options):
+            env = options["env"]
+            self.assertNotIn("ANTHROPIC_API_KEY", env)
+            self.assertNotIn("OPENAI_API_KEY", env)
+            if args[1:3] == ["auth", "status"] or "-p" in args:
+                self.assertEqual(env[arena_opus.TOKEN], "test-subscription")
+                self.assertEqual(env["HOME"], options["cwd"])
+                if "-p" in args:
+                    self.assertEqual(args[args.index("--tools")+1], "WebSearch,WebFetch")
+                    self.assertIn("--strict-mcp-config",args)
+                    self.assertIn("--no-session-persistence",args)
+                    text = "\n".join(map(json.dumps, [
+                        dict(type="assistant", message=dict(model=arena.MODELS["opus"],
+                            content=[dict(type="tool_use", name="WebSearch")])),
+                        dict(type="result", subtype="success", result=json.dumps(report()))]))
+                else:
+                    text = json.dumps(dict(loggedIn=True, authMethod="oauth_token", apiProvider="firstParty"))
+            else:
+                self.assertNotIn(arena_opus.TOKEN, env)
+                if "status" in args:
+                    text = "Logged in using ChatGPT"
+                else:
+                    self.assertIn("--ephemeral", args)
+                    self.assertIn('forced_login_method="chatgpt"', args)
+                    self.assertIn("read-only", args)
+                    text = "\n".join(map(json.dumps, [
+                        dict(type="thread.started"), dict(type="turn.started"),
+                        dict(type="item.completed", item=dict(type="web_search")),
+                        dict(type="item.completed", item=dict(type="agent_message",text=json.dumps(report()))),
+                        dict(type="turn.completed")]))
+            return subprocess.CompletedProcess(args, 0, text, "")
+
+        with patch.dict(os.environ, {arena_opus.TOKEN:"test-subscription", "OPENAI_API_KEY":"ignore",
+                                    "ANTHROPIC_API_KEY":"ignore"}), \
+             patch("subprocess.run",side_effect=completed) as calls, patch.object(arena_astra,"now",f.now):
+            for manager in arena.MODELS:
+                job = question(manager, SESSIONS[1], {}, book.empty(), book.RULES, None)
+                folder = self.root/manager
+                arena_managers.offer(folder, job)
+                response = arena_managers.receipt(folder, job, f.now(), f.now())
+                self.assertEqual(decode(response["answer"],job), report())
+                with self.assertRaises(FileExistsError):
+                    arena_managers.offer(folder, job)
+            self.assertEqual(calls.call_count, 4)
+        with patch.dict(os.environ, {"ANTHROPIC_API_KEY":"ignore"},clear=True), \
+             patch.object(arena_opus, "APP", self.root), patch("subprocess.run") as cli:
+            with self.assertRaisesRegex(RuntimeError, "configured Claude"):
+                arena_opus.subscription(str(self.root))
+            cli.assert_not_called()
+            (self.root/".env").write_text('CLAUDE_CODE_OAUTH_TOKEN="test-subscription"\n')
+            cli.return_value = subprocess.CompletedProcess([], 0, json.dumps(
+                dict(loggedIn=True, authMethod="api_key", apiProvider="firstParty")), "")
+            with self.assertRaisesRegex(RuntimeError, "authentication"):
+                arena_opus.subscription(str(self.root))
+            self.assertEqual(cli.call_count, 1)
+
     def test_web_envelope(self):
         start = [dict(type="thread.started"), dict(type="turn.started")]
         end = [dict(type="item.completed", item=dict(type="agent_message", text="report")),
@@ -102,7 +163,7 @@ class Arena(unittest.TestCase):
                 arena_astra.inspect_web(stream(*items), [], [])
 
     def launch(self, retry, stop_at_launch=False):
-        reg = arena.launch_protocol(arena.registration(SESSIONS[0]))
+        reg = arena.launch_protocol(arena.original_registration(SESSIONS[0]))
         (self.root/"manifest.json").write_text(json.dumps(reg))
         def reject(path, job):
             if job["author"] == "astra":
@@ -131,6 +192,8 @@ class Arena(unittest.TestCase):
             self.assertEqual(self.analyst.call_args.args[1]["author"], "astra")
         if stop_at_launch:
             return
+        separated = arena.run("separate", outcome["head"])
+        self.assertEqual(separated["accounts"], {k:outcome["accounts"][k] for k in arena.MODELS})
         self.set_day(1)
         self.rows["opus"] = report(decision("OTHER",None))
         self.assertEqual(arena.run("tick")["accounts"]["opus"]["equity"],99996.5)
@@ -191,14 +254,14 @@ class Arena(unittest.TestCase):
                 arena.average.minute_mean("EXTRA", pkg, day)
 
     def test_average_correction_preserves_record_and_evening_decision(self):
-        current = arena.registration(SESSIONS[0])
+        current = arena.original_registration(SESSIONS[0])
         prior = arena.average.prior_protocol(current)
         symbols = ["U"+str(i) for i in range(10)]
         def old_decode(raw, job):
             if job["author"] == "astra":
                 raise ValueError("Malformed citation")
             return decode(raw, job)
-        with patch.object(arena, "registration", return_value=prior), \
+        with patch.object(arena, "original_registration", return_value=prior), \
              patch.object(arena.average, "prior_protocol", return_value=current):
             self.launch(False, stop_at_launch=True)
             self.set_day(1)
@@ -206,7 +269,11 @@ class Arena(unittest.TestCase):
             self.rows["astra"] = dict(report(*(decision(s, 9.6) for s in symbols)),
                                       sources=["[Original research](https://example.org/)"])
             with patch.object(arena, "decode", side_effect=old_decode):
-                failed = arena.run("tick")
+                # Recreate the original combined day with the original mandate.
+                reg = f.read(self.root/"manifest.json")
+                head, states, memory, days = arena.replay(reg)
+                arena.tick(reg, head, states, memory, SESSIONS[0])
+                failed = arena.run("verify")
         self.assertEqual(failed["reviews"]["astra"], "failed")
         self.analyst.reset_mock()
         self.set_day(2)
@@ -230,12 +297,28 @@ class Arena(unittest.TestCase):
         self.analyst.assert_not_called()
         with self.assertRaises(ValueError):
             arena.run("assume-dec17",failed["head"])
+        with self.assertRaisesRegex(ValueError, "verified head"):
+            arena.run("separate", "wrong")
+        with self.assertRaisesRegex(ValueError, "Separate"):
+            arena.run("tick")
+        prior_files = f.files(self.root/"days")
+        separated = arena.run("separate", applied["head"])
+        self.assertEqual(prior_files, f.files(self.root/"days"))
+        self.assertEqual(separated["through"], applied["through"])
+        self.assertEqual(separated["accounts"], {k:applied["accounts"][k] for k in arena.MODELS})
+        self.assertEqual(separated["benchmarks"]["spy"]["equity"], applied["accounts"]["spy"]["equity"])
+        self.assertEqual(arena.run("verify")["head"], separated["head"])
+        self.assertNotEqual(applied["head"], separated["head"])
+        self.analyst.assert_not_called()
+        self.feed.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "combined ledger"):
+            arena.run("separate", separated["head"])
         self.rows["astra"] = report(*(decision(s,None) for s in symbols))
         self.rows["astra"]["sources"] = ["[New research](https://example.org/after)"]
         regular = arena.run("tick")
         self.assertEqual(regular["status"], "recorded")
         self.assertEqual(regular["reviews"]["astra"], "accepted")
-        self.assertEqual(regular["accounts"], applied["accounts"])
+        self.assertEqual(regular["accounts"], separated["accounts"])
         self.assertEqual(arena.run("tick")["status"], "already_recorded")
         self.assertEqual(self.analyst.call_count, 2)
         packets = {c.args[1]["author"]:c.args[1]["prompt"]["portfolio"] for c in self.analyst.call_args_list}
@@ -244,7 +327,7 @@ class Arena(unittest.TestCase):
         self.assertEqual(packets["astra"]["prior_review"]["sources"], ["https://example.org/"])
         self.assertEqual(set(packets["opus"]["holdings"]),{"OTHER"})
         self.set_day(3)
-        self.assertEqual(arena.run("tick")["accounts"],applied["accounts"])
+        self.assertEqual(arena.run("tick")["accounts"],separated["accounts"])
         (self.root/arena.average.FOLDER/"minutes"/"U1.json").write_text("{}")
         with self.assertRaisesRegex(ValueError,"average correction seal"):
             arena.run("verify")
@@ -303,9 +386,130 @@ class Arena(unittest.TestCase):
         self.rows = {"astra":report(decision("SPY"), decision("BAD"), decision("ZZZZZ")), "opus":report()}
         r = arena.run("tick")
         self.assertEqual(r["reviews"], dict(astra="accepted", opus="accepted"))
-        self.assertEqual([v["pending"] for v in r["accounts"].values()], [0, 0, 1, 1])
+        self.assertEqual([v["pending"] for v in r["accounts"].values()], [0, 0])
+        for key in arena.PASSIVE:
+            index = f.read(self.root/"indexes"/key/"dashboard.json")["record"]["account"]
+            self.assertEqual(len(index["pending"]), 1)
         record = f.read(self.root/"days"/SESSIONS[1]/"result.json")
         self.assertEqual([c["status"] for c in record["managers"]["astra"]["checks"]], ["not_ordered"]*3)
+
+    def test_managers_publish_first_and_indexes_can_catch_up_without_model_calls(self):
+        observations = []
+        def outage(url):
+            if any("/"+s+"?" in url for s in arena.PASSIVE.values()):
+                observations.append((self.analyst.call_count, f.read(self.root/"dashboard.json")["days"]))
+                raise OSError("index outage")
+            return self.fetch(url)
+        self.feed.side_effect = outage
+        r = arena.run("tick")
+        self.assertEqual(observations, [(2, SESSIONS[1:2])]*2)
+        self.assertTrue(all("unavailable" in v for v in r["benchmarks"].values()))
+        self.assertEqual(set(r["accounts"]), set(arena.MODELS))
+        self.assertEqual(r["reviews"], dict(astra="accepted", opus="accepted"))
+        self.assertEqual(set(f.read(self.root/"days"/SESSIONS[1]/"result.json")["accounts"]), set(arena.MODELS))
+        for call in self.analyst.call_args_list:
+            self.assertEqual(set(call.args[1]["prompt"]["market"]), {"session", "as_of"})
+        self.assertFalse((self.root/"days"/SESSIONS[1]/"prices").exists())
+        self.feed.side_effect = self.fetch
+        self.set_day(1)
+        self.rows = {"astra":report(decision(target=None)), "opus":report(decision("OTHER",None))}
+        r = arena.run("tick")
+        self.assertEqual(r["benchmarks"]["spy"]["through"], SESSIONS[1])
+        equity = r["benchmarks"]["spy"]["equity"]
+        self.assertLess(equity, 100000)
+        self.assertEqual(arena.run("indexes")["head"], r["head"])
+        self.assertEqual(arena.run("verify")["benchmarks"]["spy"]["equity"], equity)
+        self.assertEqual(self.analyst.call_count, 4)
+        # Damage to a separate index receipt affects that comparison alone.
+        (self.root/"indexes"/"spy"/"quotes"/(SESSIONS[1]+".json")).write_text("{}")
+        self.set_day(2)
+        r = arena.run("tick")
+        self.assertIn("unavailable", r["benchmarks"]["spy"])
+        self.assertEqual(r["benchmarks"]["qqq"]["through"], SESSIONS[2])
+        self.assertEqual(r["reviews"], dict(astra="accepted", opus="accepted"))
+        self.assertEqual(arena.run("verify")["head"], r["head"])
+        self.assertEqual(self.analyst.call_count, 6)
+
+    def test_revision_only_affects_the_index_with_the_changed_quote(self):
+        arena.run("tick")
+        self.set_day(1)
+        self.rows = {"astra":report(decision(target=None)), "opus":report(decision("OTHER",None))}
+        arena.run("tick")
+        def revision(url):
+            if "/SPY?" not in url:
+                return self.fetch(url)
+            pkg = chart("SPY", SESSIONS[:self.i+1])
+            pkg["chart"]["result"][0]["indicators"]["quote"][0]["close"][-2] = revised
+            return json.dumps(pkg)
+        self.feed.side_effect = revision
+        revised = 100.03
+        self.set_day(2)
+        r = arena.run("tick")
+        self.assertEqual(r["benchmarks"]["spy"]["revisions"], [
+            dict(booked=100., provider=100.03, session=SESSIONS[1])])
+        self.assertEqual(r["benchmarks"]["spy"]["equity"], r["benchmarks"]["qqq"]["equity"])
+        self.set_day(3)
+        revised = 102.
+        r = arena.run("tick")
+        self.assertIn("Revised booked price", r["benchmarks"]["spy"]["unavailable"])
+        self.assertEqual(r["benchmarks"]["qqq"]["through"], SESSIONS[3])
+        self.assertEqual(r["reviews"], dict(astra="accepted", opus="accepted"))
+        self.assertTrue(list((self.root/"indexes"/"spy"/"gaps").glob("*.json")))
+        self.feed.side_effect = self.fetch
+        result = arena.run("indexes")
+        self.assertEqual(result["head"], r["head"])
+        self.assertEqual(result["benchmarks"]["spy"]["through"], SESSIONS[3])
+        self.assertEqual(self.analyst.call_count, 8)
+
+    def test_manager_has_no_study_dependencies_or_optional_module_gate(self):
+        import sys
+        pinned = f.read(self.root/"manifest.json")["source"]
+        self.assertTrue(all(p.startswith("arena_") or p == "paper_arena.py" for p in pinned))
+        with patch.dict(sys.modules, {"arena_indexes": None, "paper_forward": None,
+                                      "paper_pilot_engine": None, "app.assessments.opus": None}):
+            r = arena.run("tick")
+            self.assertEqual(r["reviews"], dict(astra="accepted", opus="accepted"))
+            self.assertEqual(arena.run("verify")["head"], r["head"])
+            self.assertIn("unavailable", r["benchmarks"])
+        self.assertEqual(self.analyst.call_count, 2)
+
+    def test_disputed_open_cannot_fill_or_override_an_unverified_mark(self):
+        pkg = chart("EXTRA", SESSIONS[:1])
+        data = pkg["chart"]["result"][0]
+        data["indicators"]["quote"][0]["open"][0] = 94.
+        close = int(datetime.fromisoformat("2026-12-15T21:00:00Z").timestamp())
+        data["meta"].update(regularMarketTime=close+3, regularMarketVolume=1234, regularMarketDayLow=95,
+                            regularMarketDayHigh=105, regularMarketPrice=100.)
+        with self.assertRaisesRegex(ValueError, "geometry"):
+            market.parse("EXTRA", pkg, SESSIONS[:1])
+        bar = market.parse("EXTRA", pkg, SESSIONS[:1], mark_only=True)[SESSIONS[0]]
+        self.assertEqual(bar["close"], 100.)
+        self.assertNotIn("open", bar)
+        for change in [dict(regularMarketTime=close-1), dict(regularMarketVolume=1),
+                       dict(regularMarketPrice=102.), dict(regularMarketDayLow=94.)]:
+            revised = deepcopy(pkg)
+            revised["chart"]["result"][0]["meta"].update(change)
+            with self.assertRaises(ValueError):
+                market.parse("EXTRA", revised, SESSIONS[:1], mark_only=True)
+        data["indicators"]["quote"][0]["close"][0] = 106.
+        data["meta"]["regularMarketPrice"] = 106.
+        with self.assertRaises(ValueError):
+            market.parse("EXTRA", pkg, SESSIONS[:1], mark_only=True)
+
+    def test_prior_equity_close_is_still_protected(self):
+        arena.run("tick")
+        self.set_day(1)
+        def revised(url):
+            if "/OTHER?" not in url:
+                return self.fetch(url)
+            pkg = chart("OTHER", SESSIONS[:2])
+            pkg["chart"]["result"][0]["indicators"]["quote"][0]["close"][0] = 100.03
+            return json.dumps(pkg)
+        self.feed.side_effect = revised
+        with self.assertRaisesRegex(ValueError, "Revised booked price for OTHER"):
+            arena.run("tick")
+        self.assertEqual(self.analyst.call_count, 2)
+        self.assertEqual(arena.run("verify")["through"], SESSIONS[0])
 
     def test_invalid_proposals(self):
         job = question("astra", SESSIONS[1], {}, book.empty(), book.RULES, None)
@@ -369,7 +573,7 @@ class Arena(unittest.TestCase):
         result = book.advance(state, {"EXTRA":rows}, SESSIONS[:3])
         self.assertEqual(result["positions"]["EXTRA"]["quantity"],200)
         self.assertEqual(result["dividends"],100)
-        self.assertEqual(f.eng.equity(result),100094)
+        self.assertEqual(f.equity(result),100094)
         with self.assertRaises(ValueError):
             book.propose(state,report(),{},f.now())
         rows[SESSIONS[0]]["close"]=200

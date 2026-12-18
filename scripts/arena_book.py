@@ -6,8 +6,7 @@ from arena_market import f, require, PASSIVE
 
 RULES = dict(initial_cash=100_000, target_limit_pct=15, max_positions=12, slippage_bps=5,
              commission_per_share=.005, minimum_commission=1.)
-eng = f.eng
-money = eng.money
+money = f.money
 
 
 def empty():
@@ -17,8 +16,8 @@ def empty():
 
 def propose(state, report, marks, at, passive=False):
     """Convert target weights to fixed whole-share instructions. No sale proceeds are assumed."""
-    day = eng.next_session(state["last_session"])
-    require(not state["pending"] and eng.stamp(at) < eng.stamp(f.cal.session_times(day)["market_open_utc"]),
+    day = f.next_session(state["last_session"])
+    require(not state["pending"] and f.stamp(at) < f.stamp(f.session_times(day)["market_open_utc"]),
             "Late or duplicate instructions")
     checks = []
     for row in report["decisions"]:
@@ -32,7 +31,7 @@ def propose(state, report, marks, at, passive=False):
             checks.append(dict(symbol=s, status="not_ordered", reason="Listing or price unverified"))
             continue
         close = marks[s]
-        qty = floor(eng.equity(state) * row["target_pct"] / 100 / close) - current
+        qty = floor(f.equity(state) * row["target_pct"] / 100 / close) - current
         if not qty:
             checks.append(dict(symbol=s, status="not_ordered", reason="No whole-share change"))
             continue
@@ -62,13 +61,13 @@ def corporate_actions(state, symbol, row):
             units = item["quantity"] * factor
             require(abs(units - round(units)) < 1e-7, "Fractional split requires review")
             item["quantity"] = round(units)
-        eng.event(state, "split", symbol=symbol, ratio=factor)
+        f.event(state, "split", symbol=symbol, ratio=factor)
     if p and row["dividend"]:
         require(row["dividend"] <= .15 * p["last_close"]/factor, "Special distribution requires review")
         amount = money(p["quantity"] * row["dividend"])
         state["cash"] = money(state["cash"] + amount)
         state["dividends"] = money(state["dividends"] + amount)
-        eng.event(state, "dividend", symbol=symbol, amount=amount)
+        f.event(state, "dividend", symbol=symbol, amount=amount)
 
 
 def purchase(state, order, qty, cost):
@@ -86,28 +85,28 @@ def fill(state, order, ref):
     s, quantity = order["symbol"], order["quantity"]
     day = state["last_session"]
     require(order["activation_session"] == day and
-            eng.stamp(order["committed_at"]) < eng.stamp(f.cal.session_times(day)["market_open_utc"]),
+            f.stamp(order["committed_at"]) < f.stamp(f.session_times(day)["market_open_utc"]),
             "Unmatched fill date")
     buying = order["action"] == "buy"
     price = round(ref * (1 + (1 if buying else -1)*RULES["slippage_bps"]/10000), 8)
     p = state["positions"].get(s)
     if buying:
         qty = min(quantity, floor(state["cash"]/price))
-        while qty and eng.fill_cash(qty, price, eng.fee(qty, RULES), True) > state["cash"]:
+        while qty and f.fill_cash(qty, price, f.fee(qty, RULES), True) > state["cash"]:
             qty -= 1
         if qty < quantity:
-            eng.event(state, "unfilled", symbol=s, quantity=quantity - qty, reason="Available cash at open")
+            f.event(state, "unfilled", symbol=s, quantity=quantity - qty, reason="Available cash at open")
         if not qty:
             return
-        fee = eng.fee(qty, RULES)
-        cost = eng.fill_cash(qty, price, fee, True)
+        fee = f.fee(qty, RULES)
+        cost = f.fill_cash(qty, price, fee, True)
         purchase(state, order, qty, cost)
         change, pnl = -cost, None
     else:
         qty = quantity
         require(p and 0 < qty <= p["quantity"], "Oversell")
-        fee = eng.fee(qty, RULES)
-        change = eng.fill_cash(qty, price, fee, False)
+        fee = f.fee(qty, RULES)
+        change = f.fill_cash(qty, price, fee, False)
         basis = money(p["cost_basis"]*qty/p["quantity"])
         pnl = money(change - basis)
         state["realized_pnl"] = money(state["realized_pnl"] + pnl)
@@ -118,7 +117,7 @@ def fill(state, order, ref):
             del state["positions"][s]
     state["fees"] = money(state["fees"] + fee)
     state["slippage"] = money(state["slippage"] + qty*abs(ref-price))
-    eng.event(state, order["action"] + "_fill", symbol=s, quantity=qty, price=price, reference=ref,
+    f.event(state, order["action"] + "_fill", symbol=s, quantity=qty, price=price, reference=ref,
               fee=fee, cash_change=change, net_pnl=pnl, committed_at=order["committed_at"])
 
 
@@ -128,15 +127,15 @@ def audit(state):
         s, kind = event["symbol"], event["kind"]
         if kind in ("buy_fill", "sell_fill"):
             qty = event["quantity"]
-            charges = eng.fee(qty, RULES)
+            charges = f.fee(qty, RULES)
             if event.get("method") == "session_average":
                 # The assumed price is exactly the mean. Charge friction separately, once.
                 friction = money(qty * event["price"] * RULES["slippage_bps"] / 10000)
                 require(kind == "buy_fill" and event["slippage_cost"] == friction, "Average cost mismatch")
                 charges = money(charges + friction)
-            change = eng.fill_cash(qty, event["price"], charges, kind == "buy_fill")
+            change = f.fill_cash(qty, event["price"], charges, kind == "buy_fill")
             cash = money(cash + (change if kind == "sell_fill" else -change))
-            fees = money(fees + eng.fee(qty, RULES))
+            fees = money(fees + f.fee(qty, RULES))
             shares[s] = shares.get(s, 0) + (qty if kind == "buy_fill" else -qty)
         elif kind == "split":
             shares[s] = round(shares.get(s, 0)*event["ratio"])
@@ -150,7 +149,7 @@ def audit(state):
             and {k: v for k, v in shares.items() if v} == {k: p["quantity"] for k, p in positions.items()},
             "Cash, commission or share discrepancy")
     gain = sum(p["quantity"]*p["last_close"] - p["cost_basis"] for p in positions.values())
-    require(abs(eng.equity(state) - RULES["initial_cash"] - state["realized_pnl"]
+    require(abs(f.equity(state) - RULES["initial_cash"] - state["realized_pnl"]
                 - state["dividends"] - gain) < .011, "P&L discrepancy")
 
 
@@ -159,12 +158,12 @@ def close_session(state, prices):
     for s, p in state["positions"].items():
         p["last_close"] = prices[s][day]["close"]
     audit(state)
-    eq = eng.equity(state)
+    eq = f.equity(state)
     state["history"].append(dict(session=day, equity=eq, cash=state["cash"],
                                  gross_fraction=1-state["cash"]/eq))
 
 
-def advance(previous, prices, days):
+def advance(previous, prices, days, *, index_revisions=None):
     state = deepcopy(previous)
     start = state["last_session"]
     if start:
@@ -174,9 +173,14 @@ def advance(previous, prices, days):
             anchor = records[start]["close"]
             p = state["positions"].get(s)
             ref = p["last_close"] if p else next(o["reference"] for o in state["pending"] if o["symbol"] == s)
-            require(isclose(ref, anchor, abs_tol=.011, rel_tol=.00001), "Revised booked price for " + s)
+            if not isclose(ref, anchor, abs_tol=.011, rel_tol=.00001):
+                # A small index correction is diagnostic only. Never reprice a sealed close,
+                # change a pending instruction or allow this exception for a stock.
+                require(index_revisions is not None and s in PASSIVE.values() and p
+                        and abs(ref - anchor) <= ref * .001, "Revised booked price for " + s)
+                index_revisions.append(dict(session=start, booked=ref, provider=anchor))
     for day in days[1:] if start else days:
-        require(not state["last_session"] or eng.next_session(state["last_session"]) == day, "Session gap")
+        require(not state["last_session"] or f.next_session(state["last_session"]) == day, "Session gap")
         state["last_session"] = day
         for s in sorted(set(state["positions"]) | {o["symbol"] for o in state["pending"]}):
             corporate_actions(state, s, prices[s][day])

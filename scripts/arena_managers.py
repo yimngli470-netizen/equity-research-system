@@ -2,12 +2,10 @@
 import json
 import re
 import shutil
-import subprocess
-from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid5
 
-import paper_forward as f
+import arena_runtime as f
 
 MODELS = {"astra": f.model.INDEPENDENT_MODEL, "opus": "claude-opus-5"}
 
@@ -54,7 +52,7 @@ def question(name, day, market, state, cfg, previous):
     schema = shape(summary=TEXT, decisions=dict(type="array", items=decision),
                    sources=dict(type="array", items=TEXT))
     portfolio = dict(cash=state["cash"], holdings=state["positions"], recent_activity=state["events"][-10:],
-                     equity=f.eng.equity(state), prior_review=previous)
+                     equity=f.equity(state), prior_review=previous)
     prompt = dict(assignment=MANDATE, next_open_et=day, rules=cfg, market=market,
                   portfolio=portfolio, output_schema=schema)
     return dict(kind="independent-web-v1", run_id=str(uuid5(NAMESPACE_URL, f"paper-arena/013/{day}/{name}")),
@@ -62,7 +60,7 @@ def question(name, day, market, state, cfg, previous):
 
 
 def offer(folder, job):
-    """Both existing subscription adapters persist evidence under this attempt only."""
+    """Run each subscription once and keep evidence under this attempt only."""
     key = f.model.digest(job)
     if job["author"] == "astra":
         dest = folder / "jobs" / key
@@ -73,11 +71,10 @@ def offer(folder, job):
     else:
         folder.mkdir(parents=True)
         f.model.publish(folder / "request.json", job)
-        # Only pass a relative receipt path to the same backend used by independent research.
-        path = Path("/app") / folder.relative_to(f.APP / "backend")
-        subprocess.run(["docker", "compose", "exec", "-T", "backend", "python", "-m",
-                        "app.assessments.opus", str(path)], cwd=f.APP, check=True,
-                       capture_output=True, timeout=950)
+        f.model.publish(folder / "started.json", dict(at=f.now(), request_id=key))
+        from arena_opus import research_opus
+        response = research_opus(job)
+        f.model.publish(folder / "outcome.json", dict(job_id=key, at=f.now(), response=response))
 
 
 def receipt(folder, job, since, until):
@@ -109,7 +106,7 @@ def receipt(folder, job, since, until):
         start, end = marker["at"], result["at"]
     if not valid or not response["web_calls"]:
         raise ValueError("Unverified model or missing public research")
-    if not f.eng.stamp(since) <= f.eng.stamp(start) <= f.eng.stamp(end) <= f.eng.stamp(until):
+    if not f.stamp(since) <= f.stamp(start) <= f.stamp(end) <= f.stamp(until):
         raise ValueError("Receipt outside review window")
     return response
 

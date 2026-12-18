@@ -222,6 +222,7 @@ function ArenaSummary(){
       <table><thead><tr><th>Book</th><th>Net</th><th>Invested</th><th>Fills</th></tr></thead>
         <tbody>{(['astra','opus','spy'] as const).map(k=>{
           const a=data.books[k];
+          if (!a) return null;
           return <tr key={k}><td>{k==='spy'?'SPY':k==='opus'?'Opus':'Astra'}</td>
             <td className={tone(a.returns)}>{signed(a.returns)}</td><td>{pct(a.exposure)}</td><td>{a.fills}</td></tr>;
         })}</tbody></table>

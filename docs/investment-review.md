@@ -861,7 +861,7 @@ companies. A daily review can leave the entire book unchanged.
 
 | Decision | How the Arena handles it |
 | --- | --- |
-| Research | Astra and Opus receive the same mandate, SPY and QQQ closing prices, their own account, original holding theses, recent activity and previous report. They use separate subscription sessions with public web research. Neither receives house signals, a shortlist or the other manager's work. |
+| Research | Astra and Opus receive the same mandate and session time. Each sees only its own account, original holding theses, recent activity and previous report. They use separate subscription sessions with public web research. Neither receives house signals, a shortlist or the other manager's work. |
 | Eligibility | Check new tickers against the [Nasdaq Trader directory](https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs) and a regular US equity bar in USD. Common stocks, REITs and exchange-listed ADRs can qualify. Unsupported listings and unverified prices are recorded without an order. |
 | Allocation | Up to 12 positions. New targets are capped at 15% each. Hold preserves shares even when a market move has raised a weight. A target can add or trim. A zero-weight sale exits. No short sales, leverage or derivatives. |
 | Fill | Size whole shares from the prior close. Apply the next regular opening price with 5 bp of adverse slippage per side and $0.005 per share, minimum $1 per fill. Process sales first, then buys in priority order subject to available cash. |
@@ -879,15 +879,19 @@ average exposure, turnover and fill count. Compare house entries (012) with both
 independent managers to evaluate the realized entry strategy. The house's
 long-horizon valuation and forecast accuracy remain in their own panels. Universe,
 time horizon, review time and risk limits differ, so these results cannot isolate
-model skill. The journal flags picks outside the technical stock list.
+model skill. The latest view always shows the managers' own closing dates.
+Select **Compare strategies** to see the verified common window.
 
 ### Running 013 on this Mac
 
 The local weekday task runs at 17:30 Pacific after the US close. Keep the Mac
-awake with Codex, Docker Compose and both subscriptions available. The runner
-uses the existing adjacent `stock-knowledge-pipeline` scripts for the market
-calendar and pure accounting functions. It skips closures and enforces the next
-opening deadline. Maintain the [exchange calendar](https://www.nyse.com/trade/hours-calendars)
+awake with Codex and the Claude CLI available. Astra uses the ChatGPT login.
+Opus runs in a temporary home using the configured Claude subscription token
+from the environment or the project's local `.env`. Both check login type.
+Docker serves the dashboard. Reviews and verification run directly on the Mac
+using the Arena's own exchange calendar, accounting and subscription workers.
+No other strategy, database, web server or adjacent repository is required.
+The runner skips closures and enforces the next opening deadline. Maintain the [exchange calendar](https://www.nyse.com/trade/hours-calendars)
 before 2029. The runner has no brokerage connection or paid API fallback.
 
 ```sh
@@ -902,8 +906,33 @@ publishes a derived dashboard. Compare its chain head with
 `backend/config/research/paper/arena-013` directory. A late wakeup can mark
 missed sessions and previously submitted orders. It cannot backdate research.
 If a review fails the account keeps its positions. Preserve any interrupted
-attempt, changed price, unsupported corporate action or source mismatch for
-inspection. Do not reset or edit the ledger to resume a run.
+attempt, unsupported corporate action or source mismatch for inspection.
+Do not reset or edit the ledger to resume a run.
+
+### Independent manager records and optional comparisons
+
+On December 17 a revised SPY price blocked the old combined review before
+either analyst ran. A one-time `separate --expected-head <verified-head>`
+transition links that combined history to the manager-only policy. It verifies
+the original evidence and preserves the earlier balances, corrections and
+missed review. Fresh registrations start with the independent policy.
+
+The runner checks listings, holding marks, fills, model receipts and balances.
+A revised stock price outside the original tolerance still requires review.
+For an existing holding with no order, if only the reported open falls outside
+the range, the latest close may be marked when the provider's regular session
+time, volume, high, low and price corroborate it. The disputed open is discarded.
+Any actual fill requires a valid opening bar.
+
+Astra and Opus publish first. Each index then uses its own quote receipts
+under `indexes/`. A revision to an already held index within 0.10% keeps the
+original mark and records both prices. Larger discrepancies or missing quotes
+withhold only that comparison. The next tick can catch up. The optional
+`indexes` command retries quotes without requesting an opinion or changing
+a decision. The dashboard checks dates and the manager ledger hash before
+showing each index. The only access to other paper runs is a read-only
+performance comparison in the dashboard. An offline dashboard does not
+invalidate a verified review.
 
 The initial reader rejected the new Astra search envelope and the length of
 Opus's original submission. A one-time, pre-open correction record extends

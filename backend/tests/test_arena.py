@@ -46,13 +46,13 @@ class ArenaView(unittest.TestCase):
         root.start()
         self.addCleanup(root.stop)
 
-    def publish(self, n):
+    def publish(self, n, books=arena.BOOKS):
         store(self.folder/"manifest.json", self.reg)
         while len(self.recorded)<n:
             i = len(self.recorded)+1
             day = self.days[i]
             result = dict(day=day, session=self.days[i-1], eligible=5000,
-                          accounts={k:account(self.days[:i],[100000,105000,90000][:i]) for k in arena.BOOKS},
+                          accounts={k:account(self.days[:i],[100000,105000,90000][:i]) for k in books},
                           managers={k:self.at for k in arena.MANAGERS})
             self.head = seal(self.folder/"days"/day,self.head,result)
             self.recorded.append(day)
@@ -151,3 +151,47 @@ class ArenaView(unittest.TestCase):
         del broken["history"][1]
         with self.assertRaises(ValueError):
             arena.measure(broken,dates)
+
+    def test_manager_only_views_ignore_missing_corrupt_stale_or_unrelated_books(self):
+        self.reg["scope"] = "managers"
+        self.head = arena.digest(self.reg)
+        v = self.publish(3, arena.MANAGERS)
+        self.assertEqual(set(v["books"]), set(arena.MANAGERS))
+        self.assertEqual(v["phase"], "running")
+        for key in ("spy", "qqq"):
+            data = dict(symbol=key.upper(), manager_head=self.head,
+                        account=account(self.days[:3], [100000, 100100, 101000]))
+            store(self.folder/"indexes"/key/"dashboard.json", dict(record=data, digest=arena.digest(data)))
+        v = arena.view()
+        self.assertEqual(set(v["books"]), set(arena.BOOKS))
+        self.assertAlmostEqual(v["books"]["spy"]["returns"], .01)
+        store(self.root/"dashboard.json", {"verified":"today","reviews":[{"review":self.days[3]}],
+                                           "through":self.days[2]})
+        store(self.root/"forward-010"/"manifest.json", {"rules":{"universe": ["unknown"]}})
+        stale = dict(symbol="SPY", manager_head="earlier", account=data["account"])
+        for value in ({"record":stale,"digest":arena.digest(stale)}, {}, {"record":data,"digest":"changed"}):
+            store(self.folder/"indexes"/"spy"/"dashboard.json", value)
+            result = arena.view()
+            self.assertEqual(set(result["books"]), {"astra", "opus", "qqq"})
+            for k in ("managers","reviews","head","dates"):
+                self.assertEqual(result[k], v[k])
+            self.assertEqual(result["comparison"], {})
+        store(self.folder/"days"/self.days[3]/"result.json", {})
+        self.assertEqual(arena.view(), {"phase":"unavailable"})
+
+    def test_separation_links_old_accounts_to_only_the_two_managers(self):
+        v = self.publish(2)
+        note = dict(after=self.days[2], through=self.days[1], previous=self.head,
+                    protocol=dict(self.reg, scope="managers"))
+        store(self.folder/"independent.json",dict(record=note,digest=arena.digest(note,ascii_only=True)))
+        self.assertEqual(arena.view(), {"phase":"unavailable"})
+        self.head = arena.digest(note)
+        linked = self.publish(2)
+        self.assertEqual(linked["managers"], v["managers"])
+        self.assertEqual(set(linked["books"]), set(arena.MANAGERS))
+        view = self.publish(3, arena.MANAGERS)
+        self.assertEqual(view["phase"], "running")
+        self.assertEqual(view["dates"], self.days[:3])
+        store(self.folder/"independent.json",dict(record=dict(note,previous="changed"),
+                                                  digest=arena.digest(note,ascii_only=True)))
+        self.assertEqual(arena.view(), {"phase":"unavailable"})
