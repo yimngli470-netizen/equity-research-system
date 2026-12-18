@@ -108,6 +108,9 @@ async def refresh_checkpoint_prices():
     from app.models.decision import StockDecision
     async with async_session() as db:
         names = set(await db.scalars(select(AssessmentRun.ticker).union(select(StockDecision.ticker))))
+        # Only fetch sectors needed by the comparison. No company runs here.
+        from app.house_review.registry import benchmark_symbols
+        names.update(await benchmark_symbols(db))
     for ticker in ["SPY", *sorted(names - {"SPY"})]:
         try:
             async with async_session() as db:

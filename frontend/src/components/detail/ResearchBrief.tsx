@@ -4,6 +4,7 @@ import type { Decision, PriceTargetInfo } from '../../api/client';
 import ReverseDcf from './ReverseDcf';
 import MarketOutlook from './MarketOutlook';
 import './ResearchBrief.css';
+import { StockComparison } from '../../pages/HouseComparison';
 
 const usd = new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'});
 const names = {bear:'Bear',base:'Base',bull:'Bull'};
@@ -111,6 +112,7 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
       <PaperRead key={ticker} ticker={ticker}/>
     </div>
     {reason && <div className="brief-why"><b>Key issue</b> <span>{reason}</span></div>}
+    <StockComparison key={ticker+'-'+decision?.date+'-'+decision?.created_at+'-'+pt?.price_target} ticker={ticker}/>
     {!ready && <DatedResearchCheck key={ticker} ticker={ticker}/>}
     {(gap?.check || hurdle || pricing) && <details className="brief-method">
       <summary>{gap ? 'Why the valuations differ' : pricing ? 'What would move the share price?' : 'What the price requires'}</summary>

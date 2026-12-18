@@ -125,6 +125,10 @@ async def record_report(db, run_id, author, *, status, model, verdict, event_at,
     row = AssessmentReport(id=str(uuid4()), run_id=run_id, author=author, attempt=attempt, **values)
     db.add(row)
     await db.flush()
+    if author == "house":
+        from app.house_review.registry import capture_after_report
+
+        await capture_after_report(db, run_id, row)
     return row
 
 

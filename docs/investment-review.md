@@ -926,3 +926,89 @@ original instructions. The adjustment marks all books at the same close and
 does not generate a new opinion or consume the evening review. The journal
 identifies the affected entries. Returns including that session reflect
 different entry conventions.
+
+### Prospective house comparison
+
+**Track Record → House comparison** is a separate research study. Stock pages also show
+a dated, expandable comparison when there is a numerical case to inspect.
+It never writes a decision, changes a published target, places an order or grants
+eligibility to any of the technical portfolios.
+
+Run `python -m app.house_review` from the backend for a preview. With an installed
+technical coverage manifest, `python -m app.house_review --register` atomically
+registers the union of the held companies and the technical universe precisely
+once. Repeating the command reads the original inception receipts. Company and
+batch house publications append a new receipt in the same transaction using a
+savepoint. A failed calculation cannot withdraw a publication. A failed house
+attempt can record missing evidence. The study uses the versioned research
+evidence store and needs no new database tables or analyst calls. Review the
+server log for skipped receipts. Never recreate a past forecast from current data.
+
+- First, compare revenue, operating margin and EPS for the next fiscal quarter
+  against the original case range and a same-quarter, prior-year control. The
+  control has no quote or commentary inputs. The original projection retains
+  its actual provenance and may incorporate estimates. Forecast and seasonal
+  errors use the same available observations. Revenue uses absolute percentage
+  errors, margin uses percentage points and EPS uses dollars per share.
+- Require the same filing period, eligible listing, matched forecast, dated
+  price, business cases, accounting reconciliation and published weights.
+  A diagnostic can explain a wide range even when there is no matched test.
+  A disagreement between methods can block the entry test while leaving an
+  otherwise valid paired price forecast intact. A breakdown attributes the
+  secondary price difference to the earnings basis first, then to the multiple.
+  For cyclical companies the cycle calculation stays the primary reference.
+- The trial asks whether the price-to-base-DCF ratio at inception decays toward
+  one by the last modeled cash-flow date. Apply that original ratio raised to
+  the fraction of the forecast remaining to each case's future DCF. The trial
+  point is the base case. The alternatives are immediate convergence and a
+  constant premium. This is an uncalibrated timing hypothesis. Estimated
+  residual cash is a payout sensitivity. It is excluded from the price target.
+- For fresh capital, require at least 15% upside to the primary 12-month
+  reference, 10% annualized price appreciation in the three-year base
+  projection and a positive one-year price change. Unknown or over-10%
+  estimated exposure in a held position prevents another entry. A position
+  already owned has a separate impairment test requiring a declining
+  three-year price, declining net income after year three and both methods
+  below the quote. The trial is long or cash. Personal taxes and transaction
+  constraints must be evaluated independently.
+- Every attempt stays visible. The primary summaries take the first eligible
+  observation per issuer separately for prices, decisions and business tests,
+  even if later outcomes are missing. Each outcome is a read-time mark from
+  stored evidence. Provider corrections can change subsequent marks and the
+  filing values are the current stored versions. A changed reference close
+  beyond 0.5% requires a share-basis review. Live marks do not overwrite the
+  frozen forecasts. Use a new study version for any policy change.
+- Three months is an interim checkpoint. At 12 months the original weighted
+  target competes against the base repricing trial, a flat price and an unchanged
+  forward P/E. At 36 months there is no synthetic original target. Error is
+  absolute price miss over the observed close. Range coverage is descriptive.
+  To explain price differences, apply the baseline price to the ratio of
+  actual to forecast net income per share across up to four common quarters
+  filed strictly before each mark. The residual includes expectations, risk
+  and unmodeled effects. This proxy does not replace reported EPS.
+- Compare entries from the first observed SPY close strictly after registration
+  through the first observed session on or after the due date, within seven days.
+  Complete adjusted closes approximate reinvested distributions. Buy on Buy or
+  Strong Buy in the original rule. Hold or better retains an existing position.
+  New purchases and liquidation cost 10 basis points each. Cash earns zero.
+  Report mean paired returns and worst individual drawdown for the trial,
+  original, stock, SPY and available sector ETFs. Sector returns use their own
+  matched subset. These are company-level tests, with no pooled account,
+  shorting, taxes or automatic strategy promotion.
+
+Private `config/research/specialist-inputs/<SYMBOL>.capital.json` files link to
+reviewed `.check.json` snapshots by SHA-256. The loader checks the issuer,
+period, model, source, observed date, review deadline and applicable projection
+digest. A newer filing, stale packet or conflicting projection requires fresh
+evidence. Cash forecasts test borrowing capacity, coupons, maturity and
+conversion. Treasury stock bridges separate gross repurchases, withholding,
+releases and distributions. Bank distributions respect capital constraints.
+Property cases deduct reinvestment and refinancing with partial asset coverage.
+Utility projections separate regulated capital and other project returns.
+These remain dated sensitivities outside the paired entry test.
+
+The 28-day outside-portfolio queue allows a narrowly scoped exception after a
+failed long-fourth-quarter reconciliation. The original revenue observations must
+match and the current cash-flow, compensation and repurchase observations must
+resolve a documented missing field. That failed report can be assigned once
+inside the usual two slots. The reservation and the original failure are retained.

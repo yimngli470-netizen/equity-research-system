@@ -66,6 +66,83 @@ async def coverage_usage(db, today):
                 covered=covered, independent_requests_skipped=2 * len(covered))
 
 
+def restored_anchors(error, old, now):
+    """One new scheduled attempt for a demonstrably repaired long-quarter failure."""
+    from app.fiscal_periods import consecutive, long_fourths
+    from app.reconciliation.audit import numeric
+
+    if (
+        not error.startswith(
+            "forecast: Financial reconciliation failed. Check the quarterly revenue anchors ending "
+        )
+        or len(now) != 4
+        or len(old) < 4
+        or not consecutive(now)
+    ):
+        return False
+    repaired = False
+    long = long_fourths([(r.period, r.period_end_date) for r in reversed(now)])
+    if not any(f"ending {day} against " in error for day in long):
+        return False
+    for before, current in zip(old, now):
+        if (
+            before.get("period_end_date") != str(current.period_end_date)
+            or before.get("revenue") != current.revenue
+            or not numeric(current.revenue)
+            or current.revenue <= 0
+        ):
+            return False
+        for field in ("free_cash_flow", "stock_based_comp", "buybacks"):
+            if not numeric(getattr(current, field)):
+                return False
+            if before.get(field) is None:
+                repaired = True
+    return repaired
+
+
+async def restored_failures(db, universe, held, runs, today):
+    keys = {}
+    for t in sorted(set(universe) - held):
+        if not runs.get(t) or not 0 < (today - runs[t]).days < 28:
+            continue
+        rec = (
+            await db.execute(
+                select(AssessmentRun, AssessmentReport)
+                .outerjoin(
+                    AssessmentReport,
+                    (AssessmentReport.run_id == AssessmentRun.id) & (AssessmentReport.author == "house"),
+                )
+                .where(AssessmentRun.ticker == t, AssessmentRun.as_of == runs[t])
+                .order_by(AssessmentRun.recorded_at.desc(), AssessmentReport.attempt.desc())
+            )
+        ).first()
+        if not rec or not rec[1] or rec[1].status != "failed":
+            continue
+        run, report = rec
+        initial = (await db.get(ResearchEvidence, run.evidence_id)).payload
+        if initial.get("coverage_mode") != HOUSE_ONLY:
+            continue
+        new = (
+            await db.scalars(
+                select(Financial)
+                .where(Financial.ticker == t, Financial.source == "edgar", Financial.filed_date <= today)
+                .order_by(Financial.period_end_date.desc())
+                .limit(4)
+            )
+        ).all()
+        if not restored_anchors(str(report.body.get("error")), initial.get("financials") or [], new):
+            continue
+        earlier = await db.scalar(
+            select(ResearchEvidence.id).where(
+                ResearchEvidence.payload["kind"].astext == KIND,
+                ResearchEvidence.payload["restored"][t].astext == report.id,
+            )
+        )
+        if not earlier:
+            keys[t] = report.id
+    return keys
+
+
 async def plan(db, today, run=False, manifest=MANIFEST):
     rules = json.loads(manifest.read_text())["rules"]
     if rules["id"] != "technical-010" or rules["model"] != "gpt-6.3-astra" or len(rules["universe"]) != 23:
@@ -98,7 +175,19 @@ async def plan(db, today, run=False, manifest=MANIFEST):
         ResearchEvidence.payload["day"].astext == str(today)))).all()
     if len(saved) > 1:
         raise ValueError("Conflicting technical coverage assignments")
+    # A corrected input can take one of the regular two slots, once.
+    # Do not change a reservation, backfill a review or repeat a published call.
+    restored = (
+        saved[0].get("restored", {})
+        if saved
+        else await restored_failures(db, universe, held, runs, today)
+    )
+    if restored and not saved:
+        restored_dates = {t: (periods.get(t), prices.get(t), None) for t in restored}
+        repair, _ = selection(restored, held, restored_dates, profiles, today, allow_quote_refresh=True)
+        due = repair + [t for t in due if t not in repair]
     assigned = saved[0]["symbols"] if saved else due[:2]
+    restored = {t: key for t, key in restored.items() if t in assigned}
     if len(set(assigned)) != len(assigned) or len(assigned) > 2 or set(assigned) - set(universe):
         raise ValueError("Invalid pair")
     refresh = [] if saved else [t for t in assigned if not prices.get(t) or (today-prices[t]).days > 7]
@@ -119,9 +208,9 @@ async def plan(db, today, run=False, manifest=MANIFEST):
         excluded.update(saved[0].get("excluded", []))
     if run and not saved:
         await save_evidence(db, dict(kind=KIND, day=str(today), symbols=assigned, coverage_mode=HOUSE_ONLY,
-                                     quote_refresh_attempted=refresh, excluded=sorted(excluded)))
+                                     quote_refresh_attempted=refresh, excluded=sorted(excluded), restored=restored))
     mode = saved[0].get("coverage_mode", "legacy_full") if saved else HOUSE_ONLY
-    return dict(day=str(today), coverage_mode=mode, reserved=bool(saved or run), symbols=assigned,
+    return dict(day=str(today), coverage_mode=mode, restored=restored, reserved=bool(saved or run), symbols=assigned,
         excluded=sorted(excluded), blocked=blocked, usage_28d=await coverage_usage(db, today),
         quotes_to_refresh=[] if run else refresh,
         quote_refresh_attempted=saved[0].get("quote_refresh_attempted", []) if saved else (refresh if run else []),

@@ -4,6 +4,7 @@ import Markdown from '../components/primitives/Markdown';
 import type { HouseView, ReverseDcfTest } from '../api/client';
 import ReverseDcf from '../components/detail/ReverseDcf';
 import './performance.css';
+import HouseComparison from './HouseComparison';
 import Arena, { type ArenaData } from './Arena';
 
 const desks = {house: 'House', opus: 'Independent Opus', astra: 'Independent Astra'};
@@ -326,6 +327,7 @@ function CoverageProgress({preview:p}:{preview:CoveragePreview}) {
       <span>{p.eligible} eligible to buy · {p.total-p.qualified} unknown</span>
     </summary>
     <p>Using reports saved so far for the {p.cutoff} midnight Eastern cutoff. The preview can change before midnight. Only sealed reviews count toward paper results.</p>
+    {p.qualified<p.total && <p><Link to="/track-record#house-review">Inspect funding and specialist models</Link> · These research cases cannot authorize 012 entries.</p>}
     {p.qualified<p.total && <p><strong>{p.total-p.qualified} stocks could not be assessed.</strong> They cannot trigger entries. A low trade count can reflect missing evidence.</p>}
     {Object.entries(coverageLabels).map(([key,label])=>{
       const names=p.groups[key];
@@ -572,7 +574,7 @@ function ArenaTab() {
 
 const resultTabs = [
   ['', 'Fundamentals'], ['#disagreements', 'Material disagreements'],
-  ['#technical', 'Technical'], ['#arena', 'Arena'], ['#forecasts', 'Theses & forecasts'],
+  ['#house-review', 'House comparison'], ['#technical', 'Technical'], ['#arena', 'Arena'], ['#forecasts', 'Theses & forecasts'],
 ];
 
 export default function Performance({archive}:{archive:ReactNode}){
@@ -582,7 +584,7 @@ export default function Performance({archive}:{archive:ReactNode}){
     <h1>Track record</h1>
     <nav aria-label="Results">{resultTabs.map(([key, title]) =>
       <Link key={title} to={{hash:key, search}} aria-current={tab === key ? 'page' : undefined}>{title}</Link>)}</nav>
-    {tab === '#disagreements' ? <Disagreements/> : tab === '#technical' ? <Technical/> :
+    {tab === '#house-review' ? <HouseComparison/> : tab === '#disagreements' ? <Disagreements/> : tab === '#technical' ? <Technical/> :
       tab === '#arena' ? <ArenaTab/> : tab === '#forecasts' ? archive : <Fundamentals/>}
   </section>;
 }
