@@ -1012,3 +1012,63 @@ failed long-fourth-quarter reconciliation. The original revenue observations mus
 match and the current cash-flow, compensation and repurchase observations must
 resolve a documented missing field. That failed report can be assigned once
 inside the usual two slots. The reservation and the original failure are retained.
+
+## Where to start
+
+- **Portfolio** opens the reading list for current holdings. A confirmed condition,
+  a question worth investigating, a system issue and a quiet review are distinct.
+  The first view shows investment questions. The filters and all-holdings view
+  retain every position. A system issue conveys no sell or hold instruction.
+  Urgency and critical conditions affect ordering within each group. Estimated
+  weights are approximate. For a book with actual shares, use the latest
+  available closes and cash only when every position can be marked.
+- **Company research** shows the dated ownership thesis, entry decision,
+  target or provisional reference and next check. Open the supporting sections
+  for the full reports and original scenarios. Independent comparisons use
+  the same request. Failed or absent assessments are never filled from an older
+  run. A newer filing or a conflicting trailing cash-flow observation can
+  withhold an actionable entry on this page without rewriting the original call.
+  Guidance about an upcoming quarter stays distinct from a realized observation.
+- **Track Record** opens the paper overview. Expand a book for the mandate,
+  review dates, holdings, simulated fills and pending orders. The table measures
+  each book from its own opening balance. Use Matched comparison to rebase both
+  books to the later starting close. Inherited history before launch contributes
+  no returns. The complete series of dated closes must agree. A single opening
+  balance has no return, drawdown or mean exposure. A pending order has no fill.
+  Return differences are percentage points. Check invested exposure, missed
+  reviews, costs and closed trades together. The random row is one seed and
+  the summary compares the whole random cohort to 010. Arena has a different
+  universe and execution model. The annual outlook summary excludes deferrals
+  and unresolved share or accounting basis changes. The detailed tab retains
+  the original records, including deferrals.
+
+The read-only briefing and strategies endpoints are under /api/track-record.
+The paper overview checks dated result hashes, receipt chains and matching
+verified balances from the original writers. It cannot create decisions, run
+research or place orders. A failed companion check removes that comparison.
+No sample size or ranking here enables a brokerage connection.
+
+### Reducing missing coverage for 012
+
+Open House coverage in Overview for the last sealed count and a provisional
+check at the next New York midnight. The preview lists the research queue
+separately from outstanding data repairs. The date is a cutoff for evidence,
+including on weekends. A non-buy can be a qualified decision. A missing
+assessment has no vote. Changes first affect a future eligible paper session.
+
+Tuesday and Thursday use the ordinary house-only rotation. The additional
+Monday, Wednesday and Friday windows use `--catch-up` for the preview and
+`--catch-up --run` for a new assignment. These windows consider only
+non-holdings without a linked attempt or with an attempt at least 35 days old.
+An empty catch-up creates no reservation. All modes share the same lock,
+single two-symbol reservation, daily job ID, worker limits and cooldown.
+No independent analyst is requested by this queue.
+
+Before reserving, check the latest complete eight-quarter window for missing
+stock compensation against the valuation model's existing evidence rules.
+Names that need a reconciliation stay visible and are checked again at the
+next planning window. A shortened window can still be populated by ingestion.
+Never infer zero expense, loosen the entry test, replace a reserved name or
+rewrite an old assessment. A missing structured judge view prevents reuse of
+that cached response in a future run. These controls cannot resolve economic
+disagreement or guarantee a buy.

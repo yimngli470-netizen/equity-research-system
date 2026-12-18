@@ -170,7 +170,7 @@ export default function AssessmentHistory({ ticker }: { ticker: string }) {
   const [detail, setDetail] = useState<AssessmentRunDetail>();
   const [error, setError] = useState(false);
   const [reload, refresh] = useState(0);
-  const [open, expand] = useState(true);
+  const [open, expand] = useState(!!requested || hash === '#assessment-history');
   const section = useRef<HTMLElement>(null);
   const dates = runs?.filter(r => r.reports.some(a => a.status === 'published')) ?? [];
   const current = requested ? dates.find(r => r.id === requested) : dates[0];
@@ -226,7 +226,10 @@ export default function AssessmentHistory({ ticker }: { ticker: string }) {
 
   const displayed = run?.id;
   useEffect(() => {
-    if (hash === '#assessment-history' && displayed) section.current?.scrollIntoView({ block: 'start' });
+    if (hash === '#assessment-history' && displayed) {
+      expand(true);
+      section.current?.scrollIntoView({ block: 'start' });
+    }
   }, [hash, displayed]);
 
   const sameDay = current && dates.filter(r => dateOf(r) === dateOf(current)).length > 1;

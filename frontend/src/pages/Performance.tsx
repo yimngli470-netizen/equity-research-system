@@ -1,11 +1,15 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { useLive } from './ledger';
+import { Fragment, Suspense, lazy, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import Markdown from '../components/primitives/Markdown';
 import type { HouseView, ReverseDcfTest } from '../api/client';
 import ReverseDcf from '../components/detail/ReverseDcf';
 import './performance.css';
 import HouseComparison from './HouseComparison';
-import Arena, { type ArenaData } from './Arena';
+import type { ArenaData } from './Arena';
+
+const StrategyOverview = lazy(()=>import('./StrategyOverview'));
+const Arena = lazy(()=>import('./Arena'));
 
 const desks = {house: 'House', opus: 'Independent Opus', astra: 'Independent Astra'};
 type Desk = keyof typeof desks;
@@ -59,31 +63,6 @@ const tone = (n?:number) => n == null ? '' : n < 0 ? 'perf-red' : n > 0 ? 'perf-
 const grade = (hit?:boolean) => hit == null ? 'Open' : hit ? 'Hit' : 'Miss';
 const ratio = (hits:number,n:number) => n ? hits+' / '+n : 'None due';
 const clean = (s?:string) => s?.replaceAll('_',' ').toLowerCase() || '—';
-
-function useLive<T>(path:string) {
-  const [saved,set] = useState<{path:string;data:T}>();
-  const [error,fail] = useState('');
-  useEffect(()=>{
-    const ctrl = new AbortController();
-    let busy=false;
-    async function load(){
-      if (busy || document.hidden) return;
-      busy=true;
-      try {
-        const r = await fetch('/api/track-record/'+path,{signal:ctrl.signal,cache:'no-store'});
-        if (!r.ok) throw Error(String(r.status));
-        const data = await r.json() as T;
-        if (!ctrl.signal.aborted) {set({path,data});fail('');}
-      } catch { if(!ctrl.signal.aborted) fail('Could not refresh the ledger. Retrying in one minute.'); }
-      finally {busy=false;}
-    }
-    void load();
-    const timer = setInterval(load,60000);
-    document.addEventListener('visibilitychange',load);
-    return ()=>{ctrl.abort();clearInterval(timer);document.removeEventListener('visibilitychange',load);};
-  },[path]);
-  return {data:saved?.path===path?saved.data:null,error};
-}
 
 function Scores({summary}:{summary:Record<Desk,Score>}) {
   return <div className="perf-scores">{keys(desks).map(key=>{
@@ -176,10 +155,11 @@ function MethodScores({scores}:{scores:MethodScore[]}) {
 }
 
 function Fundamentals(){
-  const [months,setMonths] = useState(3);
-  const [annual,setAnnual] = useState(false);
-  const [scope,setScope] = useState('all');
-  const [vintage,setVintage] = useState('all');
+  const fromAnnual = new URLSearchParams(location.search).get('outlook')==='annual';
+  const [months,setMonths] = useState<number>(fromAnnual?12:3);
+  const [annual,setAnnual] = useState(fromAnnual);
+  const [scope,setScope] = useState<string>(fromAnnual?'book':'all');
+  const [vintage,setVintage] = useState<string>(fromAnnual?'current':'all');
   const [ticker,setTicker] = useState(()=>new URLSearchParams(location.search).get('ticker')?.toUpperCase()||'');
   const [filter,setFilter] = useState('all');
   const [open,show] = useState('');
@@ -306,6 +286,7 @@ type EntryRow = {group:string; reason:string; report?:string; as_of?:string};
 type CoveragePreview = {
   cutoff:string; checked_at:string; total:number; qualified:number; eligible:number;
   groups:Record<string,string[]>;
+  queue?:{waiting:string[];repairs?:Record<string,string>};
   relative_to_quote?:{above?:string[];below?:string[];split?:string[]};
 };
 const coverageLabels:Record<string,string> = {
@@ -336,6 +317,8 @@ function CoverageProgress({preview:p}:{preview:CoveragePreview}) {
         <span>{names.map(s=><Link key={s} to={'/stock/'+s}>{s}</Link>)}</span>
       </div>;
     })}
+    {p.queue && <p><strong>House research queue</strong> · {p.queue.waiting.join(', ')||'No uncovered companies ready'}
+      {Object.entries(p.queue.repairs||{}).map(([t,why])=><span key={t}> · {t} — {why}</span>)}</p>}
     {comparisons.length>0 && <p><strong>12-month base estimates vs. the saved quote</strong> · {comparisons.join(' · ')}. These comparisons give no entry approval.</p>}
     {(p.groups.methods?.length ?? 0)>0 && <p><Link to="/track-record#disagreements">Compare the assumptions behind the valuation gaps</Link></p>}
   </details>;
@@ -392,7 +375,7 @@ function MarketReviews({study}:{study:OpenStudy}) {
     <summary>SPY filter off · 014 and 015 · {latest ? latest.day+' · '+latest.picks.length+' shortlisted' : 'First review '+study.first}</summary>
     <p>Astra sees SPY and can decide to wait. Both portfolios still require positive momentum and a price above the stock’s own 200-day average. Only 015 receives the YouTube lessons. The same sizing, stops, fees and time limits apply.</p>
     <p>Compare 014 with 010 and 015 with 011 to test the market filter. Compare 015 with 014 to test the lessons. Each started with $100,000 in cash. Earlier control days were flat.</p>
-    {latest && <p>{matched.length} paired reviews · {matched.filter(r=>r.identical).length} with identical inputs before lessons · {pairs.filter(v=>v['014']!==v['015']).length} differences over {pairs.length} shared entry decisions · {study.missed.length} missed control days.</p>}
+    {latest && <p>{matched.length} paired reviews · {matched.filter(r=>r.identical).length} with identical inputs before lessons · {pairs.filter(v=>v['014']!==v['015']).length} differences over {pairs.length} shared entry decisions · {study.missed.length} missed recorded 010 reviews.</p>}
     {study.reviews.slice().reverse().map(r=><details key={r.day}>
       <summary>{r.day} · {r.spy_veto?'SPY blocked control entries':'SPY allowed control entries'} · 014 {clean(r.arms['014'].status)} · 015 {clean(r.arms['015'].status)}</summary>
       <p>{r.session} · SPY {price(r.spy)} · 200-day average {price(r.sma200)} · {r.picks.join(', ')||'No eligible stocks'}</p>
@@ -443,7 +426,7 @@ function ForwardStudies({paper}:{paper:Paper}){
         {a.trades.slice().reverse().map(t=><p key={t.entry_session+t.symbol}>{t.symbol} × {t.quantity} · {t.entry_session} → {t.exit_session} · {clean(t.reason)} · {price(t.net_pnl)} net</p>)}</div>)}
     </details>
     {methods && <details><summary>YouTube evidence and matched decisions</summary>
-      <p>Both isolated Astra 6.3 sessions use the same market snapshot. Only 011 receives three lesson notes. It gets the entry and avoidance lessons plus one on hammers, volume or on-balance volume, selected by a fixed rule. Separate holdings can change later decisions. {methods.identical} paired reviews had identical starting inputs before the lessons. {methods.missed.length} control reviews were missed.</p>
+      <p>Both isolated Astra 6.3 sessions use the same market snapshot. Only 011 receives three lesson notes. It gets the entry and avoidance lessons plus one on hammers, volume or on-balance volume, selected by a fixed rule. Separate holdings can change later decisions. {methods.identical} paired reviews had identical starting inputs before the lessons. {methods.missed.length} recorded 010 reviews lack a matching companion. The overview also checks days missing from 010.</p>
       <p>Compare buy versus wait only for candidates unheld by both accounts. A cited lesson does not prove it caused an action. Account results also reflect missed calls and model variability.</p>
       {methods.reviews.slice().reverse().map(r=><details key={r.day}>
         <summary>{r.day} · {clean(r.status)} · control {clean(r.control)} · {r.pairs.length} comparable</summary>
@@ -453,7 +436,7 @@ function ForwardStudies({paper}:{paper:Paper}){
       </details>)}
     </details>}
     {entries && <details><summary>House and combined entry rules</summary>
-      <p>House entries use eligible prior buys in ticker order. Combined entries also need a technical buy, in shortlist order. Each portfolio funds its own positions under the same risk limits, stops, trend and time exits. Combined positions also follow explicit technical sells. {entries.missed.length} control reviews were missed.</p>
+      <p>House entries use eligible prior buys in ticker order. Combined entries also need a technical buy, in shortlist order. Each portfolio funds its own positions under the same risk limits, stops, trend and time exits. Combined positions also follow explicit technical sells. {entries.missed.length} recorded 010 reviews lack a matching companion. The overview also checks days missing from 010.</p>
       <p>These portfolios test entry rules over weeks. Longer-term house forecasts are scored separately.</p>
       {entries.reviews.slice().reverse().map(r=><details key={r.day}><summary>{r.day} · {Object.values(r.cohort).filter(v=>v.group==='kept').length} house buys</summary>
         {Object.entries(r.cohort).map(([t,v])=><p key={t}><strong>{t}</strong> · {v.reason}</p>)}</details>)}
@@ -475,9 +458,10 @@ function Technical(){
     <p>{p.through?p.controls.ahead+' of '+p.controls.n+' random portfolios matched or beat AI. Median return '+pct(p.controls.median)+'.':'Waiting for the first eligible session. All simulated accounts start at $100,000.'} Last verified {new Date(p.verified).toLocaleString()}.</p>
     {p.reviews.slice().reverse().map(r=><details className="perf-guide" key={r.review}><summary>{r.review} · {clean(r.status)} · {r.picks.join(', ')||'No eligible entries'}</summary>
       <p>Signals through {r.session}</p>{r.decisions?.map(d=><p key={d.symbol}><strong>{d.symbol} · {d.action}</strong> {d.thesis}</p>)}</details>)}
+    <details className="perf-details"><summary>Closed pilot · 008</summary>
     <h2>Closed pilot <small>008 · Sep 25 – Nov 20, 2026</small></h2>
     <p>Five reviews covered 20 stocks. Fourteen subsequent reviews covered 23 with positions carried forward. The analyst completed 15 of 19 recorded reviews. One more was missed. Compare exposure before interpreting returns.</p>
-    <PaperBook book={p.prior}/>
+    <PaperBook book={p.prior}/></details>
     <p>In both studies the SPY account starts with an 80% allocation cap. The rules portfolio ranks momentum above a 200-day trend filter. Random selections use the same eligibility, sizing and exits. Four closed AI trades cannot establish an edge.</p>
   </>;
 }
@@ -573,18 +557,22 @@ function ArenaTab() {
 }
 
 const resultTabs = [
-  ['', 'Fundamentals'], ['#disagreements', 'Material disagreements'],
-  ['#house-review', 'House comparison'], ['#technical', 'Technical'], ['#arena', 'Arena'], ['#forecasts', 'Theses & forecasts'],
+  ['', 'Overview'], ['#technical', 'Paper strategies'], ['#arena', 'Arena'],
+  ['#fundamentals', 'Fundamentals'], ['#disagreements', 'Material disagreements'],
+  ['#house-review', 'House comparison'], ['#forecasts', 'Theses & forecasts'],
 ];
 
 export default function Performance({archive}:{archive:ReactNode}){
   const {hash, search} = useLocation();
-  const tab = resultTabs.find(([key]) => key === hash)?.[0] ?? '';
+  const tab = resultTabs.find(([key]) => key === hash && key)?.[0]
+    ?? (new URLSearchParams(search).get('ticker') ? '#fundamentals' : '');
   return <section className="performance">
     <h1>Track record</h1>
     <nav aria-label="Results">{resultTabs.map(([key, title]) =>
-      <Link key={title} to={{hash:key, search}} aria-current={tab === key ? 'page' : undefined}>{title}</Link>)}</nav>
-    {tab === '#house-review' ? <HouseComparison/> : tab === '#disagreements' ? <Disagreements/> : tab === '#technical' ? <Technical/> :
-      tab === '#arena' ? <ArenaTab/> : tab === '#forecasts' ? archive : <Fundamentals/>}
+      <Link key={title} to={{hash:key, search:key?search:''}} aria-current={tab === key ? 'page' : undefined}>{title}</Link>)}</nav>
+    <Suspense fallback={<p role="status">Loading results…</p>}>
+      {tab === '#house-review' ? <HouseComparison/> : tab === '#disagreements' ? <Disagreements/> : tab === '#technical' ? <Technical/> :
+      tab === '#arena' ? <ArenaTab/> : tab === '#forecasts' ? archive : tab === '#fundamentals' ? <Fundamentals/> : <StrategyOverview/>}
+    </Suspense>
   </section>;
 }

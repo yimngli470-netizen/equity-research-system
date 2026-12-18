@@ -1,3 +1,4 @@
+import { ReadingList } from './Reading';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
@@ -54,21 +55,14 @@ export default function Portfolio() {
 
   return (
     <div>
-      <h1 style={{ fontSize: 22, fontWeight: 700, color: 'var(--color-ink)', margin: '0 0 4px' }}>Portfolio</h1>
-      {book && <nav className="portfolio-focus" aria-label="Portfolio research">
-        <span>{book.n_positions} {book.n_positions === 1 ? 'holding' : 'holdings'}</span>
-        {book.alerts && (['tripped','approaching'] as const).map(level => {
-          const names = book.alerts![level];
-          return names.length ? <div key={level} className={level}>
-            <strong>{level==='tripped' ? 'Risk triggered' : 'Near threshold'}</strong>
-            {names.map(name => <Link key={name} to={'/stock/'+name}>{name}</Link>)}
-          </div> : null;
-        })}
-        <div className="research-links">
-          <Link to="/track-record#disagreements">Disagreements</Link>
-          <Link to="/track-record#technical">Paper results</Link>
-        </div>
-      </nav>}
+      <ReadingList holdings={book?.positions.map(p=>p.ticker)} />
+
+      {book?.risk && <details className="rd-fold">
+        <summary>Portfolio risk <small>Concentration and shared exposure</small></summary>
+        <PortfolioRisk risk={book.risk}/>
+      </details>}
+      <details className="rd-fold">
+        <summary>Holdings, balances and cost basis</summary>
       {book && (
         <Card padding={20} style={{ marginBottom: 18 }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 30, alignItems: 'flex-end' }}>
@@ -96,7 +90,7 @@ export default function Portfolio() {
       )}
 
       {/* Holdings */}
-      {book?.risk && <PortfolioRisk risk={book.risk}/>}
+
 
       <Card padding={0} style={{ marginBottom: 18, overflow: 'hidden' }}>
         <SectionHead>Holdings</SectionHead>
@@ -144,7 +138,7 @@ export default function Portfolio() {
           </p>
         )}
       </Card>
-
+      </details>
     </div>
   );
 }

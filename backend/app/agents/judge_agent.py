@@ -36,6 +36,17 @@ class JudgeAgent(BaseAgent):
         target = await compute_price_target(db, ticker, None, persist=False)
         return target.method["scenario_packet"]
 
+    async def _get_smart_cached(self, db, ticker, fingerprint):
+        # Do not recycle an incomplete response as a new opinion. The original stays
+        # in history. Only a future authorized pipeline can request a fresh answer.
+        from app.decision.presentation import OWNERSHIP
+
+        hit = await super()._get_smart_cached(db, ticker, fingerprint)
+        leaning = hit.report.get("leaning") if hit and isinstance(hit.report, dict) else None
+        if isinstance(leaning, str) and leaning in OWNERSHIP:
+            return hit
+        return None
+
     async def _get_cached(self, db, ticker):
         # An age-only hit could predate a repricing or a forecast revision.
         return await self._get_smart_cached(db, ticker, await self._full_fingerprint(db, ticker))
@@ -162,6 +173,9 @@ class JudgeAgent(BaseAgent):
         return """You are the JUDGE. You are given a BULL case and a BEAR case, each with evidence.
 Your job is to weigh them honestly and reach a leaning — the way a portfolio manager adjudicates a
 debate between two analysts. Give one directional investment view for a 1–3 year holding period.
+Always include the top-level "leaning" field, even if entry is deferred or scenario prices
+are challenged. Never express the leaning only in prose. If the evidence cannot support any
+directional judgment, explicitly state what is missing in the uncertainty note.
 Use short-term price weakness for timing only unless it changes the business thesis. Distinguish
 a shared terminal assumption across cases from independent evidence of long-run earning power.
 When cash_stress is supplied, check its exact base DCF sensitivities against the dated price before

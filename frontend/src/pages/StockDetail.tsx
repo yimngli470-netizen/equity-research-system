@@ -1,3 +1,4 @@
+import { CompanyBrief } from './Reading';
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
@@ -203,7 +204,11 @@ export default function StockDetail() {
       )}
 
       <ErrorBoundary label="Current research snapshot">
-        <ResearchBrief ticker={ticker} decision={decision} />
+        <CompanyBrief key={ticker+':'+dataRefreshKey} ticker={ticker}/>
+        <details className="research-fold">
+          <summary><span>Valuation and model checks</span><small>Scenarios and paper context</small></summary>
+          <ResearchBrief ticker={ticker} decision={decision} />
+        </details>
         {(tripped > 0 || near > 0 || signals === null) &&
           <button type="button" className="brief-risk" onClick={() => {
             const panel = riskPanel.current;
@@ -213,7 +218,7 @@ export default function StockDetail() {
             panel.scrollIntoView({block:'start'});
           }}>
             <strong>{signals === null ? 'Risk check unavailable' :
-              [tripped ? tripped+' triggered' : '', near ? near+' approaching' : ''].filter(Boolean).join(' · ')}</strong>
+              [tripped ? tripped+' flagged' : '', near ? near+' to monitor' : ''].filter(Boolean).join(' · ')}</strong>
             <span>Review thesis risks ↓</span>
           </button>}
       </ErrorBoundary>

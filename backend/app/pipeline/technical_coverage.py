@@ -143,7 +143,45 @@ async def restored_failures(db, universe, held, runs, today):
     return keys
 
 
-async def plan(db, today, run=False, manifest=MANIFEST):
+def catch_up_queue(due, runs, today):
+    """Extra slots cover missing first runs or expired reports only, never fresh abstentions."""
+    return [t for t in due if not runs.get(t) or (today - runs[t]).days >= 35]
+
+
+async def compensation_gaps(db, due, today):
+    """Do not spend a subscription slot on a known unsupported eight-quarter input.
+
+    Only pre-screen a full saved window. A short window can still be populated by
+    normal ingestion. Read the same dated supplement as the valuation calculator.
+    """
+    if not due:
+        return {}
+    from app.valuation_model.compensation import supplement
+    from app.valuation_model.target import _stock_comp_ratio
+
+    rank = func.row_number().over(partition_by=Financial.ticker,
+                                  order_by=Financial.period_end_date.desc()).label("n")
+    newest = select(Financial.ticker, Financial.period_end_date, rank).where(
+        Financial.ticker.in_(due), Financial.period_end_date <= today,
+        Financial.filed_date <= today).subquery()
+    records = await db.scalars(select(Financial).join(newest, (Financial.ticker == newest.c.ticker)
+        & (Financial.period_end_date == newest.c.period_end_date)).where(newest.c.n <= 8).order_by(newest.c.n))
+    histories = {t: [] for t in due}
+    for row in records:
+        histories[row.ticker].append(row)
+    gaps = {}
+    for ticker, rows in histories.items():
+        if len(rows) != 8 or all(r.stock_based_comp is not None for r in rows):
+            continue
+        try:
+            corrected, _ = supplement(ticker, rows, today)
+            _stock_comp_ratio(corrected)
+        except (ValueError, OSError):
+            gaps[ticker] = "Missing or unreconciled stock compensation"
+    return gaps
+
+
+async def plan(db, today, run=False, manifest=MANIFEST, *, catch_up=False):
     rules = json.loads(manifest.read_text())["rules"]
     if rules["id"] != "technical-010" or rules["model"] != "gpt-6.3-astra" or len(rules["universe"]) != 23:
         raise ValueError("Unexpected coverage registration")
@@ -186,6 +224,13 @@ async def plan(db, today, run=False, manifest=MANIFEST):
         restored_dates = {t: (periods.get(t), prices.get(t), None) for t in restored}
         repair, _ = selection(restored, held, restored_dates, profiles, today, allow_quote_refresh=True)
         due = repair + [t for t in due if t not in repair]
+    # Both modes share one reservation and one batch ID. A later invocation cannot
+    # open another pair, change an assignment or rerun an ineligible name.
+    if catch_up and not saved:
+        due = catch_up_queue(due, runs, today)
+    # Check gaps before the first reservation. Never replace a reserved symbol.
+    gaps = await compensation_gaps(db, due, today)
+    due = [t for t in due if t not in gaps]
     assigned = saved[0]["symbols"] if saved else due[:2]
     restored = {t: key for t, key in restored.items() if t in assigned}
     if len(set(assigned)) != len(assigned) or len(assigned) > 2 or set(assigned) - set(universe):
@@ -202,15 +247,19 @@ async def plan(db, today, run=False, manifest=MANIFEST):
         prices = await completed_prices()
         dates = {t: (periods.get(t), prices.get(t), runs.get(t)) for t in universe}
     _, blocked = selection(universe, held, dates, profiles, today)
+    blocked.update({t: reason for t, reason in gaps.items() if t not in assigned})
     excluded = set(assigned) & (held | set(blocked))
     if saved:
         # A later data import must not re-open a slot rejected at reservation.
         excluded.update(saved[0].get("excluded", []))
-    if run and not saved:
+    reserve = run and not saved and (bool(assigned) or not catch_up)
+    if reserve:
         await save_evidence(db, dict(kind=KIND, day=str(today), symbols=assigned, coverage_mode=HOUSE_ONLY,
+                                     catch_up=catch_up,
                                      quote_refresh_attempted=refresh, excluded=sorted(excluded), restored=restored))
     mode = saved[0].get("coverage_mode", "legacy_full") if saved else HOUSE_ONLY
-    return dict(day=str(today), coverage_mode=mode, restored=restored, reserved=bool(saved or run), symbols=assigned,
+    return dict(day=str(today), coverage_mode=mode, restored=restored, reserved=bool(saved or reserve),
+        catch_up=saved[0].get("catch_up", False) if saved else catch_up, symbols=assigned,
         excluded=sorted(excluded), blocked=blocked, usage_28d=await coverage_usage(db, today),
         quotes_to_refresh=[] if run else refresh,
         quote_refresh_attempted=saved[0].get("quote_refresh_attempted", []) if saved else (refresh if run else []),
@@ -219,14 +268,14 @@ async def plan(db, today, run=False, manifest=MANIFEST):
                        last_review=str(runs.get(t))) for t in universe})
 
 
-async def execute(run):
+async def execute(run, catch_up=False):
     today = datetime.now(PACIFIC).date()
     if run:
         require_workers(house_only=True)
         if today.weekday() >= 5:
             raise ValueError("No weekend batches")
     async with async_session.begin() as db:
-        info = await plan(db, today, run)
+        info = await plan(db, today, run, catch_up=catch_up)
     batch = uuid5(NAMESPACE_URL, f"equity-research/{KIND}/{today}")
     print(json.dumps(dict(info, batch_id=str(batch)),indent=2), flush=True)
     if not info["reserved"] or not info["symbols"]:
@@ -245,9 +294,10 @@ async def execute(run):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", action="store_true", help="Reserve or resume only this Pacific day's two names")
+    parser.add_argument("--catch-up", action="store_true", help="Only unattempted or expired house coverage")
     args = parser.parse_args()
     logging.basicConfig(level=logging.ERROR)
     if args.run:
-        coordinate(execute, True)
+        coordinate(execute, True, args.catch_up)
     else:
-        asyncio.run(execute(False))
+        asyncio.run(execute(False, args.catch_up))

@@ -1,5 +1,6 @@
 """Read-only diagnostics for the sealed 012 review and subsequent house reports."""
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
+from types import SimpleNamespace
 
 from sqlalchemy import select
 
@@ -107,13 +108,11 @@ def _relative_to_quote(row):
 
 def readiness(rows, symbols, as_at, specialist=()):
     """A provisional diagnostic at the next NY midnight. Never written to the ledger."""
-    from datetime import timedelta
     if as_at.tzinfo is None:
         raise ValueError("A dated coverage check needs a timezone")
     day = as_at.astimezone(NY).date() + timedelta(days=1)
     groups, relative = {}, {}
     # Retain a pending run even if its report was recorded after observation.
-    from types import SimpleNamespace
     visible = []
     for row in rows:
         if max(row.run_created, row.run_recorded) > as_at:
@@ -180,4 +179,19 @@ async def coverage_preview(db, cohort):
         .where(Run.origin.in_(["batch_pipeline", "company_pipeline"]), Run.ticker.in_(list(cohort)),
                Run.event_at <= now, Run.recorded_at <= now))).all()
     specialist = {s for s in cohort if (route_for(s) or {}).get("profile") in SPECIAL}
-    return readiness(rows, cohort, now, specialist)
+    result = readiness(rows, cohort, now, specialist)
+    # No quote pulls, reservations or analyst requests from a dashboard read.
+    from app.pipeline.technical_coverage import PACIFIC, plan
+    try:
+        queue = await plan(db, now.astimezone(PACIFIC).date(), catch_up=True)
+        if set(queue["latest"]) == set(cohort):
+            missing = set(result["groups"].get("uncovered", []))
+            waiting = [t for t in queue["symbols"] + queue["remaining"] if t in missing]
+            repairs = {t: r for t, r in queue["blocked"].items() if t in missing}
+            result["queue"] = {"waiting": waiting, "repairs": repairs, "reserved": queue["reserved"],
+                               "assigned": queue["symbols"] if queue["reserved"] else [],
+                               "blocked": queue["blocked"], "day": queue["day"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        # A missing optional queue manifest cannot suppress the qualified count.
+        pass
+    return result
