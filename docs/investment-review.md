@@ -4,6 +4,13 @@ Open [Track Record](http://localhost:3000/track-record) to inspect published opi
 [Technical](http://localhost:3000/track-record#technical) to inspect simulated accounts.
 Opening either view reads saved data and makes no analyst calls.
 
+Use [Fundamentals](http://localhost:3000/track-record#fundamentals) for ratings and
+price targets across companies. Older bookmarks to `#forecasts` open this view with
+their filters preserved. Under **All coverage**, clear the ticker and expand **Event
+forecasts** for the separate probability study. The house still saves its reasons
+and what would invalidate them. The old thesis and quarterly EPS grading stopped,
+so their archived scores no longer appear on Track Record.
+
 ## What a DCF can tell you
 
 For a fully weighted DCF, the future value discounts the cash flows remaining at

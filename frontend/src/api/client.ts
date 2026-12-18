@@ -208,74 +208,6 @@ export interface Decision {
   price_target: PriceTargetInfo | null;
 }
 
-export interface TrackRecordSummary {
-  mean_marked_excess_return: number | null;
-  theses_with_market_marks: number;
-  market_mark_note: string;
-  theses_total: number;
-  theses_open: number;
-  theses_graded: number;
-  mean_excess_return: number | null;
-  mean_hit_rate: number | null;
-  forecasts_total: number;
-  forecasts_graded: number;
-  forecast_mape: number | null;
-  note: string;
-}
-
-export interface ThesisRow {
-  market_mark?: { mark_date: string; note: string } | null;
-  return_source?: string;
-  ticker: string;
-  as_of: string;
-  archetype: string | null;
-  leaning: string | null;
-  conviction: number | null;
-  decision_signal: string | null;
-  price_at: number | null;
-  status: string;
-  graded_at: string | null;
-  hit_rate: number | null;
-  realized_return: number | null;
-  excess_return: number | null;
-  n_kill_criteria: number;
-  n_graded_predictions: number;
-}
-
-export interface ForecastRow {
-  ticker: string;
-  as_of: string;
-  archetype: string | null;
-  base_ntm_eps: number | null;
-  base_next_q_eps: number | null;
-  street_next_q_eps: number | null;
-  eps_vs_street_next_q: number | null;
-  status: string;
-  mape: number | null;
-  n_quarters_resolved: number;
-  beat_street: number | null;
-}
-
-export interface CalibrationBucket {
-  lo: number;
-  hi: number;
-  n: number;
-  mean_conviction: number | null;
-  mean_hit_rate: number | null;
-  mean_directional: number | null;
-}
-
-export interface CalibrationSegment {
-  segment: string;
-  n_graded: number;
-  brier_hit: number | null;
-  brier_directional: number | null;
-  mean_conviction: number | null;
-  mean_directional: number | null;
-  overconfidence_gap: number | null;
-  buckets: CalibrationBucket[];
-}
-
 export interface EventProbabilityReport {
   n_primary_submissions: number;
   n_scored: number;
@@ -285,14 +217,6 @@ export interface EventProbabilityReport {
     n_registered: number; n_scored: number; n_abstained: number;
     brier: number | null; log_loss: number | null; log_loss_infinite: boolean;
   }>;
-  note: string;
-}
-
-export interface CalibrationReport {
-  event_probabilities?: EventProbabilityReport;
-  legacy_diagnostics?: { semantics: string; overall: CalibrationSegment; by_archetype: CalibrationSegment[] };
-  overall: CalibrationSegment;
-  by_archetype: CalibrationSegment[];
   note: string;
 }
 
@@ -709,12 +633,6 @@ export const api = {
         body: JSON.stringify({ ticker, run_id }),
       }),
     latest: (ticker: string) => request<Decision | null>(`/decision/${ticker}/latest`),
-  },
-  trackRecord: {
-    summary: () => request<TrackRecordSummary>('/track-record/summary'),
-    theses: () => request<ThesisRow[]>('/track-record/theses'),
-    forecasts: () => request<ForecastRow[]>('/track-record/forecasts'),
-    calibration: () => request<CalibrationReport>('/track-record/calibration'),
   },
   universe: {
     screen: (opts: { archetype?: string; tier?: string; limit?: number } = {}) => {

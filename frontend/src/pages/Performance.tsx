@@ -1,8 +1,8 @@
 import { useLive } from './ledger';
-import { Fragment, Suspense, lazy, useState, type ReactNode } from 'react';
+import { Fragment, Suspense, lazy, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import Markdown from '../components/primitives/Markdown';
-import type { HouseView, ReverseDcfTest } from '../api/client';
+import type { EventProbabilityReport, HouseView, ReverseDcfTest } from '../api/client';
 import ReverseDcf from '../components/detail/ReverseDcf';
 import './performance.css';
 import HouseComparison from './HouseComparison';
@@ -154,6 +154,38 @@ function MethodScores({scores}:{scores:MethodScore[]}) {
   </details>;
 }
 
+function EventResults() {
+  const {data, error} = useLive<EventProbabilityReport>('events');
+  if (error || !data) return <p role="status">{error || 'Loading event forecasts…'}</p>;
+  if (!data.n_primary_submissions) return <p>No event forecasts registered yet.</p>;
+  const names: Record<string, string> = {'phase5-001-claude': 'Claude Opus', 'phase5-001-jev': 'Jev'};
+  return <>
+    <p>{data.n_unique_events} events · {data.n_scored} of {data.n_primary_submissions} predictions scored.
+      These probabilities cover specific business events. They do not affect the rating or price target scores.
+      Lower Brier scores and log loss mean more accurate probabilities.</p>
+    <div className="perf-table" role="region" aria-label="Event forecast scores" tabIndex={0}>
+      <table>
+        <thead><tr><th>Forecaster</th><th>Registered</th><th>Scored</th><th>Brier score</th><th>Log loss</th></tr></thead>
+        <tbody>{Object.entries(data.by_forecaster).map(([id, scores]) =>
+          <tr key={id}>
+            <td>{names[id] ?? id}</td><td>{scores.n_registered}</td><td>{scores.n_scored}</td>
+            <td>{scores.brier?.toFixed(3) ?? '—'}</td>
+            <td>{scores.log_loss_infinite ? '∞' : scores.log_loss?.toFixed(3) ?? '—'}</td>
+          </tr>
+        )}</tbody>
+      </table>
+    </div>
+  </>;
+}
+
+function EventForecasts() {
+  const [open, setOpen] = useState(false);
+  return <details className="perf-guide" onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>Event forecasts · separate probability study</summary>
+    {open && <EventResults/>}
+  </details>;
+}
+
 function Fundamentals(){
   const fromAnnual = new URLSearchParams(location.search).get('outlook')==='annual';
   const [months,setMonths] = useState<number>(fromAnnual?12:3);
@@ -185,6 +217,7 @@ function Fundamentals(){
         <p>Targets use the nominal closing price at their own due date or next session. The direction test uses the frozen reference. Error divides the distance from the target by the actual price. A missing price, uncertain split basis or undated target leaves that test ungraded.</p>
         <p>Non-overlapping hits count the earliest graded call per analyst and ticker, then skip entries through its final close and repeat. Stocks can still move together. The three constant ratings show what happens if every graded row gets the same rating. Matched scores require all three analysts on one run with identical entry and exit dates. Daily archives can contain only the last house decision that day. All history includes earlier Astra versions. Repeat calls overlap, and the 5-point band is a review convention. A miss alone cannot establish its cause.</p>
       </details>
+      {!ticker && scope === 'all' && <EventForecasts/>}
       <div className="perf-tools"><h2>Decision history <small>{filtered?.length} · Expand a date to review the call</small></h2>
         <select aria-label="Decision history filter" value={filter} onChange={e=>setFilter(e.target.value)}>
           <option value="all">All rows</option><option value="graded">Graded ratings</option><option value="spaced">Non-overlapping ratings</option><option value="miss">Rating misses</option>
@@ -559,10 +592,10 @@ function ArenaTab() {
 const resultTabs = [
   ['', 'Overview'], ['#technical', 'Paper strategies'], ['#arena', 'Arena'],
   ['#fundamentals', 'Fundamentals'], ['#disagreements', 'Material disagreements'],
-  ['#house-review', 'House comparison'], ['#forecasts', 'Theses & forecasts'],
+  ['#house-review', 'House comparison'],
 ];
 
-export default function Performance({archive}:{archive:ReactNode}){
+export default function Performance(){
   const {hash, search} = useLocation();
   const tab = resultTabs.find(([key]) => key === hash && key)?.[0]
     ?? (new URLSearchParams(search).get('ticker') ? '#fundamentals' : '');
@@ -572,7 +605,7 @@ export default function Performance({archive}:{archive:ReactNode}){
       <Link key={title} to={{hash:key, search:key?search:''}} aria-current={tab === key ? 'page' : undefined}>{title}</Link>)}</nav>
     <Suspense fallback={<p role="status">Loading results…</p>}>
       {tab === '#house-review' ? <HouseComparison/> : tab === '#disagreements' ? <Disagreements/> : tab === '#technical' ? <Technical/> :
-      tab === '#arena' ? <ArenaTab/> : tab === '#forecasts' ? archive : tab === '#fundamentals' ? <Fundamentals/> : <StrategyOverview/>}
+      tab === '#arena' ? <ArenaTab/> : tab === '#fundamentals' ? <Fundamentals/> : <StrategyOverview/>}
     </Suspense>
   </section>;
 }
