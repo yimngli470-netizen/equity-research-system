@@ -36,7 +36,42 @@ export type ValuationNotice = {
   title: string; reason: string; action: string; evidence?: string | null; detail?: string | null;
 };
 
+type PricingPath = 'unchanged' | 'halfway' | 'house';
+type PathValues = Record<PricingPath, number>;
+
+export interface MarketOutlookData {
+  version: string;
+  role: 'research_only';
+  ticker: string;
+  forecast_id: number;
+  as_of: string;
+  price_date: string;
+  reference: number;
+  current_eps: number;
+  current_pe: number;
+  rates: PathValues;
+  growth: number;
+  explicit_end: string;
+  terminal_fraction: number;
+  horizons: {
+    months: number;
+    date: string;
+    earnings_through: string;
+    cases: Record<'bear' | 'base' | 'bull', {
+      eps: number;
+      weight: number;
+      prices: PathValues;
+      forward_pe: PathValues;
+    }>;
+    weighted: PathValues;
+    break_even_rate: number;
+    flat_price_pe: number;
+    constant_pe_price: number;
+  }[];
+}
+
 export interface AssessmentBody {
+  market_outlook?: MarketOutlookData;
   scenario_calculation?: {status: 'invalid'; reason: string} | {
     status: 'calculated'; basis: 'weighted' | 'discretionary'; weighted_usd: number;
     reported_usd?: number|null; cases: {name: string; probability_pct: number; price_usd: number}[];
@@ -274,6 +309,7 @@ export interface ReverseDcfTest {
 }
 
 export interface PriceTargetInfo {
+  market_outlook?: MarketOutlookData;
   pricing_test?: {
     role: "sensitivity_only"; price_date: string; first_eps: number; next_eps: number;
     current_pe: number; flat_price_pe: number; base_dcf_pe: number; same_pe_price: number;

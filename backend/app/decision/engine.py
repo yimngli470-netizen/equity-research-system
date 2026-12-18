@@ -309,6 +309,7 @@ async def run_decision(
     # Price target (roadmap 4.3): deterministic DCF + multiple blend, scenario-weighted by the
     # judge's probabilities. Best-effort; None when no forecast exists (we don't conjure numbers).
     price_target: dict | None = None
+    pt_row = None
     try:
         from app.valuation_model.target import compute_price_target
         from app.valuation_model.presentation import price_target_payload
@@ -397,7 +398,7 @@ async def run_decision(
 
     if run_id:
         from app.assessments.house import publish_decision
-        await publish_decision(db, run_id, row, price_target, judge_report)
+        await publish_decision(db, run_id, row, price_target, judge_report, valuation_row=pt_row)
     await db.commit()
     await db.refresh(row)  # resolve the server-side created_at...
     created_at = row.created_at  # ...and capture it now, before journaling commits expire the row

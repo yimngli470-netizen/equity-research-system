@@ -14,7 +14,7 @@ async def check_run(db, ticker, run_id):
     return run
 
 
-async def publish_decision(db, run_id, decision, target, judge):
+async def publish_decision(db, run_id, decision, target, judge, *, valuation_row=None):
     run = await check_run(db, decision.ticker, run_id)
     target = target or {}
     method = target.get("method") or {}
@@ -45,13 +45,19 @@ async def publish_decision(db, run_id, decision, target, judge):
     facts = (await db.get(ResearchEvidence, run.evidence_id)).payload
     checks = await house_checks(db, run, facts, decision.final_signal, body, judge or {}, target)
     body["reconciliation"] = checks.snapshot()
+    # Calculation only, after the binding verdict and official targets are final.
+    from app.valuation_model.market_outlook import for_publication
+    outlook, receipt = for_publication(valuation_row, run, body, target)
+    if outlook:
+        body["market_outlook"] = outlook
     previous = await db.scalar(select(AssessmentReport.attempt).where(
         AssessmentReport.run_id == run_id, AssessmentReport.author == "house")
         .order_by(AssessmentReport.attempt.desc()).limit(1))
     return await record_report(db, run_id, "house", attempt=(previous or 0) + 1,
         status="published", model="House", event_at=utcnow(), verdict=decision.final_signal,
         body=jsonable_encoder(body), evidence=jsonable_encoder({"starting_evidence": run.evidence_id, "valuation": target,
-                            "judge": judge, "risk_flags": decision.risk_flags, "decision": body}))
+                            "judge": judge, "risk_flags": decision.risk_flags, "decision": body,
+                            "market_calculation": receipt}))
 
 
 async def record_failure(session, key, error, limited=False):

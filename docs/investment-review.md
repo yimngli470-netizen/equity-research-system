@@ -31,6 +31,46 @@ The comparison requires complete positive earnings windows, three DCF cases,
 matching dates and a reproducible weighted value. It never substitutes current
 data into the dated analyst packet or changes a score.
 
+### Conditional prices at 12 and 36 months
+
+The **Preview** on a current stock page is a sensitivity test on the dated
+valuation. The close and the valuation day may differ. The horizon starts on
+the valuation day. The original target, ownership assessment, entry rules,
+analyst prompts and performance score stay separate. No procedure estimates
+the probability of a change in market pricing yet.
+
+1. Require a matching reviewed, funded, GAAP equity DCF with three cases and
+   no unresolved method conflict. Check the dated close, earnings, share
+   counts, cash distributions and discounting against the saved calculation.
+   Reproduce the weighted 12-month DCF from cent-rounded case prices. Withhold
+   the sensitivity if these tests fail.
+2. Fit one annual discount rate that values **base** cash flows at the saved
+   close. Hold each case's original perpetual growth rate fixed. A different
+   growth or reinvestment path could explain the same close. The fitted rate
+   is conditional on this particular model.
+3. At each horizon remove elapsed cash pro rata. Discount the remaining
+   distributions per share and terminal value back to that horizon, using
+   actual days divided by 365.25. Use three rates for each business case.
+   The first keeps the fitted rate. The second takes the arithmetic midpoint
+   of the fitted and house rates. The third uses the house cost of equity.
+   The midpoint is illustrative. Each column reuses the original business
+   weights. There is no averaging across rates. The steady-rate calculation
+   mechanically rolls the same cash flows forward.
+4. Solve again for the base discount rate that keeps the price flat. Compare
+   with the flat-price forward P/E. Forward EPS uses the following 12 months
+   of funded GAAP earnings. After the twelve explicit quarters it uses
+   prorated annual net income and frozen diluted shares. The 36-month multiple
+   depends on this extrapolation. Price changes exclude dividends and trading
+   costs. Modeled distributable cash is not a forecast of dividends.
+
+For new eligible publications, the history reader uses the house report's
+own calculation. The private evidence receipt stores the exact per-share
+inputs under `market_calculation` for offline replay via
+`app.valuation_model.market_outlook.calculate`. Unsupported reports receive
+a withheld receipt. Older publications remain untouched. Keep these cases
+unscored until a pricing rule with a testable mechanism and a benchmark is
+registered prospectively.
+
 ## Specialist research checks
 
 When the stock lacks a publishable target, the brief can show a separate, dated

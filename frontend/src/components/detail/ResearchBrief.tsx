@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Decision, PriceTargetInfo } from '../../api/client';
 import ReverseDcf from './ReverseDcf';
+import MarketOutlook from './MarketOutlook';
 import './ResearchBrief.css';
 
 const usd = new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'});
@@ -114,14 +115,14 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
     {(gap?.check || hurdle || pricing) && <details className="brief-method">
       <summary>{gap ? 'Why the valuations differ' : pricing ? 'What would move the share price?' : 'What the price requires'}</summary>
       {gap && <p>{gap.message}</p>}
-      {pricing && pt?.price_at != null && <>
+      {pricing && pt?.market_outlook && !view?.review && decision?.date === pt.market_outlook.as_of ? <MarketOutlook data={pt.market_outlook}/> : pricing && pt?.price_at != null && <>
         <p>The headline weighs three estimates of intrinsic value. The model does not predict when the market will reach that value.</p>
         <p><b>Base earnings.</b> The house estimates GAAP EPS of {usd.format(pricing.first_eps)} in the next 12 months and {usd.format(pricing.next_eps)} in the following 12.
           At that second estimate, a {pricing.flat_price_pe.toFixed(1)}× forward P/E would keep the price at the {pricing.price_date} close of {usd.format(pt.price_at)} before dividends. The base DCF implies {pricing.base_dcf_pe.toFixed(1)}×.</p>
         <p><b>If the multiple stays flat.</b> Keeping {pricing.current_pe.toFixed(1)}× on those earnings gives {usd.format(pricing.same_pe_price)}.
           This tests one assumption. No probability is assigned.</p>
-        {pricing.peer && <p><b>Peer check.</b> {pricing.peer.largest} supplies {(100*pricing.peer.yield_share).toFixed(0)}% of the weighted earnings yield across {pricing.peer.count} peers. The comparison also uses house earnings forecasts.</p>}
       </>}
+      {pricing?.peer && <p><b>Peer check.</b> {pricing.peer.largest} supplies {(100*pricing.peer.yield_share).toFixed(0)}% of the weighted earnings yield across {pricing.peer.count} peers. The comparison also uses house earnings forecasts.</p>}
       {hurdle && <ReverseDcf test={hurdle}/>}
       {gap?.check?.explanation.map(line => <p key={line}>{line}</p>)}
       {gap && <Link to={'/track-record?ticker='+encodeURIComponent(ticker)+'#disagreements'}>Compare the dated reports →</Link>}

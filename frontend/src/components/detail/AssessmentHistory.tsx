@@ -4,6 +4,7 @@ import { api } from '../../api/client';
 import type { AssessmentAuthor, AssessmentRunDetail, AssessmentRunSummary } from '../../api/client';
 import Markdown from '../primitives/Markdown';
 import ValuationNotice from './ValuationNotice';
+import MarketOutlook from './MarketOutlook';
 import './AssessmentHistory.css';
 
 type Report = AssessmentRunDetail['reports'][number];
@@ -91,6 +92,10 @@ function Reader({ report, onClose }: { report: Report; onClose: () => void }) {
     </div>
     <article className="assessment-prose">
       {view && <p className="assessment-note">Ownership · {view.ownership ?? 'Unrated'}{view.review && ' (provisional)'} &nbsp; · &nbsp; Entry · {view.entry}</p>}
+      {report.author === 'house' && b.market_outlook && <details className="assessment-note">
+        <summary>Price scenarios at publication</summary>
+        <MarketOutlook data={b.market_outlook} recorded/>
+      </details>}
       {b.outlook_12m && <p className="assessment-note"><strong>Outlook to {calendarDay(b.outlook_12m.date)}</strong> · {b.outlook_12m.driver}</p>}
       {math?.status === 'calculated' && <details className="assessment-note">
         <summary>3-year weighted {math.basis === 'weighted' ? 'target' : 'cross-check'} · {usd.format(math.weighted_usd)}</summary>

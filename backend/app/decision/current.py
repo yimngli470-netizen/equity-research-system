@@ -81,6 +81,10 @@ async def latest_price_target(db: AsyncSession, ticker: str) -> dict | None:
         from app.valuation_model.price_sensitivity import pricing_test
         if comparison := pricing_test(pt):
             value["pricing_test"] = comparison
+            from app.valuation_model.market_outlook import market_outlook
+            preview, _ = market_outlook(pt)
+            if preview:
+                value["market_outlook"] = preview
     if value["method"].get("status") == "review_required" and value["method"].get("disagreement"):
         if proof := await _recheck_disclosed_eps(db, ticker, value):
             value["eps_evidence_recheck"] = proof

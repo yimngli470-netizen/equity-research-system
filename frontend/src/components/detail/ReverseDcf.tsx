@@ -6,7 +6,7 @@ const usd = new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'});
 export default function ReverseDcf({test:h}:{test:ReverseDcfTest}) {
   const modeled = h.mature_income > 0 ? (h.mature_income/h.year_three_income)**(1/h.years) - 1 : null;
   return <div className="reverse-dcf">
-    <b>What would justify {usd.format(h.price)} on {h.as_of}?</b>
+    <b>What would justify {usd.format(h.price)} under the {h.as_of} assumptions?</b>
     <p>{h.required_growth == null
       ? 'No constant net income growth rate between −100% and 100% fits this price.'
       : <>After year three, annual net income would need to grow at <strong>{pct(h.required_growth)}</strong> a year
