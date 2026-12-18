@@ -152,7 +152,7 @@ _FORECAST_ASSUMPTIONS = {
 
 
 @pytest.fixture
-def patch_world(engine, monkeypatch):
+def patch_world(engine, monkeypatch, pinned_treasury):
     """Redirect the pipeline/agents to the test DB and fake every external boundary.
 
     Returns the list of prompts the agents 'sent' to the LLM, so the test can assert the DB data
@@ -202,10 +202,6 @@ def patch_world(engine, monkeypatch):
     # EDGAR — keep the real parser, fake the HTTP.
     monkeypatch.setattr("app.ingestion.edgar.get_cik", lambda t: 1)
     monkeypatch.setattr("app.ingestion.edgar.fetch_companyfacts", lambda cik: _fake_companyfacts())
-
-    # WACC (4.3) — the ^TNX risk-free fetch is network; pin it. Beta falls back to 1.0 (no SPY
-    # rows in the fixture), so cost of equity = 0.04 + 1.0×0.05 = 0.09, deterministic.
-    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: {date.today()-timedelta(days=1): .04})
 
     # Archetype — keep the real grounding/scoring, fake the LLM + the yfinance company lookup.
     monkeypatch.setattr("app.ingestion.archetype._company_info",

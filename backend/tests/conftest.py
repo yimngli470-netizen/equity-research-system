@@ -11,6 +11,8 @@ network or the real Anthropic API — the e2e test mocks every external boundary
 
 import os
 from collections.abc import AsyncIterator
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 import pytest_asyncio
@@ -19,6 +21,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 import app.models  # noqa: F401  — populate Base.metadata before create_all
 from app.database import Base
+
+
+@pytest.fixture
+def pinned_treasury(monkeypatch):
+    """Pin a completed yield before both the fixture date and the New York day."""
+    # A UTC runner can already be on Friday while New York is still on Thursday.
+    day = min(date.today(), datetime.now(ZoneInfo("America/New_York")).date()) - timedelta(days=1)
+    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: {day: .04})
+    return day
 
 
 @pytest.fixture(scope="session")

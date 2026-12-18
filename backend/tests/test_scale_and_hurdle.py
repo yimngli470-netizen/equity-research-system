@@ -147,12 +147,11 @@ def test_reverse_reproduces_constant_profit_case_and_fails_closed():
 
 
 @pytest.mark.parametrize("profile", ["structural","equipment","cycle"])
-async def test_new_routes_use_forecast_scale(db, tmp_path, monkeypatch, profile):
+async def test_new_routes_use_forecast_scale(db, tmp_path, monkeypatch, profile, pinned_treasury):
     config=tmp_path/"routes.json"
     config.write_text(json.dumps({"CHIP":{"profile":profile,"driver":"Segment sales"}}))
     monkeypatch.setattr(routes,"CONFIG",config)
     today=date.today()
-    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free",lambda:{today:.04})
     f=await seed_model(db,"CHIP",today)
     terms=dict(sustainable_net_margin=.2,maturity_year=8,basis="Segment demand")
     if profile=="structural":
@@ -183,9 +182,8 @@ async def test_new_routes_use_forecast_scale(db, tmp_path, monkeypatch, profile)
     assert validate()
 
 
-async def test_new_unassigned_cyclical_also_preserves_the_forecast_sales_scale(db, monkeypatch):
+async def test_new_unassigned_cyclical_also_preserves_the_forecast_sales_scale(db, pinned_treasury):
     at=date.today()
-    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free",lambda:{at:.04})
     await seed_model(db,"UNASSIGNED",at,archetype="cyclical-commodity")
     pt=await compute_price_target(db,"UNASSIGNED",None,persist=False)
     assert pt.method["status"]=="ready",pt.method["issues"]

@@ -134,9 +134,8 @@ async def seed_model(db, ticker, at, *, growth=.2, margin=.3, industry="Semis", 
     return f
 
 
-async def test_target_uses_valid_gaap_peers_and_shared_agent_calculator(db, monkeypatch):
+async def test_target_uses_valid_gaap_peers_and_shared_agent_calculator(db, monkeypatch, pinned_treasury):
     at = date.today()
-    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: {date.today()-timedelta(days=1): .04})
     await seed_model(db, "SUBJECT", at, growth=.35)
     await seed_model(db, "PEER1", at)
     await seed_model(db, "PEER2", at, growth=.15)
@@ -157,10 +156,11 @@ async def test_target_uses_valid_gaap_peers_and_shared_agent_calculator(db, monk
     stale = await compute_price_target(db, "SUBJECT", {**report, "reviewed_scenarios": {**packet, "forecast_id": -1}})
     assert stale.price_target is None
     assert packet["treasury"]["source"] == "^TNX" and packet["treasury"]["rate"] == .04
+    assert packet["treasury"]["day"] == str(pinned_treasury)
     calls = []
     def different_rate():
         calls.append(True)
-        return {at-timedelta(days=1): .055}
+        return {pinned_treasury: .055}
     monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", different_rate)
     pt = await compute_price_target(db, "SUBJECT", report)
     assert not calls and pt.method["scenario_packet"] == packet
@@ -199,9 +199,8 @@ async def test_target_uses_valid_gaap_peers_and_shared_agent_calculator(db, monk
     assert outdated.price_target is None and "issuer guidance has changed" in outdated.method["issues"][0]
 
 
-async def test_missing_forecast_coverage_and_stale_artifacts_are_not_buy_prices(db, monkeypatch):
+async def test_missing_forecast_coverage_and_stale_artifacts_are_not_buy_prices(db, pinned_treasury):
     at = date.today()
-    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: {date.today()-timedelta(days=1): .04})
     f = await seed_model(db, "STALE", at)
     f.input_fingerprint = {}
     await db.commit()
@@ -255,9 +254,8 @@ async def test_consensus_without_financial_calendar_or_provider_date_is_skipped(
     assert await ingest_estimates_yf(db, "MISSING") == 0
 
 
-async def test_optional_operating_failure_preserves_gaap_target(db, monkeypatch):
+async def test_optional_operating_failure_preserves_gaap_target(db, monkeypatch, pinned_treasury):
     at = date.today()
-    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: {date.today()-timedelta(days=1): .04})
     await seed_model(db, "GAAP", at)
     real_dcf = equity_dcf
     def fail_operating(*args, **kwargs):
@@ -310,9 +308,8 @@ async def test_forecast_cache_reuses_compiler_inputs_but_invalidates_archetype(d
     assert changed.archetype == "mature-compounder"
 
 
-async def test_target_reconciles_requested_buybacks_to_cash_and_carries_dilution_into_eps(db, monkeypatch):
+async def test_target_reconciles_requested_buybacks_to_cash_and_carries_dilution_into_eps(db, pinned_treasury):
     at = date.today()
-    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: {date.today()-timedelta(days=1): .04})
     f = await seed_model(db, "FUNDED", at)
     f.projections = {s: {"quarters": quarters(_add_months(at, -1), .2, .3, dilution=-.05)}
                      for s in ("base", "bull", "bear")}

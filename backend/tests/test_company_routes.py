@@ -84,11 +84,10 @@ def test_only_compare_like_periods():
 
 
 @pytest.mark.parametrize("profile", ["cycle", "subscription", "reinvestment", "earnings"])
-async def test_real_calculator_uses_one_method_across_cases(db, tmp_path, monkeypatch, profile):
+async def test_real_calculator_uses_one_method_across_cases(db, tmp_path, monkeypatch, profile, pinned_treasury):
     path = tmp_path / "assignments.json"
     path.write_text(json.dumps({"SAMPLE":dict(profile=profile, driver="Check demand.")}))
     monkeypatch.setattr(routes, "CONFIG", path)
-    monkeypatch.setattr("app.valuation_model.wacc._fetch_risk_free", lambda: {date.today()-timedelta(days=1): .04})
     at = date.today()
     f = await seed_model(db, "SAMPLE", at)
     terms = {"basis":"Multi-year customer contracts", "maturity_year":9}
