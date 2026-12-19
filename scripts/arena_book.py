@@ -19,6 +19,12 @@ def propose(state, report, marks, at, passive=False):
     day = f.next_session(state["last_session"])
     require(not state["pending"] and f.stamp(at) < f.stamp(f.session_times(day)["market_open_utc"]),
             "Late or duplicate instructions")
+    return size_targets(state, report, marks, at, day, passive)
+
+
+def size_targets(state, report, marks, at, day, passive=False):
+    """Shared sizing only. The caller enforces the applicable commitment window."""
+    require(not state["pending"], "Duplicate instructions")
     checks = []
     for row in report["decisions"]:
         s = row["symbol"]
@@ -82,11 +88,16 @@ def purchase(state, order, qty, cost):
 
 
 def fill(state, order, ref):
-    s, quantity = order["symbol"], order["quantity"]
     day = state["last_session"]
     require(order["activation_session"] == day and
             f.stamp(order["committed_at"]) < f.stamp(f.session_times(day)["market_open_utc"]),
             "Unmatched fill date")
+    settle(state, order, ref)
+
+
+def settle(state, order, ref, *, print_at=None):
+    """Post the same costs for both execution policies, after the time checks."""
+    s, quantity = order["symbol"], order["quantity"]
     buying = order["action"] == "buy"
     price = round(ref * (1 + (1 if buying else -1)*RULES["slippage_bps"]/10000), 8)
     p = state["positions"].get(s)
@@ -95,7 +106,8 @@ def fill(state, order, ref):
         while qty and f.fill_cash(qty, price, f.fee(qty, RULES), True) > state["cash"]:
             qty -= 1
         if qty < quantity:
-            f.event(state, "unfilled", symbol=s, quantity=quantity - qty, reason="Available cash at open")
+            f.event(state, "unfilled", symbol=s, quantity=quantity - qty,
+                    reason="Available cash" if print_at else "Available cash at open")
         if not qty:
             return
         fee = f.fee(qty, RULES)
@@ -119,6 +131,8 @@ def fill(state, order, ref):
     state["slippage"] = money(state["slippage"] + qty*abs(ref-price))
     f.event(state, order["action"] + "_fill", symbol=s, quantity=qty, price=price, reference=ref,
               fee=fee, cash_change=change, net_pnl=pnl, committed_at=order["committed_at"])
+    if print_at:
+        state["events"][-1].update(method="intraday", print_at=print_at, source="Yahoo regularMarketPrice")
 
 
 def audit(state):

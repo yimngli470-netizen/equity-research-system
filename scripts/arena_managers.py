@@ -9,7 +9,7 @@ import arena_runtime as f
 
 MODELS = {"astra": f.model.INDEPENDENT_MODEL, "opus": "claude-opus-5"}
 
-MANDATE = """You are the sole manager of a long-only simulated US equity portfolio. Aim to
+RESEARCH = """You are the sole manager of a long-only simulated US equity portfolio. Aim to
 outperform buy-and-hold SPY over 3–5 years with disciplined risk. Use web research now.
 Independently discover any US exchange-listed common or ordinary stocks, REIT shares
 or listed ADRs. No watchlist or sector restriction. No ETFs, preferred shares, funds,
@@ -22,9 +22,13 @@ conditions. Research alternatives independently. Investigate recent filings, fin
 valuation, catalysts and contrary evidence. Use public sources available by this review,
 verify listing, material facts and current prices. Distinguish facts from estimates.
 A careful decision to hold, keep cash or make no changes is welcome. Never invent data.
-The market reference is the completed session close. You can use later public news
-available now. You cannot see the next opening price. Cite sources you actually used.
+"""
 
+AT_CLOSE = """The market reference is the completed session close. You can use later public news
+available now. You cannot see the next opening price. Cite sources you actually used.
+"""
+
+OUTPUT = """
 Return only one JSON object conforming to output_schema. Include a concise portfolio
 summary, public source URLs and decisions. Provide a decision for EVERY holding plus
 desired new buys, ordered by priority. For each give a thesis and concrete invalidation
@@ -33,10 +37,24 @@ the exact shares. For an exit use sell and 0. For a new position, addition or tr
 target and a positive target_pct in percentage points (e.g. 8 means 8%). Maximum 15%
 per target, up to 12 holdings, no more than 100% including unchanged positions.
 Remaining capital stays in cash. No holdings and no buys means decisions [].
-The simulator sizes whole shares from verified closes, executes sales before purchases
+"""
+
+MANDATE = RESEARCH + AT_CLOSE + OUTPUT + """The simulator sizes whole shares from verified closes, executes sales before purchases
 at the next regular open with costs and clips buys to available cash. Your mandate is
 long-term. Daily review does not require a trade. Prefer roughly 5–12 positions once
 invested. No prose outside the JSON object."""
+
+INTRADAY_MARKET = """This review takes place during the regular US session. Holdings' last_close
+fields contain current regular-session marks at the supplied quote times. Do not use
+future data. Cite sources you actually used. You can hold or change your portfolio
+independently at each review.
+"""
+
+INTRADAY_MANDATE = RESEARCH + INTRADAY_MARKET + OUTPUT + """The simulator sizes whole
+shares using fresh prices after your answer. It records the instructions before
+observing new regular-session prices for paper fills. Sales precede buys, subject
+to costs and cash. Stale orders expire. Twice-daily reviews do not require trading.
+Prefer roughly 5–12 positions once invested. No prose outside the JSON object."""
 
 TEXT = {"type": "string"}
 
@@ -45,7 +63,7 @@ def shape(**fields):
     return dict(type="object", properties=fields, required=list(fields), additionalProperties=False)
 
 
-def question(name, day, market, state, cfg, previous):
+def question(name, day, market, state, cfg, previous, *, slot=None):
     # No scan, shared watchlist, private research, peer positions or control calls enter this request.
     decision = shape(symbol=TEXT, action=dict(type="string", enum=["target", "hold", "sell"]),
                      target_pct={"type": ["number", "null"]}, thesis=TEXT, invalidation=TEXT)
@@ -55,6 +73,10 @@ def question(name, day, market, state, cfg, previous):
                      equity=f.equity(state), prior_review=previous)
     prompt = dict(assignment=MANDATE, next_open_et=day, rules=cfg, market=market,
                   portfolio=portfolio, output_schema=schema)
+    if slot:
+        day += "-" + slot
+        del prompt["next_open_et"]
+        prompt["assignment"] = INTRADAY_MANDATE
     return dict(kind="independent-web-v1", run_id=str(uuid5(NAMESPACE_URL, f"paper-arena/013/{day}/{name}")),
                 author=name, model=MODELS[name], effort=f.model.EFFORT, schema=schema, prompt=prompt)
 

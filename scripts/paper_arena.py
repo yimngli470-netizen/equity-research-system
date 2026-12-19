@@ -1,4 +1,4 @@
-"""Paper Arena 013. One after-close review per manager, prospective simulation only."""
+"""Paper Arena 013. Independent reviews, prospective simulation only."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, timedelta
@@ -9,6 +9,7 @@ from pathlib import Path
 import arena_average as average
 import arena_book as book
 import arena_market as market
+import arena_intraday as intraday
 from arena_market import f, require, PASSIVE
 from arena_managers import MODELS, decode, offer, question, receipt
 
@@ -54,17 +55,30 @@ def registration(first):
     paths = [Path(__file__)]
     paths.extend(Path(__file__).with_name(name+".py") for name in
                  ("arena_managers", "arena_market", "arena_book", "arena_astra", "arena_average",
-                  "arena_runtime", "arena_receipts", "arena_opus"))
+                  "arena_runtime", "arena_receipts", "arena_opus", "arena_intraday", "arena_quotes"))
     return dict(study="arena-013", first=first, models=MODELS, rules=book.RULES, passive=PASSIVE,
                 scope="managers", source={p.name: f.checksum(p) for p in paths},
                 universe="Open US exchange-listed equities", horizon="3–5 years",
                 outcome="Change in marked equity after costs versus SPY and QQQ from the same start")
 
 
+def at_open_policy(policy):
+    # Frozen identities at the final next-open review. Current code is pinned
+    # separately by the prospective intraday receipt.
+    sources = dict(policy["source"])
+    del sources["arena_intraday.py"], sources["arena_quotes.py"]
+    sources.update({
+        "paper_arena.py": "eb7a669c32cb13348a8af307586f2db2edcda9ccef7458d19af234f66ab8fb15",
+        "arena_book.py": "4dc5a55da44d20cc3269255e03fdef7b651e164de5393c02732a9817826e8481",
+        "arena_managers.py": "50c81f387ac76c3acf6681d430d3223ede2dc1e623fbb22e0bef84c7e620be75",
+    })
+    return dict(policy, source=sources)
+
+
 def previous_policy(policy):
     # Exact versions in the signed-off combined manager protocol. Keep the original
     # evidence verifiable even though new reviews use independent files and clocks.
-    sources = dict(policy["source"])
+    sources = at_open_policy(policy)["source"]
     sources["paper_arena.py"] = "6b60451945c805257587c1905dbb8a08c10c88c7afe128e469d6b146ff137ed5"
     sources["arena_market.py"] = "6e34a5f9867028206e7e7e6a3fad4c14db6986b1c7632db6ab6337e7b006ee3d"
     return dict(policy, source=sources)
@@ -381,11 +395,13 @@ def branch_history(name, spec, origin, initial, prior, old_days, last):
             summary["review"] = "assumed"
     if any((folder/"attempts").glob("*")):
         summary["blocked"] = "Unsealed attempt. Preserve for inspection."
-    gaps = sorted((folder/"gaps").glob("*/gap.json"))
+    gaps = sorted((folder/"gaps").glob("*/gap.json"), key=lambda p: f.read(p)["at"])
     if gaps:
         gap = f.read(gaps[-1])
         if not last or gap["session"] > last:
             summary["gap"] = gap["session"]
+            if "slot" in gap:
+                summary["gap_slot"] = gap["slot"]
     return summary, states, memory
 
 
@@ -399,8 +415,13 @@ def publish_branches(parent, origin, old_days, summaries):
     return projection
 
 
-def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager):
-    require(link["previous"] == parent and link["protocol"] == registration(reg["first"])
+def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager, expected_head=None):
+    protocol = registration(reg["first"])
+    switching = command == "intraday"
+    active = (ROOT/"intraday.json").exists()
+    require(not (switching and active), "Intraday trading already active")
+    allowed = (protocol, at_open_policy(protocol)) if switching or active else (protocol,)
+    require(link["previous"] == parent and link["protocol"] in allowed
             and link["after"] == (old_days[-1] if old_days else None), "Changed portfolio protocol or parent")
     origin = f.digest(link)
     last = f.read(ROOT/"days"/old_days[-1]/"result.json")["session"] if old_days else None
@@ -408,11 +429,17 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
     prev = ROOT/"dashboard.json"
     published = f.read(prev).get("portfolios", {}) if prev.exists() else {}
 
+    note = intraday.registration(ROOT, protocol, origin) if active else None
+    require(active or not any("slots" in v for v in published.values()), "Missing intraday receipt")
+
     def verify(name):
         try:
             row, account, history = branch_history(name, reg, origin, initial[name], prior.get(name), old_days, last)
             prior_days = published.get(name, {}).get("days", [])
             require(row["days"][:len(prior_days)] == prior_days, "Previously published decision missing")
+            if note:
+                intraday.replay(ROOT/"portfolios"/name, name, row, account, history, note,
+                                published.get(name, {}))
             summary[name], states[name], memory[name] = row, account, history
         except Exception as exc:
             # Preserve the last published commitment. The affected book is withheld.
@@ -421,14 +448,22 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
 
     for k in MODELS:
         verify(k)
+    if switching:
+        note = intraday.activate(ROOT, protocol, origin, summary, expected_head)
+        for k in MODELS:
+            verify(k)
     if command == "tick":
         with ThreadPoolExecutor(max_workers=len(MODELS)) as pool:
             tasks = {}
             for k, row in summary.items():
                 if row.get("blocked") or (manager and manager != k):
                     continue
-                tasks[pool.submit(tick, reg, row["head"], states[k], memory[k],
-                                  row["last_review"], folder=ROOT/"portfolios"/k)] = k
+                folder = ROOT/"portfolios"/k
+                if note:
+                    task = pool.submit(intraday.tick, folder, k, row, states[k][k], memory[k].get(k), note, offer)
+                else:
+                    task = pool.submit(tick, reg, row["head"], states[k], memory[k], row["last_review"], folder=folder)
+                tasks[task] = k
             for task in as_completed(tasks):
                 name = tasks[task]
                 try:
@@ -450,15 +485,18 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
         try:
             import arena_indexes
             days = sorted(set(old_days).union(*(r["days"] for r in summary.values() if not r.get("unavailable"))))
-            comparisons = arena_indexes.update(ROOT, head, days, through, fetch=command in ("tick", "indexes"))
+            closing = not note or intraday.slot_at(f.now()) == (through, intraday.CLOSE)
+            comparisons = arena_indexes.update(ROOT, head, days, through,
+                                               fetch=command == "indexes" or (command == "tick" and closing))
         except Exception as exc:
             comparisons = {"unavailable": str(exc)[:180]}
-    result = {"register":"registered", "isolate":"isolated"}.get(command, "verified")
+    result = {"register":"registered", "isolate":"isolated", "intraday":"activated"}.get(command, "verified")
     if command == "tick":
         result = "recorded" if "recorded" in status.values() else next(iter(status.values()), "blocked")
     if any(r.get("gap") or r.get("blocked") or r.get("error") for r in summary.values()):
         result = "partial"
     return dict(status=result, head=head, first_close=reg["first"], through=through,
+                intraday=note["policy"] if note else None,
                 next_open=f.next_session(through) if through else None, missed=projection["missed"],
                 accounts={k:dict(equity=f.equity(v[k]), pending=len(v[k]["pending"]))
                           for k,v in states.items() if not summary[k].get("unavailable")},
@@ -472,7 +510,10 @@ def run(command, expected_head=None, manager=None):
     session = review_session(f.now())
     if command == "preview":
         return dict(status="preview", registered=manifest.exists(), models=MODELS,
-                    eligible_close=session, rules=book.RULES, benchmarks=PASSIVE)
+                    intraday=intraday.POLICY if (ROOT/"intraday.json").exists() else None,
+                    window=intraday.slot_at(f.now()) if (ROOT/"intraday.json").exists() else None,
+                    eligible_close=None if (ROOT/"intraday.json").exists() else session,
+                    rules=book.RULES, benchmarks=PASSIVE)
     link = ROOT/"portfolios.json"
     if command == "register":
         require(not link.exists() and not (ROOT/"portfolios").exists() and not manifest.exists() and not (ROOT/"days").exists()
@@ -481,8 +522,9 @@ def run(command, expected_head=None, manager=None):
         first = session or f.next_session((local-timedelta(days=1)).isoformat())
         f.write_once(manifest, registration(first))
     reg = f.read(manifest)
+    require(link.exists() or command != "intraday", "Individual portfolios required")
     if link.exists():
-        require(command in ("verify", "indexes", "tick"), "Individual portfolios are already active")
+        require(command in ("verify", "indexes", "tick", "intraday"), "Individual portfolios are already active")
     elif (ROOT/"portfolios").exists() or (command == "tick" and manager):
         raise ValueError("Missing individual portfolio protocol")
     if command in ("repair-opus", "repair-both", "assume-dec17"):
@@ -495,7 +537,7 @@ def run(command, expected_head=None, manager=None):
         f.model.publish(link, dict(protocol=registration(reg["first"]), previous=head,
                                    after=days[-1] if days else None, at=f.now()))
     if link.exists():
-        return run_portfolios(command, reg, head, states, memory, days, f.model.load(link), manager)
+        return run_portfolios(command, reg, head, states, memory, days, f.model.load(link), manager, expected_head)
     status = "verified"
     if command == "separate":
         require(days and set(states) == set(MODELS) | set(PASSIVE) and not (ROOT/"independent.json").exists(),
@@ -545,13 +587,13 @@ def run(command, expected_head=None, manager=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["preview", "register", "verify", "tick", "repair-opus", "repair-both",
-                                            "assume-dec17", "separate", "isolate", "indexes"])
+                                            "assume-dec17", "separate", "isolate", "indexes", "intraday"])
     parser.add_argument("--manager", choices=tuple(MODELS), help="Only tick the specified manager")
     parser.add_argument("--expected-head", help="Required for a one-time protocol change")
     args = parser.parse_args()
     command = args.command
-    if bool(args.expected_head) != (command in ("assume-dec17", "separate", "isolate")):
-        parser.error("--expected-head is required only for isolate, separate or assume-dec17")
+    if bool(args.expected_head) != (command in ("assume-dec17", "separate", "isolate", "intraday")):
+        parser.error("--expected-head is required only for intraday, isolate, separate or assume-dec17")
     if args.manager and command != "tick":
         parser.error("--manager is for tick only")
     if command == "preview":

@@ -179,6 +179,16 @@ def portfolios(folder, reg, verified, records):
     rows = verified["portfolios"]
     check(set(rows) == set(MANAGERS) and verified["head"] ==
           digest(dict(previous=origin, heads={k:v["head"] for k,v in rows.items()})))
+    live = None
+    if any("slots" in row for row in rows.values()):
+        receipt = read(folder/"intraday.json")
+        live = receipt["record"]
+        check(receipt["digest"] == digest(live, ascii_only=True)
+              and live["previous"] == digest(dict(previous=origin, heads=live["heads"]))
+              and set(live["heads"]) == set(MANAGERS)
+              and all(live["protocol"][k] == reg[k] for k in ("first","study","models","rules"))
+              and live["policy"]["reviews_et"] == ["1030", "1430"])
+        verified["intraday"] = dict(live["policy"], first=live["first"])
     updates, status = {}, {}
     for name in MANAGERS:
         row = rows[name]
@@ -202,18 +212,45 @@ def portfolios(folder, reg, verified, records):
                 check(account["last_session"] == last and (not previous or
                       account["history"][:len(previous["history"])] == previous["history"]))
                 extra.append(entry)
+            last_slot = None
+            if live:
+                check(head == live["heads"][name] and account and row["slots"] == sorted(set(row["slots"])))
+                head = digest(dict(previous=head, intraday=digest(live), manager=name))
+                for key in row["slots"]:
+                    directory = path/"sessions"/key
+                    seal = read(directory/"seal.json")
+                    check(seal["previous"] == head)
+                    entry = sealed(directory, seal)
+                    head = digest(seal)
+                    slot, session = entry["slot"], entry["session"]
+                    check(key == session+"-"+slot and session >= live["first"]
+                          and slot in ("1030","1430","close") and set(entry["accounts"]) == {name})
+                    previous, account = account, entry["accounts"][name]
+                    check(account["last_session"] == session and not account["pending"]
+                          and account["events"][:len(previous["events"])] == previous["events"])
+                    if slot == "close":
+                        check(not entry["managers"] and account["history"][:-1] == previous["history"]
+                              and account["history"][-1]["session"] == session)
+                    else:
+                        check(set(entry["managers"]) == {name} and account["history"] == previous["history"]
+                              and account["history"][-1]["session"] < session)
+                        last, last_slot = session, slot
+                        extra.append(dict(entry, day=session))
+                check(last_slot == row.get("last_slot"))
             check(head == row["head"] and last == row["last_review"]
-                  and row["through"] == (account["last_session"] if account else None))
+                  and row["through"] == (account["history"][-1]["session"] if account else None))
             if account:
                 states[name] = account
             for entry in extra:
                 day = entry["day"]
-                review = updates.setdefault(day,dict(day=day, session=entry["session"],
-                                                    eligible=entry["eligible"], managers={}))
+                key = day + "-" + entry.get("slot", "")
+                review = updates.setdefault(key, dict(day=day, session=entry["session"], slot=entry.get("slot"),
+                                                      eligible=entry["eligible"], managers={}))
                 check(review["session"] == entry["session"])
                 review["managers"].update(entry["managers"])
             status[name] = dict(head=head, through=row["through"], last_review=last, missed=row["missed"],
-                                gap=row.get("gap"), blocked=bool(row.get("blocked")), in_progress=active)
+                                gap=row.get("gap"), blocked=bool(row.get("blocked")), in_progress=active,
+                                missed_slots=row.get("missed_slots", []), last_slot=last_slot)
         except ERRORS:
             states.pop(name, None)
             status[name] = dict(unavailable=True, blocked=True, in_progress=active, missed=[])
@@ -239,6 +276,8 @@ def snapshot(root):
     info = dict(first=reg["first"], models=reg["models"], verified=verified["verified"],
                 missed=verified["missed"], rules=reg["rules"], head=verified["head"], portfolios=progress,
                 in_progress=any((folder/"attempts").glob("*")) or any(p["in_progress"] for p in progress.values()))
+    if "intraday" in verified:
+        info["intraday"] = verified["intraday"]
     if not records:
         return dict(phase="waiting", **info)
     end = records[-1]
@@ -252,9 +291,19 @@ def snapshot(root):
         try:
             timeline = [r["session"] for r in account["history"]]
             check(timeline == sorted(set(timeline)) and timeline[0] >= reg["first"])
-            metrics = measure(account, timeline)
+            provisional = account["last_session"] > timeline[-1]
+            metrics = measure(account, timeline, historical=provisional)
             check(metrics["start"] == initial)
-            managers[k] = dict(manager_view(account), latest=metrics)
+            manager = dict(manager_view(account), latest=metrics)
+            if provisional:
+                check(progress[k]["last_slot"] and progress[k]["last_review"] == account["last_session"])
+                value = round(account["cash"] + sum(p["quantity"] * p["last_close"]
+                                                    for p in account["positions"].values()), 2)
+                check(isfinite(value) and value > 0)
+                fills = sum(e["kind"] in ("buy_fill", "sell_fill") for e in account["events"])
+                manager["current"] = dict(equity=value, cash=account["cash"], fills=fills,
+                                          holdings=sorted(account["positions"]), returns=value/initial-1)
+            managers[k] = manager
             available[k] = account
         except ERRORS:
             if not progress:
@@ -262,7 +311,7 @@ def snapshot(root):
             progress[k].update(unavailable=True)
     check(available)
     first = max(v["history"][0]["session"] for v in available.values())
-    last = min(v["last_session"] for v in available.values())
+    last = min(v["history"][-1]["session"] for v in available.values())
     dates = [r["session"] for r in next(iter(available.values()))["history"] if first <= r["session"] <= last]
     check(dates)
     if not progress:
@@ -298,7 +347,7 @@ def snapshot(root):
                 comparison.update(peers)
     except (ImportError, *ERRORS):
         comparison = {}
-    reviews = [dict(day=r["day"], session=r["session"], launch_correction=r.get("launch_correction"),
+    reviews = [dict(day=r["day"], session=r["session"], slot=r.get("slot"), launch_correction=r.get("launch_correction"),
                     average_execution=r.get("average_execution"), managers={
         k: {field: v[field] for field in ("status", "at", "report", "searches", "orders", "checks")}
         for k, v in r["managers"].items()}) for r in records]

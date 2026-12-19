@@ -238,3 +238,64 @@ class ArenaView(unittest.TestCase):
         self.assertTrue(v["portfolios"]["astra"]["unavailable"])
         self.assertNotIn("astra",v["books"])
         self.assertEqual(v["books"]["opus"]["equity"],90000)
+
+    def test_intraday_reviews_are_independent_and_rank_only_closed_equity(self):
+        self.reg["scope"] = "managers"
+        self.head = arena.digest(self.reg)
+        self.publish(2,arena.MANAGERS)
+        link = dict(after=self.days[2], previous=self.head, protocol=self.reg)
+        def receipt(file, record):
+            store(self.folder/file, dict(record=record, digest=arena.digest(record, ascii_only=True)))
+        receipt("portfolios.json", link)
+        origin = arena.digest(link)
+        old = {k:arena.digest(dict(previous=origin,manager=k)) for k in arena.MANAGERS}
+        note = dict(heads=old, previous=arena.digest(dict(previous=origin,heads=old)), first=self.days[2],
+                    policy=dict(reviews_et=["1030","1430"]), protocol=self.reg)
+        receipt("intraday.json",note)
+        rows = {k:dict(head=arena.digest(dict(previous=v,intraday=arena.digest(note),manager=k)),
+                       through=self.days[1], last_review=self.days[1], days=[], slots=[], missed=[])
+                for k,v in old.items()}
+
+        def view():
+            head = arena.digest(dict(previous=origin,heads={k:v["head"] for k,v in rows.items()}))
+            store(self.folder/"dashboard.json",dict(head=head,verified="today",days=self.recorded,
+                                                   missed=[],parent=self.head,portfolios=rows))
+            return arena.view()
+
+        def record(name, slot):
+            session = self.days[2]
+            key = session+"-"+slot
+            path = self.folder/"portfolios"/name/"sessions"/key
+            state = account(self.days[:2],[100000,105000])
+            state.update(last_session=session,cash=108000)
+            r = rows[name]
+            managers = {}
+            if slot == "close":
+                state = account(self.days[:3],[100000,105000,106000])
+                r["through"] = session
+            else:
+                managers[name] = dict(self.at,status="accepted")
+                r.update(last_review=session,last_slot=slot)
+            r["head"] = seal(path,r["head"],dict(session=session, slot=slot, eligible=5500,
+                                                  accounts={name:state},managers=managers))
+            r["slots"].append(key)
+            return path
+
+        record("astra","1030")
+        record("opus","1030")
+        afternoon = record("astra","1430")
+        v = view()
+        self.assertEqual([r["slot"] for r in v["reviews"][-2:]],["1030","1430"])
+        self.assertEqual(v["reviews"][-1]["managers"]["opus"]["status"],"no_review")
+        self.assertEqual(v["managers"]["astra"]["current"]["equity"],108000)
+        self.assertEqual(v["books"]["astra"]["equity"],105000)
+        self.assertNotIn("private",json.dumps(v))
+        record("astra","close")
+        self.assertEqual(view()["dates"][-1],self.days[1])
+        record("opus","close")
+        v = view()
+        self.assertEqual(v["dates"][-1],self.days[2])
+        self.assertEqual(v["books"]["astra"]["equity"],106000)
+        self.assertNotIn("current",v["managers"]["astra"])
+        store(afternoon/"result.json",{})
+        self.assertEqual(set(view()["managers"]),{"opus"})

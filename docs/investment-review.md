@@ -857,17 +857,17 @@ target was withheld using the patch in `docs/valuation-notice-optional-pages.pat
 independent, long-only paper managers. The starting reference is the December 15,
 2026 close. Each has $100,000 in simulated cash and a three-to-five-year objective
 of beating SPY. The managers can research listed US equities beyond the covered
-companies. A daily review can leave the entire book unchanged.
+companies. Either review can leave the entire book unchanged.
 
 | Decision | How the Arena handles it |
 | --- | --- |
 | Research | Astra and Opus receive the same mandate and reference session. Each sees only its own account, original holding theses, recent activity and previous report. They use separate subscription sessions with public web research. Neither receives house signals, a shortlist or the other manager's work. |
 | Eligibility | Check new tickers against the [Nasdaq Trader directory](https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs) and a regular US equity bar in USD. Common stocks, REITs and exchange-listed ADRs can qualify. Unsupported listings and unverified prices are recorded without an order. |
 | Allocation | Up to 12 positions. New targets are capped at 15% each. Hold preserves shares even when a market move has raised a weight. A target can add or trim. A zero-weight sale exits. No short sales, leverage or derivatives. |
-| Fill | Size whole shares from the prior close. Apply the next regular opening price with 5 bp of adverse slippage per side and $0.005 per share, minimum $1 per fill. Process sales first, then buys in priority order subject to available cash. |
-| Accounting | Mark after the next close using public Yahoo Finance daily bars. Apply splits, credit dividends on the ex-date and leave cash uninvested. Exact fills, fees, rejections, evidence links and thesis changes are available in the journal and activity history. |
+| Fill | Size whole shares using fresh regular-session prices after research. Save orders, observe new prices and apply 5 bp of adverse slippage per side and $0.005 per share, minimum $1 per fill. Price sales first, then buys in priority order subject to available cash. |
+| Accounting | Value each portfolio after the close using public Yahoo Finance daily bars. Apply splits, credit dividends on the ex-date and leave cash uninvested. Exact fills, fees, rejections, evidence links and thesis changes are available in the journal and activity history. |
 
-The Arena buys SPY and QQQ once under the same cash and fill conventions.
+The Arena bought SPY and QQQ once at launch under the original opening rules.
 The existing 010 SPY control has a different exposure limit. The comparison
 rebases the verified 010, 011 and 012 accounts to the first Arena close,
 retaining positions and excluding gains and losses before that close. The
@@ -879,19 +879,25 @@ average exposure, turnover and fill count. Compare house entries (012) with both
 independent managers to evaluate the realized entry strategy. The house's
 long-horizon valuation and forecast accuracy remain in their own panels. Universe,
 time horizon, review time and risk limits differ, so these results cannot isolate
-model skill. The latest view always shows the managers' own closing dates.
+model skill. During the session the cards show estimates at each manager's review.
+Only completed closes enter the ranking. The journal lists both reviews in Eastern time.
 Select **Compare strategies** to see the verified common window.
 
 ### Running 013 on this Mac
 
-The local weekday task runs at 17:30 Pacific after the US close. Keep the Mac
+The local weekday task starts research at 10:30 and 14:30 Eastern (07:30 and
+11:30 Pacific). The evening run at 17:30 Pacific records closing values without
+calling either analyst. On early closes only the morning review is eligible.
+The runner uses the New York trading calendar. Each review has a 15-minute
+start window. Orders must finish within 45 minutes of the scheduled time and
+before the regular close. Keep the Mac
 awake with Codex and the Claude CLI available. Astra uses the ChatGPT login.
 Opus runs in a temporary home using the configured Claude subscription token
 from the environment or the project's local `.env`. Both check login type.
 Docker serves the dashboard. Reviews and verification run directly on the Mac
 using the Arena's own exchange calendar, accounting and subscription workers.
 No other strategy, database, web server or adjacent repository is required.
-The runner skips closures and enforces the next opening deadline. Maintain the [exchange calendar](https://www.nyse.com/trade/hours-calendars)
+The runner skips holidays. Maintain the [exchange calendar](https://www.nyse.com/trade/hours-calendars)
 before 2029. The runner has no brokerage connection or paid API fallback.
 
 ```sh
@@ -927,21 +933,38 @@ Each manager verifies listings, holding marks, fills, model receipts and balance
 under `portfolios/astra/` or `portfolios/opus/`. Each publishes as soon as its
 review is verified. A market data gap leaves that manager at its previous mark.
 A damaged receipt or an interrupted attempt pauses only its owner. The cards show
-individual closing dates. The comparison uses the latest shared close.
+each manager’s latest verified balances. The comparison uses the latest shared close.
 
 A price gap before research can be retried in the same review window with
 `tick --manager astra` or `tick --manager opus`. A sealed review, including an
 analyst failure, cannot be commissioned again. On the next successful review
 the book accounts for any intervening opens and closes without inventing decisions.
 
-The simulator sizes whole shares from a verified closing price. A live quote seen
-during research cannot cause an immediate fill. When an existing holding has no
-order and its daily open is inconsistent, the runner discards that open. If the
-daily close is missing, it can use the regular session print only when it is
-within the day's range, timestamped within ten minutes of the closing bell,
-and matches the bar's high, low and volume metadata. An actual fill still
-requires a valid opening bar. A revision to a previously booked stock close
-outside the original tolerance requires review.
+The December 18 continuation used `intraday --expected-head <verified-head>` to
+link both closed books and the new rules to the last verified portfolio head.
+It applies from December 21. All earlier receipts retain their original prices
+and timing. Outstanding next-open orders still require a valid opening bar. They are
+processed once when the first session observation is recorded. No new instruction carries overnight.
+
+Each manager receives its own positions and current price timestamps. The
+`last_close` field in an intraday prompt holds that review's regular-session
+mark. The simulator independently refreshes prices for sizing after research,
+commits whole-share orders and waits for a later Yahoo Finance
+`regularMarketTime` and `regularMarketPrice`. It checks the stock, currency,
+date, regular session, day range and volume. Prices must be at most 60 seconds old.
+[Feed timing varies](https://help.yahoo.com/kb/SLN2321.html). A last sale is
+a simulation input and cannot guarantee an executable bid or offer. Missing,
+delayed or stale observations cannot fill an order. Retries are bounded and
+orders expire within 90 seconds. A missing holding mark before research pauses
+only its owner. A missing percentage sizing input prevents a target order.
+
+Opening actions are applied once per session, checked again at the close and
+kept in `portfolios/<manager>/sessions/<date>-1030`, `-1430` and `-close`.
+The close is a separate valuation. Inconsistent opens are discarded for
+mark-only holdings. A missing daily close requires a corroborated regular
+print within ten minutes of the bell. Catch-up runs may record missing
+closing balances and previously committed opening orders. A missed research
+window stays missed. Never replay a model call to choose a better outcome.
 
 Astra and Opus publish first. Each index then uses its own quote receipts
 under `indexes/`. A revision to an already held index within 0.10% keeps the
