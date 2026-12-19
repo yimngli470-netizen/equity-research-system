@@ -15,6 +15,7 @@ from app.api.pipeline import router as pipeline_router
 from app.api.portfolio import router as portfolio_router
 from app.api.track_record import router as track_record_router
 from app.api.reading import router as reading_router
+from app.timing.api import router as timing_router
 from app.house_review.api import router as house_comparison_router
 from app.api.scoring import router as scoring_router
 from app.api.stocks import router as stocks_router
@@ -76,6 +77,7 @@ app.include_router(decision_router)
 app.include_router(notes_router)
 app.include_router(track_record_router)
 app.include_router(reading_router)
+app.include_router(timing_router)
 app.include_router(house_comparison_router)
 app.include_router(universe_router)
 app.include_router(kill_signals_router)

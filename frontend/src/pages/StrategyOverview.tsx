@@ -1,3 +1,4 @@
+import Timing from './Timing';
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { ArenaData } from './Arena';
@@ -5,13 +6,11 @@ import { useLive } from './ledger';
 import './reading.css';
 import './strategies.css';
 
-const strategies = ['010','011','house','both','014','015','rules','random','spy'] as const;
+const strategies = ['010','011','014','015','rules','random','spy'] as const;
 type Code = typeof strategies[number];
 const labels: Record<Code, [string,string,string]> = {
   '010':['010','Astra','Technical signals with the SPY trend filter.'],
   '011':['011','Astra + YouTube','Same technical rules as 010, with reviewed lessons.'],
-  house:['012','House entries','Eligible house buys only, with the same mechanical exits.'],
-  both:['012','House + Astra','A house buy also needs a buy from 010. Explicit 010 sells apply.'],
   '014':['014','Astra · no SPY veto','SPY is visible. A weak trend cannot veto an entry.'],
   '015':['015','Astra + YouTube · no veto','Same rules as 014, with reviewed lessons.'],
   rules:['Control','Rules only','Fixed trend and momentum rules, without an analyst.'],
@@ -28,20 +27,15 @@ type Row = {
   curve:[string,number][];
 };
 type Pair = {left:Code;right:Code;start:string;end:string;intervals:number;left_return:Metric;right_return:Metric;difference:Metric;exposure_delta:Metric;left_fills:number;right_fills:number};
-type Coverage = {day:string; buys:number; qualified:number; total:number; missing:number};
 type Choice = {action:string;thesis:string};
 type Board = {
   through:string;latest:string;verified:string;rows:Partial<Record<Code,Row>>;unavailable:string[];
-  pairs:Pair[];coverage:Coverage[];
+  pairs:Pair[];
   market?:{spy:number;sma200:number;spy_veto:boolean;identical:boolean;paired:boolean;
     differences:{symbol:string;'014':Choice;'015':Choice}[]};
   controls?:{n:number;median:number|null;ahead:number;tied:number};
   match:Partial<Record<Code,{reviews:number;shared:number;different:number}>>;
 };
-type EntryData = {verified?:string;last?:string; preview?:{cutoff:string;qualified:number;total:number;eligible:number;
-  groups:Record<string,string[]>;queue?:{waiting:string[]; repairs:Record<string,string>; assigned:string[];day:string}}};
-const reasons:Record<string,string> = {buy:'Buy',pass:'Qualified pass',methods:'Methods disagree',funding:'Funding gap',
-  compensation:'Missing compensation',failed:'Failed',pending:'Pending',uncovered:'Uncovered',specialist:'Specialist needed',other:'Other gaps'};
 const cash = (v?:Metric) => v==null?'—':v.toLocaleString('en-US',{style:'currency',currency:'USD'});
 const pct = (v?:Metric,unit='%') => v==null?'—':(v*100).toFixed(2)+unit;
 const signed = (v:Metric) => v==null?'—':(v>0?'+':'')+pct(v);
@@ -50,13 +44,7 @@ const date = (v:string) => new Date(v+'T12:00:00').toLocaleDateString('en-US',{m
 const tone = (x:Metric) => !x?'':x>0?'perf-green':'perf-red';
 
 function stage(code:Code,row:Row,b:Board) {
-  const count = b.coverage.at(-1);
   if (row.pending.length) return row.pending.map(x=>x.action[0].toUpperCase()+x.action.slice(1)+' '+x.quantity+' '+x.symbol).join(', ')+' · pending';
-  if (code==='house'||code==='both') {
-    if (!count?.qualified) return 'No usable reports';
-    if (!count.buys) return 'No buy · '+count.qualified+'/'+count.total+' usable';
-    return code==='both'?'No joint order':'No new order';
-  }
   if (row.status==='control') return row.held.length ? row.held.join(', ') : 'In cash';
   if (row.status==='no_candidates') return (code==='010'||code==='011') && b.market?.spy_veto ? 'SPY filter blocked' : 'No candidates';
   if (row.status==='accepted') return row.held.length ? 'Holding · '+row.held.join(', ') : 'Analyst waited';
@@ -132,7 +120,7 @@ function Matchup({board:b}:{board:Board}) {
   const pair = b.pairs.find(x=>key(x)===selection)||b.pairs[0];
   if (!pair) return <div className="sb-card">No verified pairs available.</div>;
   const {left,right} = pair;
-  const pairName = (v:Code) => v==='house'?'012 house':v==='both'?'012 joint':v==='spy'?'SPY':v;
+  const pairName = (v:Code) => v==='spy'?'SPY':v;
   const match = (left==='011' && right==='010')||(left==='015'&&right==='014') ? b.match[left] : null;
   const market=b.market;
   const latestDifference = left==='015' && right==='014' && market?.paired && market.identical ? market.differences[0] : null;
@@ -149,33 +137,7 @@ function Matchup({board:b}:{board:Board}) {
     {match && <p>{match.reviews} identical-input {match.reviews===1?'review':'reviews'} · {match.different} of {match.shared} shared decisions differed.</p>}
     {latestDifference && <details><summary>{latestDifference.symbol} · 015 {latestDifference['015'].action} vs 014 {latestDifference['014'].action}</summary>
       {(['015','014'] as const).map(k=><p key={k}><b>{k}</b> {latestDifference[k].thesis}</p>)}</details>}
-    {!match && <p>{left==='house'||left==='both'?'Missing reports limit this test.':right==='random'?'This is one preselected random seed.':right==='spy'?'SPY uses the registered exposure cap.':right==='rules'?'The control uses fixed momentum and trend rules.':'The SPY filter changes when a stock can enter.'} Matching dates do not guarantee equal exposure.</p>}
-  </section>;
-}
-
-function CoverageCard({board:b}:{board:Board}) {
-  const {data,error} = useLive<EntryData>('entries');
-  const sealed = b.coverage.at(-1);
-  if (!sealed) return <section className="sb-card">012 coverage awaits verification.</section>;
-  const p = !error && data?.verified && data.last===sealed.day ? data.preview : null;
-  return <section className="sb-card">
-    <div className="sb-label"><h3>House coverage · 012</h3><Link to="/track-record#technical">Audit ↗</Link></div>
-    <p>Sealed {date(sealed.day)} · <b>{sealed.qualified} of {sealed.total} usable</b> · {sealed.buys} buys</p>
-    <div className="sb-bars" aria-hidden>{Array.from({length:sealed.total},(_,i)=><i key={i} className={i<sealed.qualified?'sb-ok':''}/>)}</div>
-    {!p?<p>Next cutoff check unavailable.</p>:<>
-      <p><b>Preview · {date(p.cutoff)} midnight ET</b> · {p.qualified}/{p.total} usable, {p.eligible} buys. Excluded names have no vote.</p>
-      {p.queue && <p>{p.queue.waiting.length} awaiting research · {Object.keys(p.queue.repairs||{}).length} need data first</p>}
-      <details><summary>What is missing?</summary>
-        {p.groups.pass?.length>0 && <p><b>Qualified, no buy · </b>{p.groups.pass.join(', ')}</p>}
-        {p.groups.buy?.length>0 && <p><b>Qualified buy · </b>{p.groups.buy.join(', ')}</p>}
-        {Object.entries(p.groups).filter(([k])=>k!=='buy'&&k!=='pass').map(([k,group])=><p key={k}><b>{reasons[k]||k} · </b>{group.join(', ')}</p>)}
-        {p.queue && <p>{p.queue.assigned.length>0 && 'Assigned '+p.queue.day+' · '+p.queue.assigned.join(', ')+'. '}
-          {p.queue.waiting.length>0 && 'Research queue · '+p.queue.waiting.join(', ')}</p>}
-        {Object.entries(p.queue?.repairs||{}).map(([t,why])=><p key={t}><b>{t} · </b>{why}</p>)}
-        <p>Usable at each review · {b.coverage.slice(-5).map(c=>date(c.day)+' '+c.qualified+'/'+c.total).join(' · ')}</p>
-        <p>The preview uses reports already recorded. Only a future sealed session can change eligibility.</p>
-      </details>
-    </>}
+    {!match && <p>{right==='random'?'This is one preselected random seed.':right==='spy'?'SPY uses the registered exposure cap.':right==='rules'?'The control uses fixed momentum and trend rules.':'The SPY filter changes when a stock can enter.'} Matching dates do not guarantee equal exposure.</p>}
   </section>;
 }
 
@@ -240,6 +202,7 @@ export default function StrategyOverview() {
   const exits=active.reduce((n,r)=>n+r.closed,0);
   const failed=active.filter(r=>r.status.includes('fail')).length;
   return <div className="scoreboard">
+    <Timing compact/>
     {error || !b || !core?<p className="rd-empty" role="status">{error || 'Verifying paper records…'}</p> : <>
       <div className="sb-top">
         <div><div className="sb-kicker">Technical strategies · Review {b.latest}</div>
@@ -261,7 +224,7 @@ export default function StrategyOverview() {
         <Link to="/track-record#technical">Review log ↗</Link>
       </div>
       <StrategyTable board={b}/>
-      <div className="sb-grid"><Matchup board={b}/><CoverageCard board={b}/></div>
+      <Matchup board={b}/>
     </>}
     <div className="sb-grid"><ArenaSummary/><FundamentalSummary/></div>
     <details className="sb-evidence"><summary>How to judge a strategy</summary>

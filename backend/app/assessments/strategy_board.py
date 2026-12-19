@@ -1,14 +1,13 @@
 """Verified forward comparisons, isolated from the paper writers and research queue."""
-from collections import Counter
 from statistics import median
 
 from app.assessments.arena import ERRORS, check, measure, read, sealed
 from app.assessments.technical_studies import ROOT, checked_snapshot, digest, matches_balance, open_market
 
 CONTROLS = {"010": "ai", "rules": "core", "random": "random", "spy": "spy"}
-PAIRS = (("011", "010"), ("house", "010"), ("both", "010"), ("both", "house"),
+PAIRS = (("011", "010"),
          ("014", "010"), ("015", "011"), ("015", "014"),
-         *((k, control) for k in ("010", "011", "house", "both", "014", "015")
+         *((k, control) for k in ("010", "011", "014", "015")
            for control in ("rules", "random", "spy")))
 FILL = {"buy_fill", "sell_fill"}
 
@@ -104,9 +103,8 @@ def study_board():
     baseline = rows["010"]["returns"]
     controls = (dict(n=len(random), median=median(random), tied=sum(v == baseline for v in random),
                      ahead=sum(v > baseline for v in random)) if baseline is not None else None)
-    coverage, match, market = [], {}, None
+    match, market = {}, None
     for name, folder, keys in [("technical-011", "methods-011", ["011"]),
-                               ("entries-012", "entries-012", ["house", "both"]),
                                ("open-014-015", "open-014-015", ["014", "015"])]:
         try:
             root = ROOT / folder
@@ -117,8 +115,7 @@ def study_board():
             check(start == snap["first"])
             dates = [r["day"] for r in snap["reviews"]]
             check(set(dates) <= set(days))
-            link = ((lambda r: r["match"]["parent"]) if is_open else
-                    (lambda r: r["parent"]) if name == "entries-012" else None)
+            link = (lambda r: r["match"]["parent"]) if is_open else None
             receipts, head = read_chain(root, dates, link)
             check(head == snap["head"])
             last_record = receipts[-1]
@@ -128,15 +125,6 @@ def study_board():
                 for r, item in zip(snap["reviews"], receipts):
                     check(r["day"] == item["review"] and r["status"] == item["status"]
                           and r["decisions"] == (item["decisions"] or []))
-            elif name == "entries-012":
-                accounts = last_record["accounts"]
-                for date, item in zip(dates, receipts):
-                    check(item["day"] == date)
-                    groups = Counter(v["group"] for v in item["cohort"].values())
-                    check(set(item["cohort"]) == set(manifest["rules"]["universe"]))
-                    coverage.append(dict(day=date, total=len(item["cohort"]), qualified=groups["kept"]+groups["skipped"],
-                                         buys=groups["kept"], missing=groups["missing"]))
-                statuses = {key: "eligible" if coverage[-1]["buys"] else "no_buy" for key in keys}
             else:
                 accounts = last_record["accounts"]
                 statuses = {key: last_record["answers"][key]["status"] for key in keys}
@@ -145,26 +133,23 @@ def study_board():
                     for k, answer in item["answers"].items():
                         check(all(r["arms"][k][field] == value for field, value in answer.items()))
             pending = {key: summarize(accounts[key], start, dates, expected, latest, statuses[key]) for key in keys}
-            if name != "entries-012":
-                paired = [r for r in snap["reviews"] if r.get("paired") and r.get("identical")]
-                left, right = ("014", "015") if is_open else ("plain", "methods")
-                shared = [p for r in paired for p in r["pairs"]]
-                match[keys[-1]] = dict(reviews=len(paired), shared=len(shared),
-                                      different=sum(p[left] != p[right] for p in shared))
-                if is_open:
-                    r = snap["reviews"][-1]
-                    market = {k:r[k] for k in ("spy", "sma200", "spy_veto", "picks", "identical", "paired")}
-                    market["differences"] = [dict(symbol=p["symbol"], **{
-                        k: next(d for d in r["arms"][k]["decisions"] if d["symbol"] == p["symbol"]) for k in keys
-                    }) for p in r["pairs"] if p["014"] != p["015"]] if r["paired"] else []
+            paired = [r for r in snap["reviews"] if r.get("paired") and r.get("identical")]
+            left, right = ("014", "015") if is_open else ("plain", "methods")
+            shared = [p for r in paired for p in r["pairs"]]
+            match[keys[-1]] = dict(reviews=len(paired), shared=len(shared),
+                                  different=sum(p[left] != p[right] for p in shared))
+            if is_open:
+                r = snap["reviews"][-1]
+                market = {k:r[k] for k in ("spy", "sma200", "spy_veto", "picks", "identical", "paired")}
+                market["differences"] = [dict(symbol=p["symbol"], **{
+                    k: next(d for d in r["arms"][k]["decisions"] if d["symbol"] == p["symbol"]) for k in keys
+                }) for p in r["pairs"] if p["014"] != p["015"]] if r["paired"] else []
             states.update(accounts)
             rows.update(pending)
         except (*ERRORS, StopIteration):
             match.pop(keys[-1], None)
             if name == "open-014-015":
                 market = None
-            if name == "entries-012":
-                coverage = []
             unavailable.extend(keys)
     pairs = []
     for left, right in PAIRS:
@@ -176,4 +161,4 @@ def study_board():
             except ERRORS:
                 unavailable.append(f"{left} / {right}")
     return dict(verified=paper["verified"], latest=latest, through=paper["through"], rows=rows, market=market,
-                controls=controls, coverage=coverage, pairs=pairs, match=match, unavailable=unavailable)
+                controls=controls, pairs=pairs, match=match, unavailable=unavailable)

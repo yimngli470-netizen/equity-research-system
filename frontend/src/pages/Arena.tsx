@@ -5,13 +5,13 @@ import './arena.css';
 const managers = ['astra', 'opus'] as const;
 type Manager = typeof managers[number];
 const labels = {
-  astra: 'Astra', opus: 'Opus', house: 'House entries · 012', technical: 'Technical · 010',
-  both: 'House + Technical · 012', methods: 'Technical + YouTube · 011',
+  astra: 'Astra', opus: 'Opus', technical: 'Technical · 010',
+  methods: 'Technical + YouTube · 011',
   spy: 'SPY', qqq: 'QQQ', capped: 'Capped SPY · 010',
 };
 type Lane = keyof typeof labels;
 const colors: Record<Lane,string> = {astra:'#14887b',opus:'#cc6c32',spy:'#758598',qqq:'#9673c4',
-  technical:'#407bd3',house:'#ae557d',methods:'#9a872e',both:'#68a23c',capped:'#817061'};
+  technical:'#407bd3',methods:'#9a872e',capped:'#817061'};
 const lanes = Object.keys(labels) as Lane[];
 type Metric = number | null;
 type Book = {curve:number[]; equity:number; cash:number; net:number; fills:number; holdings:string[];
@@ -146,7 +146,7 @@ function Curves({dates,books,shown}:{dates:string[];books:Board;shown:Lane[]}) {
 
 function Scoreboard({data}:{data:Live}) {
   const [focus, setFocus]=useState<'common'|'latest'>('latest');
-  const [hidden, setHidden]=useState<Lane[]>(['methods','both','capped','qqq']);
+  const [hidden, setHidden]=useState<Lane[]>(['methods','capped','qqq']);
   const aligned=!!data.comparison.astra && !!data.comparison.opus && data.common.length>1;
   const matched=focus==='common' && aligned;
   const dates=matched?data.common:data.dates;
@@ -184,11 +184,11 @@ function Scoreboard({data}:{data:Live}) {
     {(!books.spy || !books.qqq) && <p role="status">
       {[!books.spy && 'SPY', !books.qqq && 'QQQ'].filter(Boolean).join(' and ')} comparison pending.
       Both managers update independently of benchmark prices.</p>}
-    {!aligned && <p>The house and technical comparison needs two common closes.
+    {!aligned && <p>The technical comparison needs two common closes.
       {data.through && ' The morning studies are marked through '+dayLabel(data.through)+'.'}</p>}
-    {matched && (!books.house || !books.methods || !books.both) &&
+    {matched && !books.methods &&
       <p>Some studies are waiting for matching verified balances.</p>}
-    {matched && <p>House entries and Technical use a fixed stock list and shorter holding periods.
+    {matched && <p>The technical portfolios use a fixed stock list and shorter holding periods.
       The managers can invest beyond that list. Compare exposure and drawdowns alongside returns.</p>}
   </section>;
 }

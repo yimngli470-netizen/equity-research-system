@@ -1,4 +1,4 @@
-"""Bounded refresh of the technical universe outside the four-week holdings rotation."""
+"""House-only watchlist rotation for 016 and read-only legacy 012 diagnostics."""
 import argparse
 import asyncio
 import json
@@ -19,11 +19,13 @@ from app.models.assessment import AssessmentReport, AssessmentRun
 from app.models.financial import Financial
 from app.models.portfolio import PortfolioPosition
 from app.models.price import DailyPrice
+from app.models.stock import Stock
 from app.pipeline.portfolio_review import coordinate, pair
 from app.pipeline.weekly_review import PACIFIC, require_workers, results
 from app.valuation_model.routes import route_for
 
 KIND = "outside_portfolio_technical_coverage_v1"
+WATCHLIST = "active_watchlist_016_v1"
 MANIFEST = Path(__file__).resolve().parents[2] / "config/research/paper/forward-010/manifest.json"
 SPECIAL = {"bank", "fund", "utility", "reit"}
 
@@ -181,13 +183,19 @@ async def compensation_gaps(db, due, today):
     return gaps
 
 
-async def plan(db, today, run=False, manifest=MANIFEST, *, catch_up=False):
-    rules = json.loads(manifest.read_text())["rules"]
-    if rules["id"] != "technical-010" or rules["model"] != "gpt-6.3-astra" or len(rules["universe"]) != 23:
-        raise ValueError("Unexpected coverage registration")
+async def plan(db, today, run=False, manifest=MANIFEST, *, catch_up=False, watchlist=False):
+    kind = WATCHLIST if watchlist else KIND
     if run:
-        await lock(db, KIND)
-    universe = sorted(rules["universe"])
+        await lock(db, kind)
+    if watchlist:
+        if catch_up:
+            raise ValueError("016 uses the regular monthly rotation only")
+        universe = sorted(await db.scalars(select(Stock.ticker).where(Stock.active.is_(True))))
+    else:
+        rules = json.loads(manifest.read_text())["rules"]
+        if rules["id"] != "technical-010" or rules["model"] != "gpt-6.3-astra" or len(rules["universe"]) != 23:
+            raise ValueError("Unexpected coverage registration")
+        universe = sorted(rules["universe"])
     held = set(await db.scalars(select(PortfolioPosition.ticker)))
     async def latest(model, field, *conditions):
         return dict((await db.execute(select(model.ticker, func.max(field))
@@ -209,7 +217,7 @@ async def plan(db, today, run=False, manifest=MANIFEST, *, catch_up=False):
     # Rank by review age before refreshing. The final eligibility check stays strict.
     due, _ = selection(universe, held, dates, profiles, today, allow_quote_refresh=True)
     saved = (await db.scalars(select(ResearchEvidence.payload).where(
-        ResearchEvidence.payload["kind"].astext == KIND,
+        ResearchEvidence.payload["kind"].astext == kind,
         ResearchEvidence.payload["day"].astext == str(today)))).all()
     if len(saved) > 1:
         raise ValueError("Conflicting technical coverage assignments")
@@ -218,7 +226,7 @@ async def plan(db, today, run=False, manifest=MANIFEST, *, catch_up=False):
     restored = (
         saved[0].get("restored", {})
         if saved
-        else await restored_failures(db, universe, held, runs, today)
+        else {} if watchlist else await restored_failures(db, universe, held, runs, today)
     )
     if restored and not saved:
         restored_dates = {t: (periods.get(t), prices.get(t), None) for t in restored}
@@ -233,7 +241,7 @@ async def plan(db, today, run=False, manifest=MANIFEST, *, catch_up=False):
     due = [t for t in due if t not in gaps]
     assigned = saved[0]["symbols"] if saved else due[:2]
     restored = {t: key for t, key in restored.items() if t in assigned}
-    if len(set(assigned)) != len(assigned) or len(assigned) > 2 or set(assigned) - set(universe):
+    if len(set(assigned)) != len(assigned) or len(assigned) > 2 or (not watchlist and set(assigned) - set(universe)):
         raise ValueError("Invalid pair")
     refresh = [] if saved else [t for t in assigned if not prices.get(t) or (today-prices[t]).days > 7]
     if run and refresh:
@@ -248,17 +256,17 @@ async def plan(db, today, run=False, manifest=MANIFEST, *, catch_up=False):
         dates = {t: (periods.get(t), prices.get(t), runs.get(t)) for t in universe}
     _, blocked = selection(universe, held, dates, profiles, today)
     blocked.update({t: reason for t, reason in gaps.items() if t not in assigned})
-    excluded = set(assigned) & (held | set(blocked))
+    excluded = (set(assigned) & (held | set(blocked))) | (set(assigned) - set(universe))
     if saved:
         # A later data import must not re-open a slot rejected at reservation.
         excluded.update(saved[0].get("excluded", []))
     reserve = run and not saved and (bool(assigned) or not catch_up)
     if reserve:
-        await save_evidence(db, dict(kind=KIND, day=str(today), symbols=assigned, coverage_mode=HOUSE_ONLY,
+        await save_evidence(db, dict(kind=kind, day=str(today), symbols=assigned, coverage_mode=HOUSE_ONLY,
                                      catch_up=catch_up,
                                      quote_refresh_attempted=refresh, excluded=sorted(excluded), restored=restored))
     mode = saved[0].get("coverage_mode", "legacy_full") if saved else HOUSE_ONLY
-    return dict(day=str(today), coverage_mode=mode, restored=restored, reserved=bool(saved or reserve),
+    return dict(scope=kind, day=str(today), coverage_mode=mode, restored=restored, reserved=bool(saved or reserve),
         catch_up=saved[0].get("catch_up", False) if saved else catch_up, symbols=assigned,
         excluded=sorted(excluded), blocked=blocked, usage_28d=await coverage_usage(db, today),
         quotes_to_refresh=[] if run else refresh,
@@ -268,15 +276,17 @@ async def plan(db, today, run=False, manifest=MANIFEST, *, catch_up=False):
                        last_review=str(runs.get(t))) for t in universe})
 
 
-async def execute(run, catch_up=False):
+async def execute(run, catch_up=False, watchlist=False):
     today = datetime.now(PACIFIC).date()
     if run:
+        if not watchlist:
+            raise ValueError("Study 012 retired. No new technical coverage batches.")
+        if today.weekday() not in (1, 3):
+            raise ValueError("016 watchlist batches run on Pacific Tuesdays and Thursdays")
         require_workers(house_only=True)
-        if today.weekday() >= 5:
-            raise ValueError("No weekend batches")
     async with async_session.begin() as db:
-        info = await plan(db, today, run, catch_up=catch_up)
-    batch = uuid5(NAMESPACE_URL, f"equity-research/{KIND}/{today}")
+        info = await plan(db, today, run, catch_up=catch_up, watchlist=watchlist)
+    batch = uuid5(NAMESPACE_URL, f"equity-research/{info['scope']}/{today}")
     print(json.dumps(dict(info, batch_id=str(batch)),indent=2), flush=True)
     if not info["reserved"] or not info["symbols"]:
         return
@@ -285,6 +295,12 @@ async def execute(run, catch_up=False):
     if run and active and info["coverage_mode"] == HOUSE_ONLY:
         # Release the shared coordinator before the Monday portfolio window. Do not sleep through a weekly reset.
         end = min(datetime.combine(today, time(16, 30), PACIFIC), datetime.now(PACIFIC)+timedelta(minutes=55))
+        async with async_session() as db:
+            current = set(await db.scalars(select(Stock.ticker).where(Stock.active.is_(True))))
+            held = set(await db.scalars(select(PortfolioPosition.ticker)))
+            active = [t for t in active if t in current - held]
+        if not active:
+            return
         await pair(batch, active, active, until=end, house_only=True)
         await export(batch, active)
     async with async_session() as db:
@@ -293,11 +309,12 @@ async def execute(run, catch_up=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--watchlist", action="store_true", help="016 active non-holdings due after 28 days")
     parser.add_argument("--run", action="store_true", help="Reserve or resume only this Pacific day's two names")
     parser.add_argument("--catch-up", action="store_true", help="Only unattempted or expired house coverage")
     args = parser.parse_args()
     logging.basicConfig(level=logging.ERROR)
     if args.run:
-        coordinate(execute, True, args.catch_up)
+        coordinate(execute, True, args.catch_up, args.watchlist)
     else:
-        asyncio.run(execute(False, args.catch_up))
+        asyncio.run(execute(False, args.catch_up, args.watchlist))

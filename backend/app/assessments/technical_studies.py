@@ -63,10 +63,33 @@ def checked_snapshot(path, paper, study):
     return raw
 
 
+def archived_entries():
+    """012 stopped flat. Its final parent is fixed even after 010 advances."""
+    from app.assessments.strategy_board import read_chain
+    folder = ROOT/"entries-012"
+    if not folder.exists():
+        return None
+    dates = sorted(p.name for p in (folder/"days").glob("????-??-??"))
+    records, head = read_chain(folder, dates, lambda r:r["parent"])
+    if head != "1dedb23e2edd2ef408e3c987a2f906c23bc53fea33867172679c014914636829":
+        raise ValueError("012 archive head changed")
+    final = records[-1]
+    for name in ("house", "both"):
+        book = final["accounts"][name]
+        if (book["cash"] != 100000 or book["positions"] or book["trades"] or book["pending"]
+                or book["fees"] or book["slippage"]):
+            raise ValueError("Unexpected 012 closing balance")
+    return dict(verified=True, first=dates[0], last=dates[-1], through=final["session"],
+                reviews=len(dates), ending_cash=100000, fills=0, head=head)
+
+
 def companion(name, paper):
     try:
-        folder, study = {"methods":("methods-011","technical-011"),"entries":("entries-012","entries-012")}[name]
-        return checked_snapshot(ROOT/folder, paper, study)
+        if name == "entries":
+            return {"archived": True, "final": archived_entries()}
+        if name != "methods":
+            raise ValueError("Unknown study")
+        return checked_snapshot(ROOT/"methods-011", paper, "technical-011")
     except (ValueError, KeyError, TypeError, OSError, IndexError, ArithmeticError, AttributeError):
         return {"verified": None, "unavailable": True}
 

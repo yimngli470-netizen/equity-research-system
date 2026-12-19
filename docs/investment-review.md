@@ -633,13 +633,12 @@ is December 15. A skipped morning cannot be reconstructed.
 | 012 house entries | Latest eligible house buys across the universe, alphabetically for capacity | Common gap, stop, trend and holding-period rules |
 | 012 combined entries | House approval and an accepted 010 buy on the same stock, in 010 shortlist order | Common protection plus explicit 010 sells |
 
-012 tests how entry selection affects a short holding period. It cannot score
-the long-term house price target. Its two books use the same risk engine and
-start from their own available capital. The combined account follows a technical
-sell when issued, even if it bought a different quantity. After divergence a stock
-might be held only in the combined account. The mechanical rules remain in force.
-Missing house coverage blocks a new purchase. It cannot force a sale. The original
-closed-trade comparison remains visible below the accounts.
+**012 retired on December 19.** Its short holding rules answered a different
+question from timing a long-term investment. The last review on December 18
+was priced through December 17. Across three reviews each book finished with
+$100,000 cash, no fills and no pending orders. The sealed results remain in
+the private archive. The dedicated 23-stock coverage queue has stopped.
+Use 016 to study fundamental decisions with and without chart timing.
 
 ### What 011 measures
 
@@ -676,24 +675,16 @@ require a current sealed parent. Run these commands from the project. Use the
 task's original bounded sleep assertion throughout. Never start a second writer.
 
 ```sh
-/opt/homebrew/bin/python3 scripts/paper_entries.py tick
-/opt/homebrew/bin/python3 scripts/paper_entries.py verify
 /opt/homebrew/bin/python3 scripts/paper_methods.py tick
 /opt/homebrew/bin/python3 scripts/paper_methods.py verify
 ```
 
-012 captures the before-midnight Eastern house classifications through the local
-entry-study endpoint. No extra research is commissioned at decision time.
 011 permits at most one additional subscription assessment per eligible review.
 Precommitted mechanical protection stands if that call fails. Do not retry an
 analyst, replay a missed morning, reset accounts or clear a partial transaction.
-Review input drift and unmatched marks before resuming. An unavailable 012 website
-must not change a sound 010 or 011 decision. Both studies keep local hash-linked
-receipts and verify by replaying sealed data without analyst calls. Compare
-`/api/track-record/entries` and `/api/track-record/methods` with their verified
-reports. The page requires aligned dates and a matching 010 account. Changes to
-registered code need a separately reviewed continuation. No real execution path
-is part of these studies.
+Review input drift and unmatched marks before resuming. Check the 011 receipts
+against /api/track-record/methods and the same dated 010 control. No real
+execution path is part of these studies. Do not run the retired 012 writer.
 
 ### Technical paper portfolios 014 and 015 · December 17, 2026
 
@@ -739,26 +730,7 @@ A comparison of decisions includes only common unheld candidates where both
 calls succeeded. Book differences, missed calls and model variability can
 affect outcomes. A few trades cannot establish a reliable advantage.
 
-### House coverage for 012
-
-The Technical tab shows a provisional coverage check separately from the
-sealed review. The preview applies the same classifier at the next New York
-midnight, using only requests and house reports that have already arrived.
-This is a calendar cutoff, including on weekends, and creates no session.
-Each company appears under one primary reason. Other checks can still fail
-after that issue clears. The qualified count includes explicit no-buy views.
-Missing evidence gives no opinion. Only the sealed accounts can be scored.
-For valuation disagreements, the preview compares the two 12-month base
-values with the original dated quote when the saved estimates match the
-disagreement record. A shared direction does not qualify either estimate.
-
-The latest sealed cohort governs eligibility. Track Record distinguishes
-missing, independent-only, incomplete and blocked reports. Blockers come
-from the exact linked house publication before the cutoff. They can overlap.
-A published reference can be ineligible despite correct arithmetic, and a
-qualifying neutral report is a valid assessment even though it yields no buy.
-A software fix or a data repair cannot change a historical classification.
-A new dated publication can qualify only at a later cutoff.
+### House publication dates
 
 Compose uses the New York business date for house valuations, forecasts and
 theses, matching assessment registration. Evidence timestamps stay UTC. Keep
@@ -790,10 +762,10 @@ An FX update neither extends the plan expiry nor grants an investment rating.
 ### Coverage and sensitivity
 
 The coverage queue is separate from the four-week holdings rotation. Preview
-with `docker compose exec -T backend python -m app.pipeline.technical_coverage`.
-Tuesday and Thursday at 09:00 Pacific, the scheduled task adds `--run` for at
-most two non-holdings with a supported model, a recent filed period and a quote.
-The first pair is a Monday launch exception. Oldest reviews go first. A name
+with `docker compose exec -T backend python -m app.pipeline.technical_coverage --watchlist`.
+The Tuesday and Thursday 09:00 Pacific windows allow at most two active
+non-holdings with a supported model, recent filed period and quote.
+Oldest reviews go first. A name
 becomes due after 28 days. The shared coordinator lock and per-day identifiers
 prevent a duplicate assignment. New holdings leave this queue.
 
@@ -813,7 +785,7 @@ before work begins. Only the house assessment runs. Both independent workers
 skip these IDs, including on restart. History labels their work as unrequested
 and omits it from failure counts. Explicit full-pipeline runs, the holdings
 rotation and the separate Arena keep their original analyst coverage. Do not
-relabel older assignments. Study 012 uses only the dated house assessment.
+relabel older assignments. The 016 schedule uses a separate reservation ID.
 Quotas can reduce coverage. A completed refresh does not guarantee a qualifying valuation. Specialist
 requirements for banks, utilities and property trusts remain explicit.
 
@@ -869,15 +841,14 @@ companies. Either review can leave the entire book unchanged.
 
 The Arena bought SPY and QQQ once at launch under the original opening rules.
 The existing 010 SPY control has a different exposure limit. The comparison
-rebases the verified 010, 011 and 012 accounts to the first Arena close,
+rebases the verified 010 and 011 accounts to the first Arena close,
 retaining positions and excluding gains and losses before that close. The
 comparison ends at the latest common close. The evening Arena view can be one
 session ahead of the morning studies. Before two common marks there is no rank.
 
 Read net return differences in percentage points alongside peak-to-close drawdown,
-average exposure, turnover and fill count. Compare house entries (012) with both
-independent managers to evaluate the realized entry strategy. The house's
-long-horizon valuation and forecast accuracy remain in their own panels. Universe,
+average exposure, turnover and fill count. Long-horizon valuations and the
+016 timing comparison remain in their own panels. Universe,
 time horizon, review time and risk limits differ, so these results cannot isolate
 model skill. During the session the cards show estimates at each manager's review.
 Only completed closes enter the ranking. The journal lists both reviews in Eastern time.
@@ -1126,27 +1097,88 @@ verified balances from the original writers. It cannot create decisions, run
 research or place orders. A failed companion check removes that comparison.
 No sample size or ranking here enables a brokerage connection.
 
-### Reducing missing coverage for 012
+## Fundamental timing 016
 
-Open House coverage in Overview for the last sealed count and a provisional
-check at the next New York midnight. The preview lists the research queue
-separately from outstanding data repairs. The date is a cutoff for evidence,
-including on weekends. A non-buy can be a qualified decision. A missing
-assessment has no vote. Changes first affect a future eligible paper session.
+Open [Track Record → Paper strategies](http://localhost:3000/track-record#technical).
+This is a prospective comparison of two long-only simulated portfolios. Each
+starts in $100,000 cash. The actual holdings define part of the universe but
+supply no positions or sizing. The live set each morning is the union of
+portfolio tickers and active coverage. Retain removed names for marking and
+selling any paper positions. The fixed technical test universe is unchanged.
 
-Tuesday and Thursday use the ordinary house-only rotation. The additional
-Monday, Wednesday and Friday windows use `--catch-up` for the preview and
-`--catch-up --run` for a new assignment. These windows consider only
-non-holdings without a linked attempt or with an attempt at least 35 days old.
-An empty catch-up creates no reservation. All modes share the same lock,
-single two-symbol reservation, daily job ID, worker limits and cooldown.
-No independent analyst is requested by this queue.
+The first review is December 21, 2026. At 05:00 Pacific on exchange weekdays
+the host takes a read-only database snapshot. It reads the latest explicit
+single or batch pipeline request and its House publication. Both must postdate
+enrollment. A newer pending or failed run prevents reuse of an older Buy.
+A fresh Buy or Strong Buy requires a positive ownership thesis, the current
+dated valuation and reconciled target, a matching quote basis and no unresolved
+blocker. A trial estimate, news sentiment and the two independent valuations
+cannot open trades. Hold or an unavailable review does not liquidate a position.
+An opinion expires for new actions after 35 calendar days.
 
-Before reserving, check the latest complete eight-quarter window for missing
-stock compensation against the valuation model's existing evidence rules.
-Names that need a reconciliation stay visible and are checked again at the
-next planning window. A shortened window can still be populated by ingestion.
-Never infer zero expense, loosen the entry test, replace a reserved name or
-rewrite an old assessment. A missing structured judge view prevents reuse of
-that cached response in a future run. These controls cannot resolve economic
-disagreement or guarantee a buy.
+| House decision | 016A | 016B |
+| --- | --- | --- |
+| Buy | Queue the upcoming open | Astra may wait for selling to stabilize |
+| Reduce | Trim half at the upcoming open | Astra may wait for signs of a top |
+| Sell or Strong Sell | Exit at the upcoming open | Same immediate exit, no technical veto |
+
+A new Buy commits a $5,000 fractional position once per report while flat.
+There is no averaging up, borrowing, shorting or fixed holding period.
+Use ticker order for capacity, counting costs and reserving cash before crediting
+any opening sales. A new Reduce can trim again. A Buy lapses if the completed
+close reaches the target or if the opening print is at or above the target.
+A changed or invalid instruction cancels a pending wait. Another report with
+the same direction preserves the wait clock. After ten market sessions the
+still-valid House instruction proceeds. It must still pass the price and
+cash tests. No order follows from a missing or invalid chart response itself.
+
+A and all mandatory actions commit before the optional timing assessment.
+One isolated GPT-6.3 Astra ChatGPT subscription request can examine the last
+60 completed daily OHLCV bars for all pending discretionary B names. It sees
+the authorized side, ticker and chart only. No web, news, report, targets,
+other analyst output or previous answers enter the timing prompt. The worker
+can execute or wait and explain the pattern. Missing charts, worker failures
+and late answers have explicit statuses. No same-day second attempt.
+
+Opening orders are prospective. Settle from the next completed daily bar
+in the existing local price store. Use $1 plus 5 basis points of notional
+per fill. Between closes a position follows the adjusted-close ratio. At
+the open its value before trading is yesterday's value times that ratio
+times today's open divided by today's close. Apply trades and cash costs,
+then multiply the remaining position by close divided by open. This
+fractional total-return approximation incorporates adjustments in the
+price data. It does not reproduce individual broker executions or taxes.
+A revised raw closing basis or missing required price stops accounting.
+SPY is an optional fully invested reference. A broken benchmark series is
+withheld. Compare the net B minus A equity gap with exposure, missed sessions,
+costs and the decision log. This measures the combined impact of timing and
+time in cash. A single sample does not establish a trading edge.
+
+### Operations
+
+The private registration, source hashes, snapshots, orders and receipts live
+under `backend/config/research/paper/timing-016`. Enrollment is a one-time
+operation. The API replays the hash-linked results from those inputs without
+research calls. The writer holds an exclusive lock. Only these daily commands
+are needed, from the project root.
+
+```sh
+/opt/homebrew/bin/python3 -B scripts/paper_016.py tick
+/opt/homebrew/bin/python3 -B scripts/paper_016.py verify
+```
+
+The pre-open window runs from 08:00 until 09:30 Eastern. Check
+`/api/track-record/timing` against the verified head. An interrupted transaction,
+changed source or revised booked price needs investigation. Preserve failures
+and never reset, backdate or start another worker. A missed day permits catch-up
+accounting of committed orders only. The reviewed calendar runs through 2028
+and needs extension before then. There is no brokerage integration.
+
+The monthly watchlist rotation uses a rolling 28-day cooldown and separate
+Tuesday and Thursday 09:00 Pacific windows. Use the watchlist preview above.
+For a new assignment append `--run` once. The coordinator checks the Claude
+subscription and membership again. It reserves at most two eligible names and
+never replaces a reserved name. Manual linked runs count toward freshness.
+Missing compensation, stale prices, unsupported businesses and quota limits can
+delay research. These refreshes request only House research. Weekly holdings
+research continues independently with all three reports.

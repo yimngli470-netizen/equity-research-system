@@ -1,3 +1,4 @@
+import Timing from './Timing';
 import { useLive } from './ledger';
 import { Fragment, Suspense, lazy, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -274,38 +275,6 @@ function PaperBook({book}:{book:Book}){
   </>;
 }
 
-type EntryComparison = {
-  unavailable?: boolean; closed: number; baseline: number; filtered: number; difference: number;
-  coverage:{day:string; universe:number; supported:number; kept:number};
-  groups:Record<'kept'|'skipped'|'missing', {n:number;net:number;wins:number}>;
-  calls:{symbol:string;day:string;reason:string;as_of?:string;report?:string;pnl?:number;exit?:string}[];
-};
-
-function EntryStudy(){
-  const {data:s,error} = useLive<EntryComparison>('entry-study');
-  if(error || !s || s.unavailable) return <p role="status">{error || (s ? 'Entry comparison unavailable. Check the paper ledger.' : 'Checking prior house reports…')}</p>;
-  const groups = {kept:'House buy', skipped:'Other rating', missing:'No qualifying review'};
-  return <section className="entry-study">
-    <header><h3>Which closed trades passed the house filter?</h3><span>Research only · v1</span></header>
-    {s.closed ? <>
-      <div className="entry-pair">{([['All technical entries',s.baseline],['House buys only',s.filtered],['Difference',s.difference]] as const).map(([k,v]) =>
-        <div key={k}>{k}<strong className={tone(v)}>{price(v)}</strong></div>)}</div>
-      <p>Realized P&amp;L on {s.closed} closed trades · {s.groups.kept.n} kept · {s.groups.missing.n} lacked a qualifying review.
-        {!s.groups.kept.n && ' The filter has kept no closed trades. This only compares trading with cash.'}</p>
-    </> : <p>{s.calls.length ? s.calls.length+' technical buy calls. No closed trades to compare.' : 'Waiting for the first technical buy. There is no performance evidence yet.'}</p>}
-    {s.coverage && <p>House coverage at the {s.coverage.day} cutoff · {s.coverage.supported} of {s.coverage.universe} stocks had a qualifying valuation · {s.coverage.kept} met the buy rule.
-      {s.coverage.supported === 0 && ' Missing evidence leaves the filter in cash.'}</p>}
-    <details><summary>Rules and matching reports</summary>
-      <p>For each 010 technical buy from Dec 14, 2026, use the latest house run available before midnight Eastern starting that review day. Keep only a Buy or Strong Buy up to 35 days old with a positive thesis, reconciled upside and no material method disagreement. A failed or missing review skips the trade.</p>
-      <p>Compare only completed trades at their original size and exit, after costs and dividends. Skips earn zero. No new picks or reinvestment. A smaller loss can simply reflect less exposure. This measures closed trades only. The separately funded paper books above can have different trades.</p>
-      {s.closed > 0 && keys(groups).map(k=><p key={k}>{groups[k]} · {s.groups[k].wins} wins in {s.groups[k].n} closed · {price(s.groups[k].net)}</p>)}
-      {s.calls.slice().reverse().map(c=><p key={c.day+c.symbol}><strong>{c.day} · {c.symbol}</strong> · {c.reason}
-        {c.report && <> · <Link to={'/stock/'+c.symbol+'?assessment='+encodeURIComponent(c.report)+'#assessment-history'}>House run {c.as_of}</Link></>}
-        {' · '}{c.exit ? 'Closed '+c.exit+' at '+price(c.pnl)+' net' : 'No closed trade'}</p>)}
-    </details>
-  </section>;
-}
-
 type ExtraStudy = {
   verified?:string; first:string; last:string|null; through:string; missed:string[];
 };
@@ -315,82 +284,6 @@ type Methods = ExtraStudy & {
     pairs:{symbol:string;plain:string;methods:string}[];
     decisions:{symbol:string;action:string;thesis:string}[]}[];
 };
-type EntryRow = {group:string; reason:string; report?:string; as_of?:string};
-type CoveragePreview = {
-  cutoff:string; checked_at:string; total:number; qualified:number; eligible:number;
-  groups:Record<string,string[]>;
-  queue?:{waiting:string[];repairs?:Record<string,string>};
-  relative_to_quote?:{above?:string[];below?:string[];split?:string[]};
-};
-const coverageLabels:Record<string,string> = {
-  buy:'Meets the buy rule', pass:'Qualified, no buy', methods:'Valuations disagree',
-  funding:'Funding unresolved', compensation:'Missing compensation data', failed:'Run failed',
-  pending:'Incomplete', uncovered:'No linked house report', specialist:'Specialist model needed',
-  other:'Other review or data gap'
-};
-
-function CoverageProgress({preview:p}:{preview:CoveragePreview}) {
-  const sides=p.relative_to_quote;
-  const comparisons=[
-    sides?.above?.length && 'both higher for '+sides.above.join(', '),
-    sides?.below?.length && 'both lower for '+sides.below.join(', '),
-    sides?.split?.length && 'opposite sides for '+sides.split.join(', '),
-  ].filter(Boolean);
-  return <details className="paper-coverage paper-readiness">
-    <summary>012 preview · {p.qualified} of {p.total} qualified
-      <span>{p.eligible} eligible to buy · {p.total-p.qualified} unknown</span>
-    </summary>
-    <p>Using reports saved so far for the {p.cutoff} midnight Eastern cutoff. The preview can change before midnight. Only sealed reviews count toward paper results.</p>
-    {p.qualified<p.total && <p><Link to="/track-record#house-review">Inspect funding and specialist models</Link> · These research cases cannot authorize 012 entries.</p>}
-    {p.qualified<p.total && <p><strong>{p.total-p.qualified} stocks could not be assessed.</strong> They cannot trigger entries. A low trade count can reflect missing evidence.</p>}
-    {Object.entries(coverageLabels).map(([key,label])=>{
-      const names=p.groups[key];
-      if (!names?.length) return null;
-      return <div key={key}><strong>{names.length} · {label}</strong>
-        <span>{names.map(s=><Link key={s} to={'/stock/'+s}>{s}</Link>)}</span>
-      </div>;
-    })}
-    {p.queue && <p><strong>House research queue</strong> · {p.queue.waiting.join(', ')||'No uncovered companies ready'}
-      {Object.entries(p.queue.repairs||{}).map(([t,why])=><span key={t}> · {t} — {why}</span>)}</p>}
-    {comparisons.length>0 && <p><strong>12-month base estimates vs. the saved quote</strong> · {comparisons.join(' · ')}. These comparisons give no entry approval.</p>}
-    {(p.groups.methods?.length ?? 0)>0 && <p><Link to="/track-record#disagreements">Compare the assumptions behind the valuation gaps</Link></p>}
-  </details>;
-}
-
-type Entries = ExtraStudy & {
-  preview?:CoveragePreview|null;
-  books:{house:Account; both:Account};
-  reviews:{day:string;cohort:Record<string,EntryRow>}[];
-  explanations?:Record<string,string[]>;
-};
-
-function HouseCoverage({entries}:{entries:Entries}) {
-  const last = entries.reviews.at(-1);
-  if (!last) return null;
-  const rows = Object.entries(last.cohort).sort(([a],[b])=>a.localeCompare(b));
-  const missing = rows.filter(([,r])=>r.group==='missing');
-  const absent = missing.filter(([,r])=>r.reason==='No prior house report');
-  const unlinked = missing.filter(([,r])=>r.reason==='Latest review incomplete at cutoff');
-  const legacy = unlinked.filter(([s])=>entries.explanations?.[s]?.length);
-  const incomplete = unlinked.filter(([s])=>!entries.explanations?.[s]?.length);
-  const blocked = missing.filter(([,r])=>r.reason==='No supported valuation');
-  const other = missing.filter(([,r])=>!['No prior house report','Latest review incomplete at cutoff','No supported valuation'].includes(r.reason));
-  return <details className="paper-coverage">
-    <summary>012 sealed · {last.day} · {rows.length-missing.length} of {rows.length} qualified
-      <span>{[absent.length && absent.length+' without a run',legacy.length && legacy.length+' independent only',incomplete.length && incomplete.length+' incomplete',
-        blocked.length && blocked.length+' blocked',other.length && other.length+' other gaps'].filter(Boolean).join(' · ')}</span>
-    </summary>
-    <p>At midnight Eastern on {last.day}, {rows.filter(([,r])=>r.group==='kept').length} met the buy rule. A missing or blocked report gives no opinion. Later corrections apply to future reviews.</p>
-    {absent.length>0 && <p><strong>No matching run</strong> · {absent.map(([s])=>s).join(', ')}</p>}
-    {legacy.length>0 && <p><strong>Ran before linked house history began</strong> · {legacy.map(([s])=>s).join(', ')}</p>}
-    {incomplete.length>0 && <p><strong>No house report for the latest run</strong> · {incomplete.map(([s])=>s).join(', ')}</p>}
-    {[...blocked,...other].map(([s,r])=><div key={s}>
-      <Link to={'/stock/'+s+(r.report?'?assessment='+encodeURIComponent(r.report)+'#assessment-history':'')}>{s}</Link>
-      <span>{entries.explanations?.[s]?.join(' · ')||r.reason}</span>
-    </div>)}
-  </details>;
-}
-
 const openKeys = ['014','015'] as const;
 type OpenArm = {status:string; episodes:string[]; decisions:{symbol:string;action:string;thesis:string}[]|null};
 type OpenStudy = ExtraStudy & {
@@ -422,26 +315,21 @@ function MarketReviews({study}:{study:OpenStudy}) {
 
 function ForwardStudies({paper}:{paper:Paper}){
   const {data:m,error:em} = useLive<Methods>('methods');
-  const {data:e,error:ee} = useLive<Entries>('entries');
   const {data:o,error:oe} = useLive<OpenStudy>('open-market');
   const open = o?.verified && !oe && o.through === paper.through ? o : null;
   const methods = m?.verified && !em && m.through === paper.through ? m : null;
-  const entries = e?.verified && !ee && e.through === paper.through ? e : null;
   const accounts:[string, Account, boolean][] = [['Astra · 010', paper.forward.ai,true]];
   if(methods) accounts.push(['Astra + YouTube · 011',methods.methods,!!methods.last]);
-  if(entries) accounts.push(['House entries · 012',entries.books.house,!!entries.last],
-    ['House + Astra · 012',entries.books.both,!!entries.last]);
   if(open) accounts.push(['Astra · 014 · SPY filter off',open.books['014'],!!open.last],
     ['Astra + YouTube · 015 · SPY filter off',open.books['015'],!!open.last]);
   const latest = methods?.reviews.at(-1);
   return <section className="entry-study paper-tests">
     <header><h3>What does each approach add?</h3><span>Prospective · paper only</span></header>
-    {(!methods||!entries||!open) && <p role="status">Waiting for matching verification of {[
-      !methods && 'the YouTube study',!entries && 'the entry portfolios',!open && '014 and 015'].filter(Boolean).join(', ')}.</p>}
+    {(!methods||!open) && <p role="status">Waiting for matching verification of {[
+      !methods && 'the YouTube study',!open && '014 and 015'].filter(Boolean).join(', ')}.</p>}
     {methods && <p>{!methods.last ? 'YouTube registered for '+methods.first+'. No paired decisions yet.'
       : methods.paired ? <><strong>{price(methods.delta)}</strong> YouTube equity difference vs Astra · {methods.paired} paired reviews · {methods.different} of {methods.opportunities} common entry decisions differed.</>
       : 'No paired assessments yet. Latest YouTube review · '+clean(latest?.status)+'.'}</p>}
-    {entries && !entries.last && <p>House and combined start {entries.first} with $100,000 each.</p>}
     <div className="perf-table"><table><thead><tr>{['Entry approach','Net P&L','Costs','Drawdown','Exposure','Closed','Open / pending'].map(t=><th key={t}>{t}</th>)}</tr></thead>
       <tbody>{accounts.map(([label,a,started])=><tr key={label}><td>{label}</td>
         {started ? <><td className={tone(a.equity-100000)}>{price(a.equity-100000)}</td>
@@ -450,8 +338,6 @@ function ForwardStudies({paper}:{paper:Paper}){
         <td>{a.holdings.join(', ')||'—'} / {a.pending.map(o=>o.action+' '+o.symbol+' × '+o.quantity).join(', ')||'—'}</td></> :
         <td colSpan={6}>Awaiting first review</td>}</tr>)}</tbody></table></div>
     <p>Exposure is the average invested at each close. Net results include fees and slippage. Lower exposure can reduce losses without improving selection.</p>
-    {entries?.preview && <CoverageProgress preview={entries.preview}/>}
-    {entries && <HouseCoverage entries={entries}/>}
     {open && <MarketReviews study={open}/>}
     <details><summary>Costs, drawdowns, holdings and orders</summary>
       {accounts.map(([name,a,started])=><div key={name}><strong>{name}</strong>
@@ -468,12 +354,6 @@ function ForwardStudies({paper}:{paper:Paper}){
           ' · plain Astra '+r.pairs.find(v=>v.symbol===d.symbol)?.plain} · {d.thesis}</p>)}
       </details>)}
     </details>}
-    {entries && <details><summary>House and combined entry rules</summary>
-      <p>House entries use eligible prior buys in ticker order. Combined entries also need a technical buy, in shortlist order. Each portfolio funds its own positions under the same risk limits, stops, trend and time exits. Combined positions also follow explicit technical sells. {entries.missed.length} recorded 010 reviews lack a matching companion. The overview also checks days missing from 010.</p>
-      <p>These portfolios test entry rules over weeks. Longer-term house forecasts are scored separately.</p>
-      {entries.reviews.slice().reverse().map(r=><details key={r.day}><summary>{r.day} · {Object.values(r.cohort).filter(v=>v.group==='kept').length} house buys</summary>
-        {Object.entries(r.cohort).map(([t,v])=><p key={t}><strong>{t}</strong> · {v.reason}</p>)}</details>)}
-    </details>}
   </section>;
 }
 
@@ -487,7 +367,6 @@ function Technical(){
     <details className="perf-details"><summary>Technical AI, fixed rules, random controls and SPY</summary>
       <PaperBook book={p.forward}/>
     </details>
-    <EntryStudy/>
     <p>{p.through?p.controls.ahead+' of '+p.controls.n+' random portfolios matched or beat AI. Median return '+pct(p.controls.median)+'.':'Waiting for the first eligible session. All simulated accounts start at $100,000.'} Last verified {new Date(p.verified).toLocaleString()}.</p>
     {p.reviews.slice().reverse().map(r=><details className="perf-guide" key={r.review}><summary>{r.review} · {clean(r.status)} · {r.picks.join(', ')||'No eligible entries'}</summary>
       <p>Signals through {r.session}</p>{r.decisions?.map(d=><p key={d.symbol}><strong>{d.symbol} · {d.action}</strong> {d.thesis}</p>)}</details>)}
@@ -604,7 +483,7 @@ export default function Performance(){
     <nav aria-label="Results">{resultTabs.map(([key, title]) =>
       <Link key={title} to={{hash:key, search:key?search:''}} aria-current={tab === key ? 'page' : undefined}>{title}</Link>)}</nav>
     <Suspense fallback={<p role="status">Loading results…</p>}>
-      {tab === '#house-review' ? <HouseComparison/> : tab === '#disagreements' ? <Disagreements/> : tab === '#technical' ? <Technical/> :
+      {tab === '#house-review' ? <HouseComparison/> : tab === '#disagreements' ? <Disagreements/> : tab === '#technical' ? <><Timing/><Technical/></> :
       tab === '#arena' ? <ArenaTab/> : tab === '#fundamentals' ? <Fundamentals/> : <StrategyOverview/>}
     </Suspense>
   </section>;

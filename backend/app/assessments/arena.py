@@ -139,18 +139,15 @@ def controls(root, paper, latest, dates):
     for name, key in (("technical", "ai"), ("capped", "spy")):
         check(matches_balance(paper["forward"][key], plain[key]))
         books[name] = measure(plain[key], dates)
-    for study, location in (("technical-011", "methods-011"), ("entries-012", "entries-012")):
-        try:
-            folder = root / location
-            snapshot = checked_snapshot(folder, paper, study)
-            check(snapshot["last"] == latest)
-            path = folder / "days" / latest
-            result = sealed(path, read(path / "seal.json"))
-            accounts = ({"methods": result["account"]} if location == "methods-011"
-                        else {k: result["accounts"][k] for k in ("house", "both")})
-            books.update({k: measure(v, dates) for k, v in accounts.items()})
-        except ERRORS:
-            continue
+    try:
+        folder = root / "methods-011"
+        snapshot = checked_snapshot(folder, paper, "technical-011")
+        check(snapshot["last"] == latest)
+        path = folder / "days" / latest
+        result = sealed(path, read(path / "seal.json"))
+        books["methods"] = measure(result["account"], dates)
+    except ERRORS:
+        pass
     return books
 
 
@@ -333,7 +330,7 @@ def snapshot(root):
             available[key] = account
         except ERRORS:
             continue
-    # Only the comparison table reads 010–012. Never use their coverage or signals in manager views.
+    # Only the comparison table reads 010 and 011. Never use their coverage or signals in manager views.
     comparison, common, through = {}, [], None
     try:
         paper = read(root/"dashboard.json")
