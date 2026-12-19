@@ -1,3 +1,4 @@
+import { TechnicalCoverage, type Coverage } from './TechnicalCoverage';
 import Timing from './Timing';
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -29,6 +30,7 @@ type Row = {
 type Pair = {left:Code;right:Code;start:string;end:string;intervals:number;left_return:Metric;right_return:Metric;difference:Metric;exposure_delta:Metric;left_fills:number;right_fills:number};
 type Choice = {action:string;thesis:string};
 type Board = {
+  coverage?:Coverage|null;
   through:string;latest:string;verified:string;rows:Partial<Record<Code,Row>>;unavailable:string[];
   pairs:Pair[];
   market?:{spy:number;sma200:number;spy_veto:boolean;identical:boolean;paired:boolean;
@@ -223,6 +225,7 @@ export default function StrategyOverview() {
         {b.market?.spy_veto && <span>SPY {cash(b.market.spy)} below 200-day average {cash(b.market.sma200)}</span>}
         <Link to="/track-record#technical">Review log ↗</Link>
       </div>
+      <TechnicalCoverage coverage={b.coverage}/>
       <StrategyTable board={b}/>
       <Matchup board={b}/>
     </>}

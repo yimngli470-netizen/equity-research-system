@@ -1,3 +1,4 @@
+import { CoverageInLog } from './TechnicalCoverage';
 import Timing from './Timing';
 import { useLive } from './ledger';
 import { Fragment, Suspense, lazy, useState } from 'react';
@@ -363,6 +364,7 @@ function Technical(){
   return <>
     <h2>Forward paper trading <small>010 · {p.through?'Accounted through '+p.through:'First review '+p.first}</small></h2>
     {p.reviews.length>0 && <p>010 review · {p.reviews.at(-1)?.review} · {p.reviews.at(-1)?.picks.length} shortlisted · {clean(p.reviews.at(-1)?.status)}. Fills are checked against completed daily prices the next morning.</p>}
+    <CoverageInLog review={p.reviews.at(-1)?.review}/>
     <ForwardStudies paper={p}/>
     <details className="perf-details"><summary>Technical AI, fixed rules, random controls and SPY</summary>
       <PaperBook book={p.forward}/>

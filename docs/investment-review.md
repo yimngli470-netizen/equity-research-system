@@ -610,14 +610,47 @@ reviewed source files and the pinned collection runtime. Set `STOCK_KNOWLEDGE_PI
 to that lab if it is outside the default sibling directory. The public checkout alone
 cannot reproduce the private experiment. The host needs to be awake before market open.
 
-- Run `python3 scripts/paper_forward.py verify` to verify the recorded chain and refresh
-  the local dashboard served by `/api/track-record/paper`.
-- The scheduled pre-open task invokes `tick` and then `verify`. A paper order becomes a
-  fill only after an eligible subsequent session is accounted for. The runner has no
-  real order path.
-- Review changed inputs, incomplete decisions and revised booked data before resuming.
-  Preserve failed attempts and avoid backfilling an analyst decision. Keep the
-  completed study sealed. Review the exchange calendar before 2029.
+### Shared 34-name phase from the December 21, 2026 review
+
+The December 18 registration anchors are the last sealed reviews using 23 names.
+The new phase adds AMAT, ASML, CEG, DIS, ETN, FLEX, FLKR, INTU, NOW, SOFI and
+TTD to the original list. It covers all 16 positions at registration. FLKR is a
+Korea ETF. Its XLK risk bucket limits concentration alongside the semiconductor
+exposure. The other additions use the corresponding sector funds. Track Record
+compares the fixed list with current holdings at read time. A new position outside
+the list is flagged and requires a prospective amendment to join the screen.
+
+Use only the following host entry point after the one-time registration.
+The original writers assume a single universe. Never run them independently.
+Keep the weekday 05:30 Pacific schedule, one bounded sleep assertion for both
+commands and the 08:30–09:30 New York review window.
+
+```sh
+/opt/homebrew/bin/python3 -B scripts/paper_technical_phase.py tick
+/opt/homebrew/bin/python3 -B scripts/paper_technical_phase.py verify
+```
+
+A single read-only collection must qualify all 34 eligible names and 13 context
+symbols. A gap blocks the day. Only a freshly sealed 010 review enables the
+companion assessments. Preserve the SPY test in 010/011 and the five-name
+momentum and trend shortlist in each pair. Reviewed lessons go only to 011/015.
+At most one isolated subscription call per strategy is allowed, with larger
+inputs possible. The rules and 32 random rankings share the expanded list.
+Passive SPY, Arena and long-term 016 are separate. No broker orders.
+
+The phase record pins the original heads, balances, policies and implementation.
+All accounts keep their own books, including 014's pending order for 22 PLTR.
+A submitted paper order only becomes a fill on eligible subsequent accounting.
+Each new seal also has a write-once phase receipt. Preserve all failed attempts.
+Stop for review on a partial write, altered data, protocol drift, unexpected
+registration or changed seal. Never reroll, backfill or initialize new books.
+Review the exchange calendar before 2029.
+
+Track Record shows full histories and splits common-close returns at the prior
+close of the first expanded decision. This keeps the last legacy opening in the
+original period even if the first expanded collection is delayed. Carried
+positions and differing exposure still affect the later period. Do not infer
+skill from the change in universe.
 
 ## Matched paper studies from December 15, 2026
 
@@ -670,14 +703,8 @@ follows from an initial lead.
 
 ### Operation and integrity
 
-On market weekdays at 05:30 Pacific, after 010 tick and successful verification,
-require a current sealed parent. Run these commands from the project. Use the
-task's original bounded sleep assertion throughout. Never start a second writer.
-
-```sh
-/opt/homebrew/bin/python3 scripts/paper_methods.py tick
-/opt/homebrew/bin/python3 scripts/paper_methods.py verify
-```
+The shared phase runner requires a current sealed parent. Never start a
+second writer. Verify the parent at `/api/track-record/paper`.
 
 011 permits at most one additional subscription assessment per eligible review.
 Precommitted mechanical protection stands if that call fails. Do not retry an
@@ -699,7 +726,7 @@ Earlier reviews do not count as observations for the new pair.
 | 015 | Isolated Astra 6.3 with the same reviewed notes as 011 | Compare with 011 to test removing the veto and with 014 to study the lessons |
 
 Only the hard requirement that SPY close above its 200-day average is removed.
-SPY remains visible. Preserve the 23-stock universe, positive momentum, each
+SPY remains visible. Both pairs use the same dated universe, positive momentum, each
 stock's own 200-day filter, ranking and five-stock limit. Both analysts can
 stay in cash. Their prompts are built from the sealed 010 observations and
 their own books, including 60 daily bars per candidate or holding reconstructed
@@ -707,16 +734,10 @@ from that capture even if 010 had no candidates. They receive no other
 analyst's decisions. Position sizing, opening cap, sector and portfolio
 limits, costs, stops, cooldown and holding rules are unchanged.
 
-Run on the same weekday heartbeat after the verified 010 capture and existing
-companions, once per fresh review, within 08:30–09:30 New York.
-
-```sh
-/opt/homebrew/bin/python3 -B scripts/paper_open_market.py tick
-/opt/homebrew/bin/python3 -B scripts/paper_open_market.py verify
-```
+The shared phase runner handles the pair once per fresh review.
 
 Registration is a one-time, pre-start action. Never re-register or backfill.
-A shared lock protects the 010 input. One paired writer commits each book’s
+The phase runner holds all three writer locks. One paired writer commits each book’s
 protective orders first, then allows at most one isolated, tool-free ChatGPT
 subscription call per book with decision symbols and sufficient time. The
 calls can run concurrently. A failed or late call leaves that book on its
@@ -773,19 +794,19 @@ Preview is read-only. If `quotes_to_refresh` lists assigned symbols, the
 scheduled run first tries to append missing completed daily prices for those
 symbols. A quote must have positive volume, a finite positive close and be at
 most seven calendar days old. An unavailable quote blocks that slot for the
-day, even on resume. There are no substitute names or independent calls.
-`usage_28d` counts runs started, pending, failed and published, and reports
-any unexpected independent attempts. The skipped-request count credits two
-per distinct ticker with a published house-only run and no independent
-attempt for that run. It measures requests avoided relative to full coverage.
-It does not estimate tokens or imply that a published rating is actionable.
+day, even on resume. The coordinator checks membership again after ingestion
+and never replaces removed names. The preview's `usage_28d` counts started
+watchlist runs and each author's latest publication, failure or pending state.
+It measures reports, not tokens.
 
-Each new scheduled non-holding assignment records `technical_house_only_v1`
-before work begins. Only the house assessment runs. Both independent workers
-skip these IDs, including on restart. History labels their work as unrequested
-and omits it from failure counts. Explicit full-pipeline runs, the holdings
-rotation and the separate Arena keep their original analyst coverage. Do not
-relabel older assignments. The 016 schedule uses a separate reservation ID.
+New `active_watchlist_016_v1` reservations use `watchlist_full_v1`.
+Each admitted ticker gets the standard House pipeline and independent
+subscription assessments from Opus and GPT-6.3 Astra, saved together under
+one stable batch run ID. Both independent workers receive the same starting
+evidence as for an explicit full run. Neither receives the other opinions.
+The House publication alone can authorize 016 actions. Earlier House-only
+reservations and reports keep their original scope and cannot trigger new
+independent work. The holdings rotation and Arena are separate.
 Quotas can reduce coverage. A completed refresh does not guarantee a qualifying valuation. Specialist
 requirements for banks, utilities and property trusts remain explicit.
 
@@ -1176,9 +1197,9 @@ and needs extension before then. There is no brokerage integration.
 
 The monthly watchlist rotation uses a rolling 28-day cooldown and separate
 Tuesday and Thursday 09:00 Pacific windows. Use the watchlist preview above.
-For a new assignment append `--run` once. The coordinator checks the Claude
-subscription and membership again. It reserves at most two eligible names and
+For a new assignment append `--run` once. The coordinator checks both
+subscription workers and membership again. It reserves at most two eligible names and
 never replaces a reserved name. Manual linked runs count toward freshness.
 Missing compensation, stale prices, unsupported businesses and quota limits can
-delay research. These refreshes request only House research. Weekly holdings
-research continues independently with all three reports.
+delay research. The watchlist and holdings rotations both request all three
+reports. The four-week holdings batch remains separate.

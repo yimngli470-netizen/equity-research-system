@@ -79,7 +79,7 @@ async def test_dynamic_union_chart_cutoff_and_newer_pending(db):
 
 
 @pytest.mark.asyncio
-async def test_watchlist_only_house_rotation(db,monkeypatch,tmp_path):
+async def test_watchlist_three_author_rotation(db,monkeypatch,tmp_path):
     today = date.today()
     monkeypatch.setattr(queue,"route_for",lambda t:dict(profile="structural"))
     for t in ["AAA","BBB","CCC","DDD","EEE","FFF"]:
@@ -98,7 +98,7 @@ async def test_watchlist_only_house_rotation(db,monkeypatch,tmp_path):
     assert preview["outside"] == 4 and preview["symbols"] == ["DDD","EEE"]
     assert preview["remaining"] == ["FFF"]
     saved = await queue.plan(db,today,run=True,watchlist=True)
-    assert saved["coverage_mode"] == queue.HOUSE_ONLY and saved["reserved"]
+    assert saved["coverage_mode"] == queue.WATCHLIST_FULL and saved["reserved"]
     db.add(PortfolioPosition(ticker="DDD",shares=1))
     (await db.get(Stock,"EEE")).active = False
     await db.commit()

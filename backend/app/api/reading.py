@@ -1,7 +1,10 @@
 """Read-only summaries, separate from the namespaces that can run research."""
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
 from app.database import get_db
+from app.models.portfolio import PortfolioPosition
 from app.assessments.briefing import briefing
 from app.assessments.strategy_board import ERRORS, study_board
 
@@ -15,8 +18,16 @@ async def reading_list(db: Annotated[object, Depends(get_db)],
 
 
 @router.get("/strategies")
-def strategies():
+async def strategies(db: Annotated[object, Depends(get_db)]):
     try:
-        return study_board()
+        result = await run_in_threadpool(study_board)
+        coverage = result.get("coverage")
+        if coverage:
+            # Include estimated-weight holdings as in 016. Edits cannot change paper eligibility.
+            held = set(await db.scalars(select(PortfolioPosition.ticker)))
+            coverage.update(holdings=len(held), covered=len(held.intersection(coverage["registered"])),
+                            original_covered=len(held.intersection(coverage["original"])),
+                            missing=sorted(held.difference(coverage["registered"])))
+        return result
     except ERRORS as exc:
         raise HTTPException(409, "Waiting for matching verified paper records.") from exc

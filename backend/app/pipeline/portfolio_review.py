@@ -26,6 +26,7 @@ from app.llm.client import _is_usage_limit
 from app.models.accountability import ResearchEvidence
 from app.models.assessment import AssessmentReport, AssessmentRun
 from app.models.portfolio import PortfolioPosition
+from app.models.stock import Stock
 from app.pipeline.runner import _run_one
 
 
@@ -48,18 +49,25 @@ def reset_at(at, message):
     return goal.astimezone(timezone.utc) + timedelta(minutes=2)
 
 
-async def prepare(ticker, key, *, house_only=False):
+async def prepare(ticker, key, *, house_only=False, watchlist=False) -> bool:
     async with async_session() as db:
         existing = await db.get(AssessmentRun, str(key))
         if existing:
             if (existing.ticker != ticker or existing.origin != "batch_pipeline"
                     or house_only != (str(key) in await house_only_ids(db, [str(key)]))):
                 raise ValueError("Batch identity or coverage scope changed")
-            return
+            return True
     result = await ingest_ticker(ticker, data_only=True)
     print(ticker, "refresh", result.prices, result.financials, result.errors, result.warnings)
     async with async_session.begin() as db:
+        if watchlist:
+            # Ingestion can take minutes. Recheck before enqueuing any model.
+            active = await db.scalar(select(Stock.active).where(Stock.ticker == ticker))
+            held = await db.scalar(select(PortfolioPosition.id).where(PortfolioPosition.ticker == ticker))
+            if not active or held is not None:
+                return False
         await begin_run(db, ticker, key, "batch_pipeline", house_only=house_only)
+    return True
 
 
 async def perform(ticker, key, author, last, *, house_only=False):
@@ -82,11 +90,17 @@ def check_window(until, at=None):
         raise RuntimeError("Review paused at the weekly boundary. Check the saved batch before proceeding.")
 
 
-async def pair(batch, symbols, book, *, until=None, house_only=False):
+async def pair(batch, symbols, book, *, until=None, house_only=False, watchlist=False):
     check_window(until)
     keys = {t: uuid5(batch, t) for t in symbols}
-    await asyncio.gather(*(prepare(t, key, house_only=house_only) for t, key in keys.items()))
-    while True:
+    if watchlist and house_only:
+        raise ValueError("Scheduled watchlist research requires all three authors")
+    prepared = await asyncio.gather(*(prepare(t, key, house_only=house_only, watchlist=watchlist)
+                                      for t, key in keys.items()))
+    keys = {t: key for (t, key), ok in zip(keys.items(), prepared) if ok}
+    if watchlist:
+        book = list(keys)
+    while keys:
         check_window(until)
         tasks, delays, pending, done = [], [], [], []
         async with async_session() as db:
@@ -131,7 +145,8 @@ async def pair(batch, symbols, book, *, until=None, house_only=False):
             await asyncio.sleep(10)
         else:
             print("Completed", done)
-            return
+            break
+    return list(keys)
 
 
 async def review(batch, symbols, *, until=None):

@@ -1,4 +1,4 @@
-"""House-only watchlist rotation for 016 and read-only legacy 012 diagnostics."""
+"""Full research for the active watchlist and read-only legacy 012 diagnostics."""
 import argparse
 import asyncio
 import json
@@ -26,6 +26,14 @@ from app.valuation_model.routes import route_for
 
 KIND = "outside_portfolio_technical_coverage_v1"
 WATCHLIST = "active_watchlist_016_v1"
+# This tag only describes the reservation. Full research uses ordinary batch
+# starting evidence so both independent workers see the same neutral inputs.
+WATCHLIST_FULL = "watchlist_full_v1"
+
+
+def batch_id(scope, day):
+    return uuid5(NAMESPACE_URL, f"equity-research/{scope}/{day}")
+
 MANIFEST = Path(__file__).resolve().parents[2] / "config/research/paper/forward-010/manifest.json"
 SPECIAL = {"bank", "fund", "utility", "reit"}
 
@@ -66,6 +74,30 @@ async def coverage_usage(db, today):
     return dict(started=len(started), house_published=len(published), house_failed=len(failed),
                 pending=len(started - published.keys() - failed), independent_attempts=len(unexpected),
                 covered=covered, independent_requests_skipped=2 * len(covered))
+
+
+async def watchlist_usage(db, today):
+    """Count actual publications by original reservation, regardless of current membership."""
+    plans = await db.scalars(select(ResearchEvidence.payload).where(
+        ResearchEvidence.payload["kind"].astext == WATCHLIST,
+        ResearchEvidence.payload["coverage_mode"].astext == WATCHLIST_FULL,
+        ResearchEvidence.payload["day"].astext.between(str(today - timedelta(days=27)), str(today))))
+    keys = [str(uuid5(batch_id(WATCHLIST, item["day"]), ticker))
+            for item in plans for ticker in item["symbols"] if ticker not in item["excluded"]]
+    rows = (await db.execute(
+        select(AssessmentRun.id, AssessmentReport.author, AssessmentReport.status)
+        .select_from(AssessmentRun)
+        .outerjoin(AssessmentReport, AssessmentReport.run_id == AssessmentRun.id)
+        .where(AssessmentRun.id.in_(keys), AssessmentRun.origin == "batch_pipeline")
+        .order_by(AssessmentReport.attempt)
+    )).all()
+    runs = {run_id for run_id, _, _ in rows}
+    latest = {(run_id, author): status for run_id, author, status in rows}
+    authors = {}
+    for author in ("house", "opus", "astra"):
+        statuses = [latest.get((run_id, author), "pending") for run_id in runs]
+        authors[author] = {k: statuses.count(k) for k in ("published", "failed", "pending")}
+    return dict(started=len(runs), authors=authors)
 
 
 def restored_anchors(error, old, now):
@@ -261,14 +293,17 @@ async def plan(db, today, run=False, manifest=MANIFEST, *, catch_up=False, watch
         # A later data import must not re-open a slot rejected at reservation.
         excluded.update(saved[0].get("excluded", []))
     reserve = run and not saved and (bool(assigned) or not catch_up)
+    mode = WATCHLIST_FULL if watchlist else HOUSE_ONLY
+    if saved:
+        mode = saved[0].get("coverage_mode", "legacy_full")
     if reserve:
-        await save_evidence(db, dict(kind=kind, day=str(today), symbols=assigned, coverage_mode=HOUSE_ONLY,
+        await save_evidence(db, dict(kind=kind, day=str(today), symbols=assigned, coverage_mode=mode,
                                      catch_up=catch_up,
                                      quote_refresh_attempted=refresh, excluded=sorted(excluded), restored=restored))
-    mode = saved[0].get("coverage_mode", "legacy_full") if saved else HOUSE_ONLY
+    usage = await watchlist_usage(db, today) if watchlist else await coverage_usage(db, today)
     return dict(scope=kind, day=str(today), coverage_mode=mode, restored=restored, reserved=bool(saved or reserve),
         catch_up=saved[0].get("catch_up", False) if saved else catch_up, symbols=assigned,
-        excluded=sorted(excluded), blocked=blocked, usage_28d=await coverage_usage(db, today),
+        excluded=sorted(excluded), blocked=blocked, usage_28d=usage,
         quotes_to_refresh=[] if run else refresh,
         quote_refresh_attempted=saved[0].get("quote_refresh_attempted", []) if saved else (refresh if run else []),
         outside=len(set(universe)-held), remaining=[s for s in due if s not in assigned],
@@ -283,17 +318,17 @@ async def execute(run, catch_up=False, watchlist=False):
             raise ValueError("Study 012 retired. No new technical coverage batches.")
         if today.weekday() not in (1, 3):
             raise ValueError("016 watchlist batches run on Pacific Tuesdays and Thursdays")
-        require_workers(house_only=True)
+        require_workers()
     async with async_session.begin() as db:
         info = await plan(db, today, run, catch_up=catch_up, watchlist=watchlist)
-    batch = uuid5(NAMESPACE_URL, f"equity-research/{info['scope']}/{today}")
+    batch = batch_id(info["scope"], today)
     print(json.dumps(dict(info, batch_id=str(batch)),indent=2), flush=True)
     if not info["reserved"] or not info["symbols"]:
         return
     active = [s for s in info["symbols"] if s not in info["excluded"]]
     # Pre-change assignments keep their original receipts. Do not resubmit them.
-    if run and active and info["coverage_mode"] == HOUSE_ONLY:
-        # Release the shared coordinator before the Monday portfolio window. Do not sleep through a weekly reset.
+    if run and active and info["coverage_mode"] == WATCHLIST_FULL:
+        # Keep the bounded window. A subscription failure cannot create a new reservation.
         end = min(datetime.combine(today, time(16, 30), PACIFIC), datetime.now(PACIFIC)+timedelta(minutes=55))
         async with async_session() as db:
             current = set(await db.scalars(select(Stock.ticker).where(Stock.active.is_(True))))
@@ -301,8 +336,9 @@ async def execute(run, catch_up=False, watchlist=False):
             active = [t for t in active if t in current - held]
         if not active:
             return
-        await pair(batch, active, active, until=end, house_only=True)
-        await export(batch, active)
+        started = await pair(batch, active, active, until=end, watchlist=True)
+        if started:
+            await export(batch, started)
     async with async_session() as db:
         print(json.dumps(await results(db, batch, info["symbols"]),indent=2))
 

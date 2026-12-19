@@ -76,6 +76,56 @@ def read_chain(folder, days, parent=None):
     return results, head
 
 
+# The public app pins the registration digest, never personal account files.
+EXPANSION = "db2ad5fefdd8ad22f200ef3c460c1e6e30ee60181f9452b55ba0c405f60f23f6"
+
+
+def phase_results(states, boundary):
+    """Use common closes. A pending legacy order can fill before the first expanded decision."""
+    start = max(account["history"][0]["session"] for account in states.values())
+    dates = [point["session"] for point in states["010"]["history"] if point["session"] >= start]
+    check(dates and dates[0] == start and (not boundary or boundary in dates))
+    results = []
+    for label, period in (("original", [d for d in dates if not boundary or d <= boundary]),
+                          ("expanded", [d for d in dates if boundary and d >= boundary])):
+        if not period:
+            continue
+        returns = {key: measure(state, period, historical=True)["returns"] for key, state in states.items()}
+        results.append(dict(phase=label, start=period[0], end=period[-1], returns=returns))
+    return results
+
+
+def technical_coverage(manifest, records, states):
+    path = ROOT / "technical-034"
+    rules = manifest["rules"]
+    if not path.exists():
+        check(records[-1]["review"] <= "2026-12-18")
+        return None
+    phase = read(path / "manifest.json")
+    check(digest(phase) == EXPANSION and phase["parents"]["forward-010"] == digest(manifest))
+    names = rules["universe"] | phase["additions"]
+    check(phase["rules"] == dict(rules, universe=names))
+    first = phase["first"]
+    expanded = [r for r in records if r["review"] >= first]
+    for folder, head in phase["heads"].items():
+        if folder == "methods-011" and "011" not in states:
+            continue
+        if folder == "open-014-015" and "014" not in states:
+            continue
+        days = ROOT / folder / "days"
+        check(digest(read(days / phase["anchor"] / "seal.json")) == head)
+        if expanded:
+            latest = expanded[-1]["review"]
+            check(read(path / folder / (latest + ".json")) ==
+                  dict(phase=EXPANSION, review=latest, head=digest(read(days / latest / "seal.json"))))
+    start = expanded[0] if expanded else {}
+    return dict(first=first, registered=sorted(names), original=sorted(rules["universe"]),
+                added=sorted(phase["additions"]), shortlist=rules["shortlist_size"],
+                context=len(rules["context_symbols"]), last_original=phase["anchor"],
+                first_recorded=start.get("review"), expanded_reviews=len(expanded),
+                periods=phase_results(states, start.get("session")))
+
+
 def study_board():
     paper = read(ROOT / "dashboard.json")
     check(paper["verified"] and paper["reviews"])
@@ -161,4 +211,5 @@ def study_board():
             except ERRORS:
                 unavailable.append(f"{left} / {right}")
     return dict(verified=paper["verified"], latest=latest, through=paper["through"], rows=rows, market=market,
-                controls=controls, pairs=pairs, match=match, unavailable=unavailable)
+                controls=controls, pairs=pairs, match=match, unavailable=unavailable,
+                coverage=technical_coverage(manifest, records, states))
