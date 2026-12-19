@@ -153,3 +153,14 @@
   .paper-tests .perf-table tr>*:is(:nth-child(3),:nth-child(4),:nth-child(6),:nth-child(7)) { display:none; }
   .paper-tests .perf-table tr>*[colspan] { text-align:right; grid-column:2/4; }
 }
+
+.tech-universe{margin:4px 0 14px;border:1px solid var(--color-rule);border-radius:10px;background:var(--color-surface)}
+.tech-universe summary{padding:11px 16px}
+.tech-universe summary::marker,.tech-universe dt{color:var(--accent)}
+.tech-universe section{border-top:1px solid var(--color-rule-soft);padding:13px 16px;line-height:1.55}
+.tech-universe section p,.tech-universe dd+dd{color:var(--color-ink-2);font-size:12px}
+.tech-universe dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:14px 24px;margin:14px 0}
+.tech-universe dt{font-weight:650}
+.tech-universe dd{margin-top:4px}
+.tech-universe p+p{margin-top:10px}
+.tech-universe strong{color:var(--color-ink)}

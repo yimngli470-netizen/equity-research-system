@@ -41,7 +41,9 @@ async def test_membership_changes_do_not_change_the_screen(db, client, monkeypat
     import app.api.reading as api
     for ticker in ("AAA", "BBB", "NEW"):
         db.add(Stock(ticker=ticker, name=ticker))
-        position = {"estimated_weight": .1} if ticker == "BBB" else {"shares": 1}
+        # Both shares-only and weight-enabled portfolio schemas use ticker membership.
+        by_weight = ticker == "BBB" and hasattr(PortfolioPosition, "estimated_weight")
+        position = {"estimated_weight": .1} if by_weight else {"shares": 1}
         db.add(PortfolioPosition(ticker=ticker, **position))
     await db.commit()
     monkeypatch.setattr(api, "study_board", lambda: {"coverage": {"original": ["AAA"], "registered": ["AAA", "BBB"]}})
