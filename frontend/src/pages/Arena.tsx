@@ -1,17 +1,18 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useLive } from './ledger';
 import './arena.css';
 
 const managers = ['astra', 'opus'] as const;
 type Manager = typeof managers[number];
 const labels = {
   astra: 'Astra', opus: 'Opus', technical: 'Technical · 010',
-  methods: 'Technical + YouTube · 011',
+  methods: 'Technical + YouTube · 011', house: 'House · 016A', timed: 'House + timing · 016B',
   spy: 'SPY', qqq: 'QQQ', capped: 'Capped SPY · 010',
 };
 type Lane = keyof typeof labels;
 const colors: Record<Lane,string> = {astra:'#14887b',opus:'#cc6c32',spy:'#758598',qqq:'#9673c4',
-  technical:'#407bd3',methods:'#9a872e',capped:'#817061'};
+  house:'#407bd3',timed:'#9468b2',technical:'#407bd3',methods:'#9a872e',capped:'#817061'};
 const lanes = Object.keys(labels) as Lane[];
 type Metric = number | null;
 type Book = {curve:number[]; equity:number; cash:number; net:number; fills:number; holdings:string[];
@@ -36,7 +37,7 @@ type Settings = {intraday?:{first:string; max_age_seconds:number; expires_second
   portfolios?:Partial<Record<Manager,Progress>>; first:string; in_progress:boolean; models:Record<Manager,string>; verified:string;
   missed:string[]; rules:{initial_cash:number; target_limit_pct:number; max_positions:number;
   slippage_bps:number; minimum_commission:number; commission_per_share:number}};
-type Live = Settings & {phase:'running'; dates:string[]; books:Board; managers:Partial<Record<Manager,Detail>>;
+type Live = Settings & {phase:'running'; head:string; dates:string[]; books:Board; managers:Partial<Record<Manager,Detail>>;
   reviews:Review[]; eligible:number; through:string|null; common:string[];
   comparison:Partial<Board>};
 export type ArenaData = Live | (Settings & {phase:'waiting'}) | {phase:'inactive'} | {phase:'unavailable'};
@@ -116,7 +117,8 @@ function ManagerBook({data, name}:{data:Live; name:Manager}) {
   </article>;
 }
 
-function Curves({dates,books,shown}:{dates:string[];books:Board;shown:Lane[]}) {
+type Lines = Partial<Record<Lane,{curve:number[]}>>;
+function Curves({dates,books,shown}:{dates:string[];books:Lines;shown:Lane[]}) {
   const [cursor, setCursor] = useState<number|null>(null);
   const index = Math.min(cursor ?? dates.length-1,dates.length-1);
   const lines=shown.map(k=>[k,books[k]!.curve] as const);
@@ -144,8 +146,46 @@ function Curves({dates,books,shown}:{dates:string[];books:Board;shown:Lane[]}) {
   </div>;
 }
 
+type Score = {curve:number[]; returns:number; drawdown:number; cash_only?:boolean};
+type HouseScores = {status:'unregistered'|'unavailable'|'in_progress'} |
+  {status:'waiting'; first:string; arena_head:string} |
+  {status:'ready'; dates:string[]; arena_head:string; books:Partial<Record<Manager,Score>> & {house:Score; timed:Score}};
+
+function HouseBenchmark({head}:{head:string}) {
+  // Only a reader opening this tab requests the comparison.
+  const {data,error} = useLive<HouseScores>('arena/house');
+  if (error || data?.status==='unavailable') return <p role="status">The House comparison is unavailable.
+    Arena reviews continue independently.</p>;
+  if (!data || data.status==='in_progress' || ('arena_head' in data && data.arena_head!==head))
+    return <p role="status">Checking for matching verified closes…</p>;
+  if (data.status==='waiting') return <p role="status">Waiting for the first shared return.
+    The <Link to="/track-record#technical">House paper accounts</Link> start {dayLabel(data.first)}.
+    A session counts once both ledgers record its close.</p>;
+  if (data.status!=='ready') return <p>House paper tracking is not registered.</p>;
+  const {dates,books}=data;
+  const rows=([...managers,'house','timed'] as const).filter(k=>books[k]);
+  return <>
+    <p>{dayLabel(dates[0])} – {dayLabel(dates.at(-1)!)} · {dates.length-1} {dates.length===2?'session':'sessions'} ·
+      Returns after costs from the first shared close.</p>
+    <Curves dates={dates} books={books} shown={rows}/>
+    <div className="perf-table arena-table" tabIndex={0}><table aria-label="Arena returns versus House">
+      <thead><tr>{['Portfolio','Net return','vs 016A','vs 016B','Max drawdown'].map(h=><th key={h}>{h}</th>)}</tr></thead>
+      <tbody>{rows.map(k=>{const b=books[k]!;return <tr key={k}>
+        <td><Key lane={k}/>{b.cash_only && <small> · Cash only</small>}</td>
+        <td className={tone(b.returns)}><strong>{fmt(b.returns)}</strong></td>
+        {(['house','timed'] as const).map(m=>{const diff=b.returns-books[m].returns;
+          return <td key={m} className={tone(diff)}>{k===m?'—':fmt(diff,' pp')}</td>;})}
+        <td>{fmt(-b.drawdown)}</td>
+      </tr>;})}</tbody>
+    </table></div>
+    {managers.filter(k=>!books[k]).map(k=><p key={k}>{labels[k]} is awaiting verification.</p>)}
+    <p>016A follows House decisions at the next open. 016B adds chart timing. Differences are in percentage points.
+      The portfolios can hold different stocks and cash balances.</p>
+  </>;
+}
+
 function Scoreboard({data}:{data:Live}) {
-  const [focus, setFocus]=useState<'common'|'latest'>('latest');
+  const [focus, setFocus]=useState<'common'|'latest'|'house'>('latest');
   const [hidden, setHidden]=useState<Lane[]>(['methods','capped','qqq']);
   const aligned=!!data.comparison.astra && !!data.comparison.opus && data.common.length>1;
   const matched=focus==='common' && aligned;
@@ -158,10 +198,13 @@ function Scoreboard({data}:{data:Live}) {
     h.filter(i=>i!==k && !shown.includes(i)));
   return <section>
     <div className="arena-heading"><h2>Performance</h2>
-      {aligned && <div className="perf-range">{(['latest','common'] as const).map(v=>
-        <button key={v} aria-pressed={focus===v} onClick={()=>setFocus(v)}>
-          {v==='common'?'Compare strategies':'Latest Arena'}</button>)}</div>}
+      <div className="perf-range" role="group" aria-label="Performance comparison">
+        <button aria-pressed={!matched && focus!=='house'} onClick={()=>setFocus('latest')}>Latest Arena</button>
+        <button aria-pressed={focus==='house'} onClick={()=>setFocus('house')}>vs House</button>
+        {aligned && <button aria-pressed={matched} onClick={()=>setFocus('common')}>vs technical</button>}
+      </div>
     </div>
+    {focus==='house' ? <HouseBenchmark head={data.head}/> : <>
     {managers.some(k=>data.managers[k]?.current) &&
       <p>Intraday estimates appear above. Rankings use completed closes through {dayLabel(dates.at(-1)!)}.</p>}
     {managers.some(k=>data.portfolios?.[k]?.through && data.portfolios[k]!.through!==data.dates.at(-1)) &&
@@ -190,6 +233,7 @@ function Scoreboard({data}:{data:Live}) {
       <p>Some studies are waiting for matching verified balances.</p>}
     {matched && <p>The technical portfolios use a fixed stock list and shorter holding periods.
       The managers can invest beyond that list. Compare exposure and drawdowns alongside returns.</p>}
+    </>}
   </section>;
 }
 
@@ -279,8 +323,11 @@ function Method({data}:{data:Settings}) {
       Splits adjust shares. Dividends enter cash on the ex-date. Cash earns no interest.
       SPY and QQQ start with the same budget and buy once. Their prices and the other paper strategies
       enter only the performance comparison. A delayed benchmark never delays a manager review.</p>
+    <p>Managers receive their own account, earlier decisions and market data. They research public sources
+      without House ratings, watchlists, trades or the other manager’s decisions.
+      Missing prices for existing positions can pause that manager. A new candidate without a price is skipped.</p>
     <p>Returns compare closing equity after modeled costs. Earlier accounts keep their positions and are
-      rebased to the first Arena close. Differences are in percentage points. Drawdown uses closing peaks.
+      rebased to the first common close. Differences are in percentage points. Drawdown uses closing peaks.
       Turnover divides the value of all buys and sells by average equity. Strategy horizons, information and exposure differ.
       <Link to="/track-record"> Fundamental forecast grades</Link> remain separate from <Link to="/track-record#technical">paper entry results</Link>.</p>
     <p>{data.intraday?'Closing valuation runs at 5:30 PM Pacific without a manager review.':'Reviews start at 5:30 PM Pacific on trading days.'} Registered from {dayLabel(data.first)} · Last verified {new Date(data.verified).toLocaleString()}.</p>
@@ -295,6 +342,7 @@ export default function Arena({data}:{data:ArenaData}) {
       <span>Paper only · US-listed stocks</span></div>
     {data.in_progress && <p role="status">Reviews publish separately as each manager finishes.</p>}
     {data.phase==='waiting' ? <p>First close {dayLabel(data.first)} · Astra and Opus each start with {cash(data.rules.initial_cash)}.</p> : <>
+      <p>Each manager selects stocks independently. House results enter only the performance comparison.</p>
       <p>{data.intraday && <>Reviews at 10:30 AM and 2:30 PM ET · </>}Latest review {reviewLabel(data.reviews.at(-1)!)} ·
         {' '}{data.eligible.toLocaleString()} listings before price checks</p>
       {data.missed.length>0 && <p className="perf-pending">Missed reviews · {data.missed.join(', ')}</p>}

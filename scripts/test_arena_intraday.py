@@ -120,6 +120,41 @@ class Intraday(unittest.TestCase):
         self.request.assert_not_called()
         self.fixture.feed.assert_not_called()
 
+    def test_intraday_is_independent_of_house_inputs_and_results(self):
+        # A broken House ledger must never be opened or become manager context.
+        import sys
+        house = self.root.parent/"timing-016"
+        house.mkdir()
+        (house/"manifest.json").write_text("PRIVATE-HOUSE-CANARY")
+        with patch.dict(sys.modules, {"app.timing": None, "app.assessments": None,
+                                      "paper_016": None, "paper_forward": None}):
+            before = arena.run("tick")
+            (house/"manifest.json").write_text("CHANGED-HOUSE-CANARY")
+            self.assertEqual(arena.run("verify")["head"], before["head"])
+        self.assertEqual(before["reviews"], {"astra":"accepted", "opus":"accepted"})
+        self.assertEqual(self.analyst.call_count, 2)
+        for call in self.analyst.call_args_list:
+            job = call.args[1]
+            prompt = job["prompt"]
+            own = "EXTRA" if job["author"] == "astra" else "OTHER"
+            self.assertEqual(set(prompt), {"portfolio", "assignment", "market", "rules", "output_schema"})
+            self.assertEqual(set(prompt["market"]), {"session", "as_of", "slot_et", "regular_quotes"})
+            self.assertEqual(set(prompt["market"]["regular_quotes"]), {own})
+            self.assertEqual(set(prompt["portfolio"]), {"cash", "equity", "holdings", "recent_activity", "prior_review"})
+            self.assertEqual(set(prompt["portfolio"]["holdings"]), {own})
+            self.assertNotIn("HOUSE-CANARY", json.dumps(job))
+
+    def test_missing_new_candidate_skips_just_that_order(self):
+        self.fixture.rows["astra"] = report(decision(target=None), decision("U1", 5), decision("U2", 5))
+        self.missing.add("U1")
+        result = arena.run("tick")
+        self.assertEqual(result["reviews"], {"astra":"accepted", "opus":"accepted"})
+        self.assertEqual(self.analyst.call_count, 2)
+        checks = self.entry("astra")["managers"]["astra"]["checks"]
+        self.assertEqual({c["symbol"]:c["status"] for c in checks},
+                         {"EXTRA":"hold", "U1":"not_ordered", "U2":"filled"})
+        self.assertEqual(sum(c.args[0] == "U1" for c in self.request.call_args_list), len(quotes.DELAYS))
+
     def test_stale_fill_expires_and_never_carries(self):
         self.stale_after_order.add("U1")
         r = arena.run("tick")

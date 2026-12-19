@@ -124,6 +124,22 @@ class Books(TestCase):
         p = plan(begin(),data,NEXT)
         self.assertEqual(p["state"]["books"]["B"]["orders"][0]["action"],"sell")
 
+    def test_unpriced_buy_and_short_history_only_affect_their_own_decisions(self):
+        data = daily()
+        for name in ("STALE", "SHORT"):
+            data["universe"].append(name)
+            data["opinions"][name] = dict(data["opinions"]["XYZ"], id=name)
+            data["bars"][name] = dict(data["bars"]["XYZ"])
+        del data["bars"]["STALE"][PREV]
+        del data["bars"]["SHORT"][shift(DAY, -10)]
+        pre = plan(initial(PREV), data, DAY)
+        self.assertEqual([o["symbol"] for o in pre["state"]["books"]["A"]["orders"]], ["SHORT", "XYZ"])
+        self.assertNotIn("STALE", pre["state"]["seen"])
+        self.assertEqual(set(job_for(pre)["prompt"]["charts"]), {"XYZ"})
+        self.assertEqual(set(pre["state"]["waiting"]), {"SHORT", "XYZ"})
+        self.assertIn(("incomplete_chart", "SHORT"), [(e["event"], e["symbol"]) for e in pre["events"]])
+        self.assertIn(("price_review", "STALE"), [(e["event"], e["symbol"]) for e in pre["events"]])
+
     def test_gaps_missing_prices_and_revised_mark(self):
         data = daily(NEXT)
         data["bars"]["XYZ"][DAY] = [120,125,99,100,1000,100]
@@ -204,6 +220,26 @@ class Receipts(TestCase):
         (self.root/"days"/DAY/"result.json").write_text("{}")
         with self.assertRaises((ValueError,KeyError)):
             replay(self.root)
+
+    def test_matched_arena_projection_uses_only_settled_marks(self):
+        from app.timing.api import projection
+        from app.timing.benchmark import comparison
+
+        (self.root/".lock").touch()
+        view = dict(phase="running", head="h", dates=[PREV, DAY, NEXT],
+                    books=dict(astra=dict(curve=[.25, .125, .50]), opus=dict(curve=[.05, .05, .30])))
+        self.run_day()
+        self.assertEqual(comparison(view, projection(self.root, self.clock))["status"], "waiting")
+        self.clock = window(NEXT)[0]
+        self.run_day(daily(NEXT, "hold", "r2"))
+        scores = comparison(view, projection(self.root, self.clock))
+        self.assertEqual(scores["dates"], [PREV, DAY])
+        self.assertAlmostEqual(scores["books"]["astra"]["returns"], -.10)
+        self.assertAlmostEqual(scores["books"]["house"]["returns"], -3.5 / 100000)
+        self.assertFalse(scores["books"]["house"]["cash_only"])
+        self.assertTrue(scores["books"]["timed"]["cash_only"])
+        self.assertEqual(self.calls, 1)
+        self.assertNotIn("XYZ", json.dumps(scores))
 
     def test_failures_do_not_cancel_immediate_orders(self):
         def fail(*args):

@@ -37,3 +37,18 @@ def timing():
         view = dict(verified=False, status="review")
     view["archive"] = companion("entries", {}).get("final")
     return view
+
+
+@router.get("/arena/house")
+def arena_house():
+    """Optional scoreboard. Neither paper runner nor the Arena feed calls this route."""
+    from app.assessments import arena
+    from .benchmark import comparison
+
+    try:
+        house = projection(ROOT, datetime.now(NY))
+        if not house.get("verified"):
+            return dict(status=house["status"])
+        return comparison(arena.view(), house)
+    except ERRORS:
+        return dict(status="unavailable")

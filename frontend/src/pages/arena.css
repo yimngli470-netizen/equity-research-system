@@ -4,6 +4,7 @@
 }
 .arena .arena-heading {margin:24px 0 6px}
 .arena .arena-heading h2 {margin:0}
+.arena .perf-range {height:auto;max-width:100%}
 .arena .arena-title {margin-top:0; justify-content:flex-start}
 .arena-title span {font-size:11px; color:var(--color-pos-fg); background:var(--color-pos-bg); padding:3px 9px; border-radius:5px; font-weight:550}
 .arena p, .arena-line, .arena-book dl {color:var(--color-ink-2); font-size:var(--text-body,13px); margin:8px 0 13px}

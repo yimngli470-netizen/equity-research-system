@@ -892,12 +892,29 @@ comparison ends at the latest common close. The evening Arena view can be one
 session ahead of the morning studies. Before two common marks there is no rank.
 
 Read net return differences in percentage points alongside peak-to-close drawdown,
-average exposure, turnover and fill count. Long-horizon valuations and the
-016 timing comparison remain in their own panels. Universe,
-time horizon, review time and risk limits differ, so these results cannot isolate
-model skill. During the session the cards show estimates at each manager's review.
-Only completed closes enter the ranking. The journal lists both reviews in Eastern time.
-Select **Compare strategies** to see the verified common window.
+average exposure, turnover and fill count. Universe, time horizon, review time
+and risk limits differ, so these results cannot isolate model skill. During the
+session the cards show estimates at each manager's review. Only completed closes
+enter the ranking. The journal lists both reviews in Eastern time. Select
+**vs technical** for 010 and 011.
+
+**vs House** is an optional display comparison. It uses 016A as the pure House
+benchmark and shows 016B separately to distinguish chart timing. Only opening
+this view requests `/api/track-record/arena/house`. The endpoint replays the
+verified 016 books and reads the verified Arena view. It returns aggregate
+performance, dates and ledger identifiers. No manager receives House reports,
+positions, signals, returns or account lists. A busy or damaged 016 ledger
+affects only this tab. The Arena worker, its receipts and its own dashboard
+do not require the comparison.
+
+Rebase every series to the same close. Registered House cash at the December 18
+close is the starting balance for the first eligible opening on December 21.
+Exclude earlier Arena gains and losses, include subsequent costs and time in cash,
+and stop at the last shared closing date. A missing interior session withholds the
+comparison. Never insert a flat day or substitute an intraday estimate. The first
+return needs the next verified close in both ledgers, normally available after
+016 settles the December 21 session on December 22. Cash only means no fills
+through the comparison date.
 
 ### Running 013 on this Mac
 
@@ -971,8 +988,11 @@ date, regular session, day range and volume. Prices must be at most 60 seconds o
 [Feed timing varies](https://help.yahoo.com/kb/SLN2321.html). A last sale is
 a simulation input and cannot guarantee an executable bid or offer. Missing,
 delayed or stale observations cannot fill an order. Retries are bounded and
-orders expire within 90 seconds. A missing holding mark before research pauses
-only its owner. A missing percentage sizing input prevents a target order.
+orders expire within 90 seconds. Each quote capture allows up to five attempts
+within its deadline. A missing holding or pending order mark before research
+pauses only its owner. A missing new candidate price skips that target. A
+missing holding price during sizing prevents percentage targets while verified
+full exits can proceed. No fresh print after submission leaves that order unfilled.
 
 Opening actions are applied once per session, checked again at the close and
 kept in `portfolios/<manager>/sessions/<date>-1030`, `-1430` and `-close`.
@@ -1193,8 +1213,14 @@ times today's open divided by today's close. Apply trades and cash costs,
 then multiply the remaining position by close divided by open. This
 fractional total-return approximation incorporates adjustments in the
 price data. It does not reproduce individual broker executions or taxes.
-A revised raw closing basis or missing required price stops accounting.
-SPY is an optional fully invested reference. A broken benchmark series is
+A revised booked close or missing settlement price for a position or opening
+order in either book stops both books before the timing call. A new unheld
+Buy without its quoted close or latest close instead records a price check
+for that ticker. Missing older chart bars defer that B timing assessment
+while the A order and other eligible charts proceed. A missing report
+does not authorize an action. 016 reads one database snapshot per morning.
+Its next scheduled run can account for intervening closes without backdating
+an opinion. SPY is an optional fully invested reference. A broken benchmark series is
 withheld. Compare the net B minus A equity gap with exposure, missed sessions,
 costs and the decision log. This measures the combined impact of timing and
 time in cash. A single sample does not establish a trading edge.
