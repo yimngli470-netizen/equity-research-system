@@ -620,19 +620,43 @@ exposure. The other additions use the corresponding sector funds. Track Record
 compares the fixed list with current holdings at read time. A new position outside
 the list is flagged and requires a prospective amendment to join the screen.
 
-Use only the following host entry point after the one-time registration.
+Use only the following host entry point after the one-time data-policy amendment.
 The original writers assume a single universe. Never run them independently.
 Keep the weekday 05:30 Pacific schedule, one bounded sleep assertion for both
 commands and the 08:30–09:30 New York review window.
 
 ```sh
-/opt/homebrew/bin/python3 -B scripts/paper_technical_phase.py tick
-/opt/homebrew/bin/python3 -B scripts/paper_technical_phase.py verify
+/opt/homebrew/bin/python3 -B scripts/paper_technical_review.py tick
+/opt/homebrew/bin/python3 -B scripts/paper_technical_review.py verify
 ```
 
-A single read-only collection must qualify all 34 eligible names and 13 context
-symbols. A gap blocks the day. Only a freshly sealed 010 review enables the
-companion assessments. Preserve the SPY test in 010/011 and the five-name
+The pre-launch December 19 data amendment leaves the original 034
+registration intact. It pins the new runner and data checks in
+`technical-034/data-policy.json`. Never repeat admission or start the older
+phase writer. The four strategies share the following pre-open procedure.
+
+1. Try one complete read-only capture of the previous exchange session. If any
+   history is unavailable, retry up to twice, starting at least five minutes
+   apart. The nominal Pacific times are 05:30, 05:35 and 05:40. Stop on full
+   data. Do not start a retry with 33½ minutes or less before the open.
+   Existing market-open and assessment deadlines also apply.
+2. Use the final attempt alone. Never mix observations, substitute instruments,
+   splice prices or choose an earlier more favorable screen. Keep all attempts.
+   Require SPY plus every held or pending symbol in all 38 paper accounts,
+   including rules, random and passive controls. Require at least 90% each of
+   34 eligible names and 13 benchmarks (31 and 12 respectively).
+3. On a qualifying partial day, drop missing symbols from every screen.
+   Preserve sector caps even if a reference ETF is absent. The effective
+   policy names the exclusions in `excluded_unavailable_today`. Raw captures,
+   result gaps and the market receipt preserve the evidence. Track Record
+   distinguishes partial, skipped and complete reviews.
+4. Seal a data-only outage for the day without research or orders. The next
+   qualified morning accounts for existing orders and protection in sequence.
+   Never reconstruct missed decisions. Retain prior observation pins while a
+   symbol is absent. Revisions, integrity failures or interrupted transactions
+   require review and do not qualify for automatic retry.
+
+Only a freshly sealed 010 review enables the companion assessments. Preserve the SPY test in 010/011 and the five-name
 momentum and trend shortlist in each pair. Reviewed lessons go only to 011/015.
 At most one isolated subscription call per strategy is allowed, with larger
 inputs possible. The rules and 32 random rankings share the expanded list.

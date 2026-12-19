@@ -1,6 +1,12 @@
 import { useLive } from './ledger';
 
+type MarketCheck = {
+  review:string; status:'complete'|'partial'|'too_late'|'blocked'|'unavailable'; attempts:number;
+  stocks:number|null; context:number|null; missing:string[]; required_missing:string[]; below_minimum:string[];
+};
+
 export type Coverage = {
+  data_policy?:{limit:number; spacing:number; minimum:number; latest:MarketCheck|null}|null;
   first:string; last_original:string; first_recorded:string|null; expanded_reviews:number;
   registered:string[]; original:string[]; added:string[]; missing:string[]; context:number;
   holdings:number; covered:number; original_covered:number; shortlist:number;
@@ -12,17 +18,27 @@ const names:Record<string,string> = {rules:'Rules',random:'Random',spy:'SPY'};
 
 export function TechnicalCoverage({coverage:c}:{coverage?:Coverage|null}) {
   if (!c) return null;
-  const active = !!c.first_recorded;
+  const policy = c.data_policy;
+  const check = policy?.latest;
+  const skipped = check && !['complete','partial'].includes(check.status);
   const intervals = c.periods.filter(p=>p.start!==p.end);
   return <details className="perf-details paper-coverage tech-universe">
     <summary>
-      {c.registered.length} names {active?'screened since '+c.first_recorded:'registered from '+c.first}
+      {c.registered.length} names registered from {c.first}
       <span>{c.holdings>0 && <>{c.covered}/{c.holdings} current holdings · </>}Up to {c.shortlist} shortlisted</span>
+      {skipped && <span className="perf-red">{check.review} · Review skipped · {check.status==='too_late'?'Too late':check.required_missing.length?'Missing '+check.required_missing.join(', '):'Insufficient data'}</span>}
+      {check?.status==='partial' && <span>{check.review} · Excluded {check.missing.join(', ')}</span>}
       {c.missing.length>0 && <span className="perf-red">Outside screen · {c.missing.join(', ')}</span>}
     </summary>
     <section>
-      <p>{active ? c.expanded_reviews+' expanded 010 reviews recorded.' : 'Waiting for the first verified expanded review.'}
-        {' '}All four strategies rank the same names. The SPY filter can block entries in 010 and 011.</p>
+      {check && <p><strong>{check.review} · {check.attempts} data {check.attempts===1?'attempt':'attempts'}</strong>
+        {check.stocks!=null && <> · {check.stocks}/{c.registered.length} stocks and funds · {check.context}/{c.context} benchmarks</>}
+        {check.below_minimum.length>0 && <> · Below minimum for {check.below_minimum.join(' and ')}</>}
+        {skipped && <> · No new analyst decisions</>}</p>}
+      <p>{c.first_recorded ? c.expanded_reviews+' expanded 010 reviews recorded.' : 'Waiting for the first verified expanded review.'}
+        {' '}All four strategies rank the same available names. The SPY filter can block entries in 010 and 011.</p>
+      {policy && <p>Up to {policy.limit} data checks, {policy.spacing} minutes apart. Each group needs {policy.minimum}% coverage.
+        {' '}SPY, paper positions and pending orders always require valid data. Only the final capture goes to the analysts.</p>}
       <dl>
         <div>
           <dt>Added · {c.added.length}</dt>

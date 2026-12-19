@@ -1,4 +1,6 @@
 """Verified forward comparisons, isolated from the paper writers and research queue."""
+import hashlib
+import json
 from statistics import median
 
 from app.assessments.arena import ERRORS, check, measure, read, sealed
@@ -95,6 +97,40 @@ def phase_results(states, boundary):
     return results
 
 
+DATA_POLICY = "69fe4b5439a9369a17c60a2578ab958815587881f5b85b2488638b2ff83fa079"
+
+
+def market_status(path, latest):
+    """Distinguish a data-only failure from an actual decision to stay in cash."""
+    policy = path / "data-policy.json"
+    if not policy.exists():
+        return None
+    spec = read(policy)
+    check(digest(spec) == DATA_POLICY and spec["parent"] == EXPANSION)
+    info = dict(limit=spec["attempts"], spacing=spec["spacing_seconds"] // 60,
+                minimum=spec["minimum_percent_each"], latest=None)
+    failed = max((p.stem for p in (path / "unavailable").glob("*.json")), default="")
+    day = max(latest, failed)
+    if day < spec["first"]:
+        return info
+    recorded = day == latest
+    folder = ROOT / "forward-010" / ("days" if recorded else "attempts") / day
+    hashes = read(folder / "seal.json")["hashes"] if recorded else read(path / "unavailable" / (day + ".json"))
+    raw = (folder / "market.json").read_bytes()
+    check(hashlib.sha256(raw).hexdigest() == hashes["market.json"])
+    receipt = json.loads(raw)
+    attempts = receipt["attempts"]
+    check(receipt["amendment"] == DATA_POLICY and receipt["review"] == day
+          and len(attempts) <= info["limit"]
+          and recorded == (receipt["status"] in {"partial", "complete"}))
+    final = attempts[-1] if attempts else {}
+    info["latest"] = dict(review=day, status=receipt["status"], attempts=len(attempts),
+                          missing=final.get("missing", []), required_missing=final.get("required_missing", []),
+                          below_minimum=final.get("below_minimum", []), stocks=final.get("stocks"),
+                          context=final.get("context"))
+    return info
+
+
 def technical_coverage(manifest, records, states):
     path = ROOT / "technical-034"
     rules = manifest["rules"]
@@ -120,6 +156,7 @@ def technical_coverage(manifest, records, states):
                   dict(phase=EXPANSION, review=latest, head=digest(read(days / latest / "seal.json"))))
     start = expanded[0] if expanded else {}
     return dict(first=first, registered=sorted(names), original=sorted(rules["universe"]),
+                data_policy=market_status(path, records[-1]["review"]),
                 added=sorted(phase["additions"]), shortlist=rules["shortlist_size"],
                 context=len(rules["context_symbols"]), last_original=phase["anchor"],
                 first_recorded=start.get("review"), expanded_reviews=len(expanded),
