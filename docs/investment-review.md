@@ -861,7 +861,7 @@ companies. A daily review can leave the entire book unchanged.
 
 | Decision | How the Arena handles it |
 | --- | --- |
-| Research | Astra and Opus receive the same mandate and session time. Each sees only its own account, original holding theses, recent activity and previous report. They use separate subscription sessions with public web research. Neither receives house signals, a shortlist or the other manager's work. |
+| Research | Astra and Opus receive the same mandate and reference session. Each sees only its own account, original holding theses, recent activity and previous report. They use separate subscription sessions with public web research. Neither receives house signals, a shortlist or the other manager's work. |
 | Eligibility | Check new tickers against the [Nasdaq Trader directory](https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs) and a regular US equity bar in USD. Common stocks, REITs and exchange-listed ADRs can qualify. Unsupported listings and unverified prices are recorded without an order. |
 | Allocation | Up to 12 positions. New targets are capped at 15% each. Hold preserves shares even when a market move has raised a weight. A target can add or trim. A zero-weight sale exits. No short sales, leverage or derivatives. |
 | Fill | Size whole shares from the prior close. Apply the next regular opening price with 5 bp of adverse slippage per side and $0.005 per share, minimum $1 per fill. Process sales first, then buys in priority order subject to available cash. |
@@ -915,14 +915,33 @@ On December 17 a revised SPY price blocked the old combined review before
 either analyst ran. A one-time `separate --expected-head <verified-head>`
 transition links that combined history to the manager-only policy. It verifies
 the original evidence and preserves the earlier balances, corrections and
-missed review. Fresh registrations start with the independent policy.
+missed review.
 
-The runner checks listings, holding marks, fills, model receipts and balances.
-A revised stock price outside the original tolerance still requires review.
-For an existing holding with no order, if only the reported open falls outside
-the range, the latest close may be marked when the provider's regular session
-time, volume, high, low and price corroborate it. The disputed open is discarded.
-Any actual fill requires a valid opening bar.
+On December 18 the closing price for a holding in Astra's portfolio was missing
+from the daily bar. The original runner checked the union of both portfolios
+before starting either review. The one-time `isolate --expected-head <verified-head>`
+transition keeps the shared history and starts a separate receipt chain for each
+manager. Fresh registrations use this arrangement automatically.
+
+Each manager verifies listings, holding marks, fills, model receipts and balances
+under `portfolios/astra/` or `portfolios/opus/`. Each publishes as soon as its
+review is verified. A market data gap leaves that manager at its previous mark.
+A damaged receipt or an interrupted attempt pauses only its owner. The cards show
+individual closing dates. The comparison uses the latest shared close.
+
+A price gap before research can be retried in the same review window with
+`tick --manager astra` or `tick --manager opus`. A sealed review, including an
+analyst failure, cannot be commissioned again. On the next successful review
+the book accounts for any intervening opens and closes without inventing decisions.
+
+The simulator sizes whole shares from a verified closing price. A live quote seen
+during research cannot cause an immediate fill. When an existing holding has no
+order and its daily open is inconsistent, the runner discards that open. If the
+daily close is missing, it can use the regular session print only when it is
+within the day's range, timestamped within ten minutes of the closing bell,
+and matches the bar's high, low and volume metadata. An actual fill still
+requires a valid opening bar. A revision to a previously booked stock close
+outside the original tolerance requires review.
 
 Astra and Opus publish first. Each index then uses its own quote receipts
 under `indexes/`. A revision to an already held index within 0.10% keeps the

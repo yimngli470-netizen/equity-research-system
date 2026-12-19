@@ -195,3 +195,46 @@ class ArenaView(unittest.TestCase):
         store(self.folder/"independent.json",dict(record=dict(note,previous="changed"),
                                                   digest=arena.digest(note,ascii_only=True)))
         self.assertEqual(arena.view(), {"phase":"unavailable"})
+
+    def test_portfolio_dates_and_independent_receipt_validation(self):
+        self.reg["scope"] = "managers"
+        self.head = arena.digest(self.reg)
+        self.publish(2,arena.MANAGERS)
+        parent, day, last = self.head, self.days[3], self.days[2]
+        link = dict(after=self.days[2], previous=parent, protocol=self.reg)
+        store(self.folder/"portfolios.json", dict(record=link,digest=arena.digest(link,ascii_only=True)))
+        origin = arena.digest(link)
+        rows = {k:dict(head=arena.digest(dict(previous=origin,manager=k)), through=self.days[1],
+                       last_review=self.days[1], days=[], missed=[]) for k in arena.MANAGERS}
+
+        def add(k):
+            path = self.folder/"portfolios"/k/"days"/day
+            value = dict(day=day, session=last, eligible=5500,
+                         accounts={k:account(self.days[:3],[100000,105000,90000])},
+                         managers={k:dict(self.at,status="accepted")})
+            rows[k] = dict(head=seal(path,rows[k]["head"],value),days=[day],through=last,
+                           last_review=last,missed=[])
+
+        def view():
+            head = arena.digest(dict(previous=origin,heads={k:v["head"] for k,v in rows.items()}))
+            store(self.folder/"dashboard.json", dict(head=head,verified="today",days=self.recorded,
+                                                   missed=[],parent=parent,portfolios=rows))
+            return arena.view()
+
+        add("opus")
+        rows["astra"]["gap"] = last
+        v = view()
+        self.assertEqual(v["dates"], self.days[:2])
+        self.assertEqual(v["books"]["opus"]["equity"],105000)
+        self.assertEqual(v["managers"]["opus"]["latest"]["equity"],90000)
+        self.assertEqual(v["reviews"][-1]["managers"]["astra"]["status"], "no_review")
+        self.assertEqual(v["portfolios"]["astra"]["gap"],last)
+        self.assertEqual(v["portfolios"]["opus"]["head"],rows["opus"]["head"])
+        add("astra")
+        self.assertEqual(view()["dates"],self.days[:3])
+        store(self.folder/"portfolios"/"astra"/"days"/day/"result.json",{})
+        v = view()
+        self.assertEqual(v["phase"],"running")
+        self.assertTrue(v["portfolios"]["astra"]["unavailable"])
+        self.assertNotIn("astra",v["books"])
+        self.assertEqual(v["books"]["opus"]["equity"],90000)

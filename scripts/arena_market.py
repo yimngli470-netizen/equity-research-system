@@ -94,15 +94,16 @@ def parse(symbol, payload, days, *, anchor=None, mark_only=False):
                     and math.isclose(meta["regularMarketDayLow"], bar["low"], abs_tol=.01),
                     "Unconfirmed regular close for " + symbol)
             if bar["close"] is None:
-                require(not disputed, "Unconfirmed close on disputed bar")
-                bar.update(close=meta["regularMarketPrice"], source="regularMarketPrice")
+                # A corroborated regular-session print can value an existing position.
+                # When the opening price is disputed it is never available for execution.
+                bar.update(close=f.number(meta["regularMarketPrice"], True), source="regularMarketPrice")
             else:
                 require(math.isclose(meta["regularMarketPrice"], bar["close"], abs_tol=.01),
                         "Conflicting regular close for " + symbol)
         f.validate_bar(bar, close_only=disputed)
         if disputed:
             del bar["open"]
-            bar["source"] = "verified_close_only"
+            bar["source"] = bar.get("source", "verified_close_only")
         records[day] = {**bar, "split": 1., "dividend": 0.}
     require(sorted(records) == days, "Missing completed daily price for " + symbol)
     for kind, rows in actions.items():
@@ -140,9 +141,9 @@ def prices(path, symbols, days, record, optional=False, *, anchor=None, marks_on
         saved = f.read(file)
         try:
             return parse(s, saved["data"], days, anchor=anchor, mark_only=s in marks_only)
-        except (ValueError, KeyError, TypeError, IndexError, ArithmeticError):
+        except (ValueError, KeyError, TypeError, IndexError, ArithmeticError) as exc:
             if not optional:
-                raise
+                raise ValueError(f"{s} price verification failed: {exc}") from exc
             return None
     if not symbols:
         return {}

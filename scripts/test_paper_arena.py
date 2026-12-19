@@ -47,7 +47,9 @@ class Arena(unittest.TestCase):
         self.feed = stack.enter_context(patch.object(market, "fetch", side_effect=self.fetch))
         self.rows = {"astra":report(decision()), "opus":report(decision("OTHER", 5))}
         self.set_day(0)
-        arena.run("register")
+        # Exercise historical combined receipts and the transition in the same suite.
+        f.write_once(self.root/"manifest.json", arena.registration(SESSIONS[0]))
+        arena.run("verify")
 
     def set_day(self, i):
         self.i = i
@@ -472,6 +474,107 @@ class Arena(unittest.TestCase):
             self.assertEqual(arena.run("verify")["head"], r["head"])
             self.assertIn("unavailable", r["benchmarks"])
         self.assertEqual(self.analyst.call_count, 2)
+
+    def test_corroborated_close_only_on_disputed_bar_never_fills(self):
+        pkg = chart("CAT", SESSIONS[:1])
+        data = pkg["chart"]["result"][0]
+        data["indicators"]["quote"][0].update(open=[565.755], low=[567.], high=[579.72], close=[None])
+        close = int(datetime.fromisoformat("2026-12-15T21:00:00Z").timestamp())
+        data["meta"].update(regularMarketTime=close+3, regularMarketVolume=1234, regularMarketDayLow=567.,
+                            regularMarketDayHigh=579.72, regularMarketPrice=571.11)
+        bar = market.parse("CAT", pkg, SESSIONS[:1], mark_only=True)[SESSIONS[0]]
+        self.assertEqual(bar["close"], 571.11)
+        self.assertEqual(bar["source"], "regularMarketPrice")
+        self.assertNotIn("open", bar)
+        with self.assertRaisesRegex(ValueError, "geometry"):
+            market.parse("CAT", pkg, SESSIONS[:1])
+        for change in [dict(regularMarketVolume=1), dict(regularMarketTime=close+640),
+                       dict(regularMarketDayLow=565.), dict(regularMarketPrice=580.),
+                       dict(regularMarketPrice=False), dict(regularMarketPrice=float("nan"))]:
+            copy = deepcopy(pkg)
+            copy["chart"]["result"][0]["meta"].update(change)
+            with self.assertRaises(ValueError):
+                market.parse("CAT", copy, SESSIONS[:1], mark_only=True)
+
+    def isolate_after_opening(self):
+        initial = arena.run("tick")
+        with self.assertRaisesRegex(ValueError, "verified manager head"):
+            arena.run("isolate", "wrong")
+        prior = f.files(self.root/"days")
+        migrated = arena.run("isolate", initial["head"])
+        self.assertEqual(migrated["accounts"], initial["accounts"])
+        self.assertEqual(f.files(self.root/"days"), prior)
+        self.assertEqual(arena.run("verify")["head"], migrated["head"])
+        self.analyst.reset_mock()
+        self.rows = {"astra":report(decision(target=None)), "opus":report(decision("OTHER",None))}
+        self.set_day(1)
+
+    def test_price_gap_allows_peer_to_finish_and_retry_only_the_missing_manager(self):
+        self.isolate_after_opening()
+        def no_open(url):
+            if "/EXTRA?" in url:
+                pkg = chart("EXTRA", SESSIONS[:2])
+                pkg["chart"]["result"][0]["indicators"]["quote"][0]["open"][-1] = 94.
+                return json.dumps(pkg)
+            return self.fetch(url)
+        self.feed.side_effect = no_open
+        partial = arena.run("tick")
+        self.assertEqual(partial["reviews"], dict(astra="data_gap", opus="accepted"))
+        self.assertEqual(partial["accounts"]["astra"]["pending"], 1)
+        self.assertEqual(partial["accounts"]["opus"]["pending"], 0)
+        self.assertEqual(partial["portfolios"]["astra"]["through"], SESSIONS[0])
+        self.assertEqual(partial["portfolios"]["opus"]["through"], SESSIONS[1])
+        self.assertEqual(partial["through"], SESSIONS[0])
+        self.assertEqual(arena.run("verify")["reviews"], partial["reviews"])
+        completed = self.root/"portfolios"/"opus"/"days"
+        original = f.files(completed)
+        self.assertEqual(self.analyst.call_count, 1)
+        self.assertEqual(self.analyst.call_args.args[1]["author"], "opus")
+        self.feed.side_effect = self.fetch
+        caught_up = arena.run("tick")
+        self.assertEqual(caught_up["actions"], dict(astra="recorded", opus="already_recorded"))
+        self.assertEqual(caught_up["through"], SESSIONS[1])
+        self.assertEqual(caught_up["accounts"]["astra"]["equity"], 99994.)
+        self.assertEqual(caught_up["portfolios"]["opus"],partial["portfolios"]["opus"])
+        self.assertEqual(original, f.files(completed))
+        self.assertEqual(arena.run("tick",manager="astra")["status"], "already_recorded")
+        self.assertEqual(self.analyst.call_count, 2)
+        self.feed.reset_mock()
+        self.assertEqual(arena.run("verify")["head"],caught_up["head"])
+        self.feed.assert_not_called()
+
+    def test_damaged_peer_or_interruption_does_not_freeze_other_book(self):
+        self.isolate_after_opening()
+        self.assertEqual(arena.run("tick")["reviews"],dict(astra="accepted",opus="accepted"))
+        self.set_day(2)
+        branch = self.root/"portfolios"/"opus"
+        (branch/"attempts"/"incomplete").mkdir()
+        r = arena.run("tick")
+        self.assertEqual(r["reviews"],dict(astra="accepted", opus="blocked"))
+        self.assertIn("Unsealed", r["portfolios"]["opus"]["blocked"])
+        self.assertEqual(self.analyst.call_count, 3)
+        self.set_day(3)
+        (branch/"days"/SESSIONS[2]/"result.json").write_text("{}")
+        r = arena.run("tick")
+        self.assertIn("seal",r["portfolios"]["opus"]["blocked"])
+        self.assertEqual(r["portfolios"]["astra"]["through"], SESSIONS[3])
+        self.assertNotIn("opus",r["accounts"])
+        self.assertEqual(self.analyst.call_count, 4)
+
+    def test_fresh_portfolios_and_registration_guard(self):
+        with patch.object(arena,"ROOT",self.root/"new"):
+            arena.run("register")
+            r = arena.run("tick")
+            self.assertEqual(r["status"], "recorded")
+            self.assertEqual(r["benchmarks"]["spy"]["through"], SESSIONS[0])
+            for k in arena.MODELS:
+                day = arena.ROOT/"portfolios"/k/"days"/SESSIONS[1]
+                self.assertEqual(set(f.read(day/"result.json")["accounts"]), {k})
+                self.assertEqual(set(f.model.load(day/"start.json")["jobs"]), {k})
+            with patch.dict(book.RULES, slippage_bps=100):
+                with self.assertRaisesRegex(ValueError,"protocol"):
+                    arena.run("tick")
+            self.assertEqual(self.analyst.call_count,2)
 
     def test_disputed_open_cannot_fill_or_override_an_unverified_mark(self):
         pkg = chart("EXTRA", SESSIONS[:1])

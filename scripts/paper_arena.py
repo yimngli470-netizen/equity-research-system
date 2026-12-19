@@ -1,6 +1,6 @@
 """Paper Arena 013. One after-close review per manager, prospective simulation only."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, timedelta
 import fcntl
 import json
@@ -61,6 +61,15 @@ def registration(first):
                 outcome="Change in marked equity after costs versus SPY and QQQ from the same start")
 
 
+def previous_policy(policy):
+    # Exact versions in the signed-off combined manager protocol. Keep the original
+    # evidence verifiable even though new reviews use independent files and clocks.
+    sources = dict(policy["source"])
+    sources["paper_arena.py"] = "6b60451945c805257587c1905dbb8a08c10c88c7afe128e469d6b146ff137ed5"
+    sources["arena_market.py"] = "6e34a5f9867028206e7e7e6a3fad4c14db6986b1c7632db6ab6337e7b006ee3d"
+    return dict(policy, source=sources)
+
+
 def original_registration(first):
     current = registration(first)
     del current["scope"]
@@ -68,10 +77,10 @@ def original_registration(first):
 
 
 def mark(path, states, session, record):
-    anchor = states["astra"]["last_session"]
+    anchor = next(iter(states.values()))["last_session"]
     days = f.sessions(anchor or session, f.next_session(session))
     combined = set(states) == set(MODELS) | set(PASSIVE)
-    require(combined or set(states) == set(MODELS), "Unexpected Arena accounts")
+    require(combined or set(states) <= set(MODELS), "Unexpected Arena accounts")
     pending = {o["symbol"] for state in states.values() for o in state["pending"]}
     held = {s for state in states.values() for s in state["positions"]}
     symbols = pending | held
@@ -94,7 +103,7 @@ def prepare(session, at, head, states, memory, benchmarks, directory):
         public["reference_closes"] = benchmarks
         for key, symbol in PASSIVE.items():
             book.benchmark(states[key], symbol, benchmarks[symbol], at)
-    jobs = {k: question(k, day, public, states[k], book.RULES, memory.get(k)) for k in MODELS}
+    jobs = {k: question(k, day, public, states[k], book.RULES, memory.get(k)) for k in MODELS if k in states}
     start = dict(day=day, session=session, at=at, previous=head, directory=f.digest(directory),
                  jobs={k: f.model.digest(v) for k,v in jobs.items()})
     if benchmarks is not None:
@@ -148,7 +157,7 @@ def attempt(path, start, job, state, listed):
 
 
 def resolve(path, start, states, jobs, listed, outcomes, memory):
-    require(set(outcomes) == set(MODELS), "Missing outcome")
+    require(set(outcomes) == set(jobs) == set(states).intersection(MODELS), "Missing outcome")
     records = {}
     for name, job in jobs.items():
         status, at = outcomes[name]["status"], outcomes[name]["at"]
@@ -168,14 +177,15 @@ def resolve(path, start, states, jobs, listed, outcomes, memory):
     return dict(day=start["day"], session=start["session"], eligible=len(listed), accounts=states, managers=records)
 
 
-def tick(reg, head, states, memory, last):
+def tick(reg, head, states, memory, last, *, folder=None):
+    folder = ROOT if folder is None else folder
     session = review_session(f.now())
     if not session or session < reg["first"]:
         return "outside_window"
     if last and session <= last:
         return "already_recorded"
     day = f.next_session(session)
-    path = ROOT / "attempts" / day
+    path = folder / "attempts" / day
     path.mkdir(parents=True, exist_ok=False)
     try:
         directory = market.fetch(market.DIRECTORY)
@@ -186,22 +196,21 @@ def tick(reg, head, states, memory, last):
         start, jobs = prepare(session, at, head, marked, memory, benchmarks, directory)
     except Exception as exc:
         # A data gap before research produces no decision. Retain the evidence separately.
-        f.write_once(path/"gap.json", dict(at=f.now(), error=str(exc)[:350]))
-        dest = ROOT/"gaps"/(day + "-" + f.digest(f.files(path))[:12])
+        f.write_once(path/"gap.json", dict(at=f.now(), session=session, error=str(exc)[:350]))
+        dest = folder/"gaps"/(day + "-" + f.digest(f.files(path))[:12])
         dest.parent.mkdir(exist_ok=True)
         path.rename(dest)
         raise
     f.model.publish(path/"start.json", start)
     require(stamp(f.now()) < bounds(session)[1], "Late opening instruction")
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = {k: pool.submit(attempt, path, start, job, dict(marked[k], pending=[]), listed)
-                   for k, job in jobs.items()}
-        outcomes = {k: v.result() for k, v in futures.items()}
+    # Each live branch has one manager. The legacy launch fixture also supports a joint day.
+    outcomes = {k: attempt(path, start, job, dict(marked[k], pending=[]), listed)
+                for k, job in jobs.items()}
     f.write_once(path/"outcomes.json", outcomes)
     result = resolve(path, start, marked, jobs, listed, outcomes, memory)
     f.write_once(path/"result.json", result)
     f.write_once(path/"seal.json", dict(previous=head, hashes=f.files(path)))
-    dest = ROOT/"days"/day
+    dest = folder/"days"/day
     dest.parent.mkdir(exist_ok=True)
     path.rename(dest)
     return "recorded"
@@ -277,13 +286,32 @@ def launch_amendment(original, start, head, states, jobs, listed, memory, curren
 
 
 
+def read_day(reg, path, head, states, memory, last_review):
+    seal = f.read(path / "seal.json")
+    require(seal == dict(previous=head, hashes=f.files(path)), "Changed Arena seal " + path.name)
+    start = f.model.load(path/"start.json")
+    session = start["session"]
+    require(session >= reg["first"] and f.next_session(session) == path.name
+            and (not last_review or session > last_review), "Review sequence mismatch")
+    marked, benchmarks = mark(path, states, session, False)
+    directory = f.read(path/"listings.json")
+    listed = market.listings(directory, session, start["at"])
+    inputs, jobs = prepare(session, start["at"], head, marked, memory, benchmarks, directory)
+    require(start == inputs, "Changed decision inputs")
+    expected = resolve(path, inputs, marked, jobs, listed, f.read(path/"outcomes.json"), memory)
+    require(expected == f.read(path/"result.json"), "Research or portfolio replay mismatch")
+    head, states = f.digest(seal), expected["accounts"]
+    return head, states, start, jobs, listed
+
+
 def replay(reg, command="verify", expected_head=None):
     active = registration(reg["first"])
     standalone = reg.get("scope") == "managers"
     link = ROOT / "independent.json"
     transition = f.model.load(link) if link.exists() else None
     if transition:
-        require(not standalone and transition["protocol"] == active, "Changed independent Arena protocol")
+        require(not standalone and transition["protocol"] in (active, previous_policy(active)),
+                "Changed independent Arena protocol")
     current = active if standalone else original_registration(reg["first"])
     prior = average.prior_protocol(current)
     upgraded = reg == launch_protocol(prior)
@@ -303,21 +331,8 @@ def replay(reg, command="verify", expected_head=None):
     memory, days = {}, []
     last_review = None
     for path in sorted((ROOT/"days").glob("*")):
-        seal = f.read(path / "seal.json")
-        require(seal == dict(previous=head, hashes=f.files(path)), "Changed Arena seal " + path.name)
-        start = f.model.load(path/"start.json")
-        session = start["session"]
-        require(session >= reg["first"] and f.next_session(session) == path.name
-                and (not last_review or session > last_review), "Review sequence mismatch")
-        last_review = session
-        marked, benchmarks = mark(path, states, session, False)
-        directory = f.read(path/"listings.json")
-        listed = market.listings(directory, session, start["at"])
-        inputs, jobs = prepare(session, start["at"], head, marked, memory, benchmarks, directory)
-        require(start == inputs, "Changed decision inputs")
-        expected = resolve(path, inputs, marked, jobs, listed, f.read(path/"outcomes.json"), memory)
-        require(expected == f.read(path/"result.json"), "Research or portfolio replay mismatch")
-        head, states = f.digest(seal), expected["accounts"]
+        head, states, start, jobs, listed = read_day(reg, path, head, states, memory, last_review)
+        last_review = start["session"]
         if legacy and not days:
             head, states = launch_amendment(path, start, head, states, jobs, listed, memory, base, command)
         if upgraded and path.name == average.DAY:
@@ -339,23 +354,149 @@ def replay(reg, command="verify", expected_head=None):
     return head, states, memory, days
 
 
-def run(command, expected_head=None):
+def branch_history(name, spec, origin, initial, prior, old_days, last):
+    """Recompute only this manager's decisions. Nothing in a sibling's folder is read."""
+    folder = ROOT/"portfolios"/name
+    head = f.digest(dict(previous=origin, manager=name))
+    states = {name: initial}
+    memory = {name: prior} if prior else {}
+    days = []
+    for path in sorted((folder/"days").glob("*")):
+        head, states, start, _, _ = read_day(spec, path, head, states, memory, last)
+        last = start["session"]
+        days.append(path.name)
+    all_days = old_days + days
+    due = f.sessions(spec["first"], all_days[-1]) if all_days else []
+    summary = dict(head=head, days=days, through=states[name]["last_session"], last_review=last,
+                   missed=[d for d in due if f.next_session(d) not in all_days])
+    if days:
+        manager = f.read(folder/"days"/days[-1]/"result.json")["managers"][name]
+        summary["review"] = manager["status"]
+    elif old_days:
+        path = ROOT/"days"/old_days[-1]
+        if len(old_days) == 1 and (ROOT/"launch-receipt").exists():
+            path = ROOT/"launch-receipt"
+        summary["review"] = f.read(path/"result.json")["managers"][name]["status"]
+        if name == "astra" and old_days[-1] == average.DAY and (ROOT/average.FOLDER).is_dir():
+            summary["review"] = "assumed"
+    if any((folder/"attempts").glob("*")):
+        summary["blocked"] = "Unsealed attempt. Preserve for inspection."
+    gaps = sorted((folder/"gaps").glob("*/gap.json"))
+    if gaps:
+        gap = f.read(gaps[-1])
+        if not last or gap["session"] > last:
+            summary["gap"] = gap["session"]
+    return summary, states, memory
+
+
+def publish_branches(parent, origin, old_days, summaries):
+    heads = {k: v["head"] for k, v in summaries.items()}
+    head = f.digest(dict(previous=origin, heads=heads))
+    common_misses = sorted(set.intersection(*(set(v["missed"]) for v in summaries.values())))
+    projection = dict(head=head, verified=f.now(), days=old_days, missed=common_misses,
+                      parent=parent, portfolios=summaries)
+    f.snapshot(ROOT/"dashboard.json", projection)
+    return projection
+
+
+def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager):
+    require(link["previous"] == parent and link["protocol"] == registration(reg["first"])
+            and link["after"] == (old_days[-1] if old_days else None), "Changed portfolio protocol or parent")
+    origin = f.digest(link)
+    last = f.read(ROOT/"days"/old_days[-1]/"result.json")["session"] if old_days else None
+    summary, states, memory, status = {}, {}, {}, {}
+    prev = ROOT/"dashboard.json"
+    published = f.read(prev).get("portfolios", {}) if prev.exists() else {}
+
+    def verify(name):
+        try:
+            row, account, history = branch_history(name, reg, origin, initial[name], prior.get(name), old_days, last)
+            prior_days = published.get(name, {}).get("days", [])
+            require(row["days"][:len(prior_days)] == prior_days, "Previously published decision missing")
+            summary[name], states[name], memory[name] = row, account, history
+        except Exception as exc:
+            # Preserve the last published commitment. The affected book is withheld.
+            summary[name] = dict(published.get(name, dict(head=None, days=[], missed=[], through=None)),
+                                 blocked=str(exc)[:250], unavailable=True)
+
+    for k in MODELS:
+        verify(k)
+    if command == "tick":
+        with ThreadPoolExecutor(max_workers=len(MODELS)) as pool:
+            tasks = {}
+            for k, row in summary.items():
+                if row.get("blocked") or (manager and manager != k):
+                    continue
+                tasks[pool.submit(tick, reg, row["head"], states[k], memory[k],
+                                  row["last_review"], folder=ROOT/"portfolios"/k)] = k
+            for task in as_completed(tasks):
+                name = tasks[task]
+                try:
+                    status[name] = task.result()
+                except Exception as exc:
+                    status[name] = "failed"
+                    failure = str(exc)[:250]
+                verify(name)
+                if status[name] == "failed":
+                    summary[name]["error"] = failure
+                # The faster peer is visible even while the other is researching.
+                publish_branches(parent, origin, old_days, summary)
+    projection = publish_branches(parent, origin, old_days, summary)
+    head = projection["head"]
+    through = min((r["through"] for r in summary.values() if r["through"] and not r.get("unavailable")),
+                  default=None)
+    comparisons = {}
+    if through:
+        try:
+            import arena_indexes
+            days = sorted(set(old_days).union(*(r["days"] for r in summary.values() if not r.get("unavailable"))))
+            comparisons = arena_indexes.update(ROOT, head, days, through, fetch=command in ("tick", "indexes"))
+        except Exception as exc:
+            comparisons = {"unavailable": str(exc)[:180]}
+    result = {"register":"registered", "isolate":"isolated"}.get(command, "verified")
+    if command == "tick":
+        result = "recorded" if "recorded" in status.values() else next(iter(status.values()), "blocked")
+    if any(r.get("gap") or r.get("blocked") or r.get("error") for r in summary.values()):
+        result = "partial"
+    return dict(status=result, head=head, first_close=reg["first"], through=through,
+                next_open=f.next_session(through) if through else None, missed=projection["missed"],
+                accounts={k:dict(equity=f.equity(v[k]), pending=len(v[k]["pending"]))
+                          for k,v in states.items() if not summary[k].get("unavailable")},
+                reviews={k:("blocked" if r.get("blocked") else "data_gap" if r.get("gap")
+                            else r.get("review")) for k,r in summary.items()},
+                portfolios=summary, actions=status, benchmarks=comparisons)
+
+
+def run(command, expected_head=None, manager=None):
     manifest = ROOT / "manifest.json"
     session = review_session(f.now())
     if command == "preview":
         return dict(status="preview", registered=manifest.exists(), models=MODELS,
                     eligible_close=session, rules=book.RULES, benchmarks=PASSIVE)
+    link = ROOT/"portfolios.json"
     if command == "register":
-        require(not manifest.exists() and not (ROOT/"days").exists()
+        require(not link.exists() and not (ROOT/"portfolios").exists() and not manifest.exists() and not (ROOT/"days").exists()
                 and not (ROOT/"attempts").exists(), "Existing registration or receipts")
         local = stamp(f.now()).astimezone(f.NY).date()
         first = session or f.next_session((local-timedelta(days=1)).isoformat())
         f.write_once(manifest, registration(first))
     reg = f.read(manifest)
+    if link.exists():
+        require(command in ("verify", "indexes", "tick"), "Individual portfolios are already active")
+    elif (ROOT/"portfolios").exists() or (command == "tick" and manager):
+        raise ValueError("Missing individual portfolio protocol")
     if command in ("repair-opus", "repair-both", "assume-dec17"):
         replay(reg, command, expected_head)
     head, states, memory, days = replay(reg)
-    status = "registered" if command == "register" else "verified"
+    if command in ("isolate", "register"):
+        if command == "isolate":
+            require(days and set(states) == set(MODELS) and
+                    expected_head == head == f.read(ROOT/"dashboard.json")["head"], "Expected verified manager head")
+        f.model.publish(link, dict(protocol=registration(reg["first"]), previous=head,
+                                   after=days[-1] if days else None, at=f.now()))
+    if link.exists():
+        return run_portfolios(command, reg, head, states, memory, days, f.model.load(link), manager)
+    status = "verified"
     if command == "separate":
         require(days and set(states) == set(MODELS) | set(PASSIVE) and not (ROOT/"independent.json").exists(),
                 "Expected an existing combined ledger")
@@ -366,6 +507,9 @@ def run(command, expected_head=None):
         head, states, memory, days = replay(reg)
         status = "separated"
     if command == "tick":
+        require(not (ROOT/"independent.json").exists() or
+                f.model.load(ROOT/"independent.json")["protocol"] == registration(reg["first"]),
+                "Activate the individual ledgers before continuing")
         require(set(states) == set(MODELS), "Separate the old combined ledger before the next review")
         # An accounting correction can mark a close before its scheduled review.
         last_review = f.read(ROOT/"days"/days[-1]/"result.json")["session"] if days else None
@@ -401,12 +545,15 @@ def run(command, expected_head=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["preview", "register", "verify", "tick", "repair-opus", "repair-both",
-                                            "assume-dec17", "separate", "indexes"])
+                                            "assume-dec17", "separate", "isolate", "indexes"])
+    parser.add_argument("--manager", choices=tuple(MODELS), help="Only tick the specified manager")
     parser.add_argument("--expected-head", help="Required for a one-time protocol change")
     args = parser.parse_args()
     command = args.command
-    if bool(args.expected_head) != (command in ("assume-dec17", "separate")):
-        parser.error("--expected-head is required only for separate or assume-dec17")
+    if bool(args.expected_head) != (command in ("assume-dec17", "separate", "isolate")):
+        parser.error("--expected-head is required only for isolate, separate or assume-dec17")
+    if args.manager and command != "tick":
+        parser.error("--manager is for tick only")
     if command == "preview":
         print(json.dumps(run(command)))
         return
@@ -420,7 +567,7 @@ def main():
         except BlockingIOError:
             print("in_progress")
             return
-        print(json.dumps(run(command, args.expected_head)))
+        print(json.dumps(run(command, args.expected_head, args.manager)))
 
 
 if __name__ == "__main__":

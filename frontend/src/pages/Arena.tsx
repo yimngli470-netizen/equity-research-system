@@ -16,12 +16,12 @@ const lanes = Object.keys(labels) as Lane[];
 type Metric = number | null;
 type Book = {curve:number[]; equity:number; cash:number; net:number; fills:number; holdings:string[];
   returns:Metric; exposure:Metric; drawdown:Metric; turnover:Metric};
-type Board = Partial<Record<Lane,Book>> & Record<Manager,Book>;
+type Board = Partial<Record<Lane,Book>>;
 type Decision = {symbol:string; thesis:string; invalidation:string; action:string; target_pct:Metric};
 type Order = Decision & {quantity:number; activation_session:string; reference:number};
 type Activity = {id:number; kind:string; session:string; symbol:string; quantity?:number; price?:number;
   net_pnl?:number; amount?:number; ratio?:number; reason?:string; fee?:number; method?:string; slippage_cost?:number};
-type Detail = {positions:{symbol:string; quantity:number; price:number; close:number; since:string;
+type Detail = {latest?:Book; positions:{symbol:string; quantity:number; price:number; close:number; since:string;
   net:number; thesis:string; invalidation:string}[]; pending:Order[]; events:Activity[];
   costs:number; realized:number; dividends:number};
 type Verdict = {status:string; searches:number; at:string; orders:Order[];
@@ -30,10 +30,12 @@ type Verdict = {status:string; searches:number; at:string; orders:Order[];
 type Review = {session:string; day:string; managers:Record<Manager,Verdict>;
   launch_correction?:{at:string; astra_recovery:boolean}|null;
   average_execution?:{session:string}|null};
-type Settings = {first:string; in_progress:boolean; models:Record<Manager,string>; verified:string;
+type Progress = {through?:string; last_review?:string; missed:string[]; gap?:string;
+  blocked?:boolean; unavailable?:boolean; in_progress:boolean};
+type Settings = {portfolios?:Partial<Record<Manager,Progress>>; first:string; in_progress:boolean; models:Record<Manager,string>; verified:string;
   missed:string[]; rules:{initial_cash:number; target_limit_pct:number; max_positions:number;
   slippage_bps:number; minimum_commission:number; commission_per_share:number}};
-type Live = Settings & {phase:'running'; dates:string[]; books:Board; managers:Record<Manager,Detail>;
+type Live = Settings & {phase:'running'; dates:string[]; books:Board; managers:Partial<Record<Manager,Detail>>;
   reviews:Review[]; eligible:number; through:string|null; common:string[];
   comparison:Partial<Board>};
 export type ArenaData = Live | (Settings & {phase:'waiting'}) | {phase:'inactive'} | {phase:'unavailable'};
@@ -51,12 +53,23 @@ function Key({lane}:{lane:Lane}) {
 }
 
 function ManagerBook({data, name}:{data:Live; name:Manager}) {
-  const book=data.books[name], m=data.managers[name], review=data.reviews.at(-1)!.managers[name];
-  const latest=data.reviews.at(-1)!;
-  const posted=latest.average_execution?.session===data.dates.at(-1);
+  const m=data.managers[name], progress=data.portfolios?.[name], book=m?.latest ?? data.books[name];
+  if (!m || !book || progress?.unavailable) return <article className="arena-book">
+    <h3><Key lane={name}/></h3><p>{progress?.in_progress?'Review in progress.':'Awaiting a verified portfolio.'}</p>
+  </article>;
+  const latest=data.reviews.find(r=>r.session===progress?.last_review) ?? data.reviews.at(-1)!;
+  const review=latest.managers[name];
+  const posted=latest.average_execution?.session===(progress?.through ?? data.dates.at(-1));
+  const missed=progress?.missed.filter(d=>!data.missed.includes(d)) ?? [];
   const buys=m.pending.filter(o=>o.action==='buy').length, sells=m.pending.length-buys;
   return <article className="arena-book">
     <header><h3><Key lane={name}/></h3><small>{data.models[name]}</small></header>
+    {progress?.through && <small>Marked through {dayLabel(progress.through)}
+      {progress.last_review && ' · Last review '+dayLabel(progress.last_review)}</small>}
+    {progress?.in_progress ? <p role="status">Review in progress</p> :
+      progress?.blocked ? <p role="alert">Review paused for verification</p> :
+      progress?.gap ? <p role="status">Market data pending for {dayLabel(progress.gap)}</p> : null}
+    {missed.length>0 && <p>Missed reviews · {missed.map(dayLabel).join(', ')}</p>}
     <div className="arena-value"><strong>{cash(book.equity)}</strong>
       {book.returns != null && <b className={tone(book.returns)}>{fmt(book.returns)}</b>}</div>
     <div className="arena-line"><span>{cash(book.cash)} cash</span><span>{book.holdings.length} held</span>
@@ -121,10 +134,10 @@ function Curves({dates,books,shown}:{dates:string[];books:Board;shown:Lane[]}) {
 function Scoreboard({data}:{data:Live}) {
   const [focus, setFocus]=useState<'common'|'latest'>('latest');
   const [hidden, setHidden]=useState<Lane[]>(['methods','both','capped','qqq']);
-  const aligned=!!data.comparison.astra && data.common.length>1;
+  const aligned=!!data.comparison.astra && !!data.comparison.opus && data.common.length>1;
   const matched=focus==='common' && aligned;
   const dates=matched?data.common:data.dates;
-  const books=matched?data.comparison as Board:data.books;
+  const books=matched?data.comparison:data.books;
   const rows=lanes.filter(k=>books[k]).sort((a,b)=>(books[b]!.returns??0)-(books[a]!.returns??0));
   const selection=rows.filter(k=>!hidden.includes(k));
   const shown=selection.length?selection:rows.slice(0,1);
@@ -136,6 +149,8 @@ function Scoreboard({data}:{data:Live}) {
         <button key={v} aria-pressed={focus===v} onClick={()=>setFocus(v)}>
           {v==='common'?'Compare strategies':'Latest Arena'}</button>)}</div>}
     </div>
+    {managers.some(k=>data.portfolios?.[k]?.through && data.portfolios[k]!.through!==data.dates.at(-1)) &&
+      <p>Returns are compared through the last shared close. Each portfolio above shows its own latest value.</p>}
     {dates.length>1 ? <>
       <p>{dayLabel(dates[0])} – {dayLabel(dates.at(-1)!)} · {dates.length-1} {dates.length===2?'session':'sessions'} · Select a portfolio name to toggle its line.</p>
       <Curves dates={dates} books={books} shown={shown}/>
@@ -171,7 +186,9 @@ function ReviewNotes({name,review}:{name:Manager;review:Review}) {
   const long=text.length>400;
   return <article className="arena-notes">
     <header><h3><Key lane={name}/></h3><small>{report?r.searches+(r.searches===1?' web call':' web calls'):words(r.status)}</small></header>
-    {!report ? <p>There was no verified decision. Existing shares and cash carried forward.</p> : <>
+    {!report ? <p>{r.status==='in_progress' ? 'This review is still running.' :
+      r.status==='no_review' ? 'No verified review for this session.' :
+        'There was no verified decision. Existing shares and cash carried forward.'}</p> : <>
       <p>{long && !expanded?text.slice(0,340).replace(/\s+\S*$/,'')+'…':text}
         {long && <> <button className="arena-more" aria-expanded={expanded} onClick={()=>expand(!expanded)}>
           {expanded?'Show less':'Full review'}</button></>}</p>
@@ -231,7 +248,8 @@ function Method({data}:{data:Settings}) {
       Cash is allowed. Each target is capped at {r.target_limit_pct}%, with up to {r.max_positions} positions.
       Market moves can take weights above the target. No shorts, options or leverage.</p>
     <p>We check new names against the US listing directory and regular-session prices. A close determines
-      whole-share quantities. Sales precede purchases at the next modeled open, subject to cash.
+      whole-share quantities. Each manager has separate price checks, decisions and trade records.
+      Sales precede purchases at the next modeled open, subject to cash.
       The simulation uses {r.slippage_bps} basis points of slippage per side and ${r.commission_per_share}
       {' '}per share with a {cash(r.minimum_commission)} minimum. The next completed daily bar confirms fills.
       Splits adjust shares. Dividends enter cash on the ex-date. Cash earns no interest.
@@ -251,9 +269,9 @@ export default function Arena({data}:{data:ArenaData}) {
   return <div className="arena">
     <div className="arena-heading arena-title"><h2>Portfolio arena</h2>
       <span>Paper only · US-listed stocks</span></div>
-    {data.in_progress && <p role="status">A review is awaiting verification. New orders appear once both attempts are recorded.</p>}
+    {data.in_progress && <p role="status">Reviews publish separately as each manager finishes.</p>}
     {data.phase==='waiting' ? <p>First close {dayLabel(data.first)} · Astra and Opus each start with {cash(data.rules.initial_cash)}.</p> : <>
-      <p>Marked through {dayLabel(data.dates.at(-1)!)} · Last review {dayLabel(data.reviews.at(-1)!.session)} · {data.reviews.length} {data.reviews.length===1?'review':'reviews'} ·
+      <p>Latest review session {dayLabel(data.reviews.at(-1)!.session)} ·
         {' '}{data.eligible.toLocaleString()} listings before price checks</p>
       {data.missed.length>0 && <p className="perf-pending">Missed reviews · {data.missed.join(', ')}</p>}
       <div className="arena-grid">{managers.map(k=><ManagerBook key={k} name={k} data={data}/>)}</div>

@@ -96,7 +96,7 @@ def load_days(folder, reg):
             head, separate = digest(transition), True
             result = dict(result, accounts={k:result["accounts"][k] for k in MANAGERS})
         records.append(result)
-    check(head == verification["head"])
+    check(head == (verification["parent"] if "portfolios" in verification else verification["head"]))
     return verification, records
 
 
@@ -165,6 +165,68 @@ def manager_view(state):
                 costs=round(state["fees"] + state["slippage"], 2))
 
 
+def portfolios(folder, reg, verified, records):
+    """Merge only for display. Each manager's receipts extend the same immutable parent."""
+    states = dict(records[-1]["accounts"]) if records else {}
+    if "portfolios" not in verified:
+        return states, {}
+    receipt = read(folder/"portfolios.json")
+    link = receipt["record"]
+    check(receipt["digest"] == digest(link, ascii_only=True) and link["previous"] == verified["parent"]
+          and link["after"] == (records[-1]["day"] if records else None)
+          and all(link["protocol"][k] == reg[k] for k in ("first","study","models","rules")))
+    origin = digest(link)
+    rows = verified["portfolios"]
+    check(set(rows) == set(MANAGERS) and verified["head"] ==
+          digest(dict(previous=origin, heads={k:v["head"] for k,v in rows.items()})))
+    updates, status = {}, {}
+    for name in MANAGERS:
+        row = rows[name]
+        path = folder/"portfolios"/name
+        active = any((path/"attempts").glob("*"))
+        try:
+            check(not row.get("unavailable"))
+            head = digest(dict(previous=origin, manager=name))
+            last = records[-1]["session"] if records else None
+            account = states.get(name)
+            extra = []
+            for day in row["days"]:
+                directory = path/"days"/day
+                seal = read(directory/"seal.json")
+                check(seal["previous"] == head)
+                entry = sealed(directory, seal)
+                check(entry["day"] == day and (not last or last < entry["session"]) and entry["session"] < day
+                      and set(entry["accounts"]) == set(entry["managers"]) == {name})
+                last, head = entry["session"], digest(seal)
+                previous, account = account, entry["accounts"][name]
+                check(account["last_session"] == last and (not previous or
+                      account["history"][:len(previous["history"])] == previous["history"]))
+                extra.append(entry)
+            check(head == row["head"] and last == row["last_review"]
+                  and row["through"] == (account["last_session"] if account else None))
+            if account:
+                states[name] = account
+            for entry in extra:
+                day = entry["day"]
+                review = updates.setdefault(day,dict(day=day, session=entry["session"],
+                                                    eligible=entry["eligible"], managers={}))
+                check(review["session"] == entry["session"])
+                review["managers"].update(entry["managers"])
+            status[name] = dict(head=head, through=row["through"], last_review=last, missed=row["missed"],
+                                gap=row.get("gap"), blocked=bool(row.get("blocked")), in_progress=active)
+        except ERRORS:
+            states.pop(name, None)
+            status[name] = dict(unavailable=True, blocked=True, in_progress=active, missed=[])
+    for day, review in sorted(updates.items()):
+        for k in MANAGERS:
+            if k not in review["managers"]:
+                pending = status[k]["in_progress"] and day == max(updates)
+                review["managers"][k] = dict(status="in_progress" if pending else "no_review",
+                                             at=None, report=None, searches=0, orders=[], checks=[])
+        records.append(review)
+    return states, status
+
+
 def snapshot(root):
     folder = root / "arena-013"
     if not (folder / "manifest.json").is_file():
@@ -173,20 +235,39 @@ def snapshot(root):
     reg = read(folder / "manifest.json")
     check(reg["study"] == "arena-013" and set(reg["models"]) == set(MANAGERS))
     verified, records = load_days(folder, reg)
+    states, progress = portfolios(folder, reg, verified, records)
     info = dict(first=reg["first"], models=reg["models"], verified=verified["verified"],
-                missed=verified["missed"], rules=reg["rules"], head=verified["head"],
-                in_progress=any((folder/"attempts").glob("*")))
+                missed=verified["missed"], rules=reg["rules"], head=verified["head"], portfolios=progress,
+                in_progress=any((folder/"attempts").glob("*")) or any(p["in_progress"] for p in progress.values()))
     if not records:
         return dict(phase="waiting", **info)
     end = records[-1]
-    states = end["accounts"]
-    dates = [r["session"] for r in states["astra"]["history"]]
-    check(dates == sorted(set(dates)) and dates[0] == records[0]["session"] and dates[-1] == end.get("marked_through", end["session"]))
-    books = {k: measure(states[k], dates) for k in MANAGERS}
     initial = reg["rules"]["initial_cash"]
-    check(all(b["start"] == initial for b in books.values()))
-    # Every comparison is read-only and optional. A stale quote must not masquerade as today's mark.
-    available = {k: states[k] for k in MANAGERS}
+    # Cards use each manager's latest verified close. Rankings use a common window only.
+    managers, available = {}, {}
+    for k in MANAGERS:
+        if k not in states:
+            continue
+        account = states[k]
+        try:
+            timeline = [r["session"] for r in account["history"]]
+            check(timeline == sorted(set(timeline)) and timeline[0] >= reg["first"])
+            metrics = measure(account, timeline)
+            check(metrics["start"] == initial)
+            managers[k] = dict(manager_view(account), latest=metrics)
+            available[k] = account
+        except ERRORS:
+            if not progress:
+                raise
+            progress[k].update(unavailable=True)
+    check(available)
+    first = max(v["history"][0]["session"] for v in available.values())
+    last = min(v["last_session"] for v in available.values())
+    dates = [r["session"] for r in next(iter(available.values()))["history"] if first <= r["session"] <= last]
+    check(dates)
+    if not progress:
+        check(dates[0] == records[0]["session"] and dates[-1] == end.get("marked_through",end["session"]))
+    books = {k:measure(v, dates, historical=v["last_session"] != last) for k,v in available.items()}
     for key in ("spy", "qqq"):
         try:
             if key in states:  # Historical combined ledger
@@ -223,7 +304,7 @@ def snapshot(root):
         for k, v in r["managers"].items()}) for r in records]
     return dict(phase="running", eligible=end["eligible"], dates=dates, books=books, reviews=reviews,
                 comparison=comparison, common=common, reference=[], through=through,
-                managers={k: manager_view(states[k]) for k in MANAGERS}, **info)
+                managers=managers, **info)
 
 
 def view():

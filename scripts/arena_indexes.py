@@ -41,7 +41,10 @@ def advance(symbol, state, start, observation, revisions):
 
 def project(root, folder, key, days, through, fetch):
     symbol = PASSIVE[key]
-    start = f.model.load(root/"days"/days[0]/"start.json")
+    path = root/"days"/days[0]/"start.json"
+    if not path.exists():
+        path = next((root/"portfolios").glob("*/days/" + days[0] + "/start.json"))
+    start = f.model.load(path)
     state = starting_account(root, key, days)
     previous = f.digest(dict(symbol=symbol, initial=state, first=start["session"],
                              source=f.checksum(Path(__file__))))
