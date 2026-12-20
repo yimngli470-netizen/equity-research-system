@@ -19,12 +19,12 @@ def conversion_history(rows):
 
 
 def stress_cash(quarters, conversion, rate, policy, at, due, shares, price, sbc, normalized,
-                reserve_limit, base, history, *, sales_path=None):
+                reserve_limit, base, history, *, sales_path=None, financing=None):
     """Hold sales, earnings and duration fixed. Fund repurchases from the changed cash path."""
     explicit = "capex_margin" in quarters[0]
     values = []
 
-    def trial(label, discount=rate, shift=0., historical=None):
+    def trial(label, discount=rate, shift=0., historical=None, plan=financing):
         test = dict(test=label, rate=discount)
         try:
             q = quarters
@@ -45,8 +45,10 @@ def stress_cash(quarters, conversion, rate, policy, at, due, shares, price, sbc,
             if not 0 < ratio <= 3 and not explicit:
                 raise ValueError("Cash conversion outside the supported range")
             funded, changes = funded_share_path(q, shares, conversion=ratio, reference_price=price,
-                                                stock_comp_ratio=sbc, reserve_limit=reserve_limit)
+                                                stock_comp_ratio=sbc, reserve_limit=reserve_limit,
+                                                retain_cash=bool(plan))
             result = equity_dcf(funded, ratio, discount, policy, at, due, shares, normalized_income=normalized, sales_path=sales_path,
+                                financing=plan,
                                 reference_price=price, stock_comp_ratio=sbc)
             target = result["price_at_horizon"]
             if number(target) is None or target <= 0:
@@ -65,6 +67,10 @@ def stress_cash(quarters, conversion, rate, policy, at, due, shares, price, sbc,
     if explicit:
         trial("capex/sales -1 pp", shift=-.01)
         trial("capex/sales +1 pp", shift=.01)
+        if financing:
+            trial("no equipment facility", plan=dict(financing, policy=dict(financing["policy"], access=0.)))
+            trial("equipment interest +200 bp", plan=dict(financing, policy=dict(
+                financing["policy"], interest=financing["policy"]["interest"]+.02)))
     else:
         trial("FCF/income -10 pp", shift=-.10)
         trial("FCF/income +10 pp", shift=.10)
@@ -103,8 +109,9 @@ def saved_cash_test(pt, method):
         stress = stress_cash(requested, dcf["fcf_conversion"], dcf["discount_rate"],
             ValuationPolicy(**case["policy"]), pt.as_of, date.fromisoformat(method["target_date"]),
             opening, pt.price_at, dcf["stock_comp_ratio"], normalized,
-            (case.get("operating_reserve") or {}).get("limit",0.), dcf, [], sales_path=path)
-        if abs(stress["tests"][0]["end_shares"] - dcf["terminal_shares"]) > .0001:
+            (case.get("operating_reserve") or {}).get("limit",0.), dcf, [], sales_path=path,
+            financing=(dcf.get("financing") or {}).get("inputs"))
+        if abs(stress["tests"][0]["end_shares"] - rows[-1]["shares"]) > .0001:
             return None
         return dict(stress, retrospective=True)
     except (AttributeError, TypeError, KeyError, ValueError, IndexError, ArithmeticError):

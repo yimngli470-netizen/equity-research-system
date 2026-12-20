@@ -15,6 +15,31 @@ def review_packet(packet):
     return packet
 
 
+def cash_phases(case, dcf, due):
+    """Keep sales margins, income conversion and cash paid to shareholders distinct."""
+    from datetime import date
+    rows = case["funded_quarters"]
+    annual = []
+    for i in range(0, len(rows), 4):
+        year = rows[i:i+4]
+        revenue = sum(q["revenue"] for q in year)
+        operating = sum(q["revenue"]*q["operating_cash_margin"] for q in year)
+        capex = sum(q["revenue"]*q["capex_margin"] for q in year)
+        annual.append(dict(through=year[-1]["end_approx"], operating_cash=operating, capex=capex,
+                           cash_after_capex=operating-capex, fraction_of_sales=(operating-capex)/revenue))
+    tail = [dict(through=r["end"], cash_as_fraction_of_income=r["cash_conversion"],
+                 distributed_after_service=r["value"]) for r in dcf["cash_flows"][len(rows):]]
+    years = (date.fromisoformat(tail[-1]["through"])-date.fromisoformat(due)).days/365.25
+    terminal = dcf["terminal_value_per_share"] / (1+dcf["discount_rate"])**years
+    return dict(explicit_forecast=annual, after_forecast=tail,
+                terminal_cash_fraction_of_income=dcf["terminal_conversion"],
+                terminal_component_per_share_at_target=round(terminal, 2),
+                basis="Sales and capex margins end after the first three forecast years. "
+                      "Later cash is calculated from net income, with compensation settled in cash. "
+                      "The terminal cash fraction is 1 minus stable growth divided by sustainable ROE. "
+                      "No perpetual sales or capex margin is specified.")
+
+
 def scenario_packet(method, scenarios, price_at, forecast_id):
     cases = {}
     for name in CASES:
@@ -52,6 +77,8 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                            dcf_cash_basis=dcf.get("cash_flow_basis"),
                            dcf_conversion_path=[f.get("cash_conversion") for f in dcf.get("cash_flows", [])
                                                 if f.get("phase") == "cash_settled_tail"])
+        if s.get("cash_budget") and dcf.get("cash_flows"):
+            cases[name]["cash_phases"] = cash_phases(s, dcf, method["target_date"])
     gap = explain_gap(method, scenarios, price_at)
     hurdle = reverse_dcf((scenarios or {}).get("base"), method.get("valuation_date"), price_at)
     anchor = method.get("comparable_anchor") or {}
@@ -61,7 +88,8 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                  "inputs": sorted([{k: p[k] for k in ("ticker", "price_date", "forecast_as_of", "eps",
                                      "price", "weight", "pe", "revenue_growth", "operating_margin")}
                                    for p in anchor["constituents"]], key=lambda p: p["ticker"])}
-    return dict(**({"reverse_dcf": hurdle} if hurdle else {}),
+    return dict(**{k: method[k] for k in ("cash_plan", "financing", "earnings_reference") if method.get(k)},
+                **({"reverse_dcf": hurdle} if hurdle else {}),
                 **({"peer_basket": peers} if peers else {}),
                 **({"treasury": method["treasury"]} if method.get("treasury") else {}),
                 **({"multiple_check": gap} if gap else {}),

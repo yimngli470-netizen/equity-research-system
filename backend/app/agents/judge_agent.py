@@ -178,6 +178,17 @@ are challenged. Never express the leaning only in prose. If the evidence cannot 
 directional judgment, explicitly state what is missing in the uncertainty note.
 Use short-term price weakness for timing only unless it changes the business thesis. Distinguish
 a shared terminal assumption across cases from independent evidence of long-run earning power.
+If cash_plan is supplied, use its filed YTD bridge and seasonal quarterly cash in place of flat
+annual margins. Check the scope of the guidance and flag any uncertain gross versus net basis.
+Use cash_phases for the amounts actually applied. The explicit forecast is three years long.
+Year-three cash as a fraction of SALES stops there. Beyond it, cash as a fraction of NET INCOME
+changes each year. Do not extrapolate the year-three capex or sales margin to maturity.
+Check your explanation against the dated cash, terminal contribution and actual debt service.
+In the resolution test compare like metrics. Remaining capex is spending, not free cash flow.
+If financing is supplied, inspect the assumed liquidity access, dilution, interest, principal
+repayment and cash restoration. Distinguish a modeled facility from guaranteed funds.
+earnings_reference is a stand-alone, unweighted comparison. It is never a substitute for
+missing reviewed scenarios. Explain what could make its earnings or historical multiple unreliable.
 When cash_stress is supplied, check its exact base DCF sensitivities against the dated price before
 weighting scenarios. Explain material cash conversion changes, capex payback and unfunded paths
 in the existing reasoning. Use only the supplied numerical sensitivities. Never invent another

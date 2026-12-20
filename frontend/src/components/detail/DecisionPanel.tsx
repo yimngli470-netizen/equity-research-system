@@ -161,7 +161,7 @@ function ScenarioLegsTable({
           {hasMultiple && (
             <dl className="scenario-comparison-legs">
               <div><dt>DCF at target date</dt><dd>{fmt(dcfOf(s))}</dd></div>
-              <div><dt>Forward-earnings value</dt><dd>{fmt(multOf(s))}</dd></div>
+              <div><dt>Multiple value</dt><dd>{fmt(multOf(s))}</dd></div>
             </dl>
           )}
         </section>
@@ -201,9 +201,27 @@ function BasisToggle({ basis, onChange }: { basis: PtBasis; onChange: (b: PtBasi
 
 function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_target']>; signal: string }) {
   const stress = pt.method?.cash_stress;
+  const plan = pt.method?.cash_plan;
+  const guide = plan?.guidance.capex_margin;
+  const first = plan?.first_quarters.base;
+  const policy = pt.method?.financing?.policy;
+  const capital = pt.method?.financing?.cases.base;
+  const dollars = (value: number) => new Intl.NumberFormat('en-US', {
+    style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 2,
+  }).format(value);
   const sensitivity = stress && pt.probabilities?.source !== 'financial reconciliation required' &&
     <details className="valuation-cases">
       <summary>Cash and discount sensitivity · ${stress.low.toFixed(2)}–${stress.high.toFixed(2)}</summary>
+      {guide && <p><a href={guide.source} target="_blank" rel="noreferrer">FY{guide.year} capex guidance</a>
+        {' '}≈ {dollars(guide.annual)} less {dollars(guide.ytd)} of filed gross purchases leaves {dollars(guide.remaining)} for the rest of the fiscal year.
+        {' '}This treats guidance as gross spending before sale proceeds and incentives.</p>}
+      {first && <p>Base quarter ending around {first.end} · {dollars(first.operating)} operating cash less {dollars(first.capex)} capex
+        {' '}leaves {dollars(first.operating - first.capex)} before financing.
+        {!!plan?.seasonal.length && ' Uses the company’s seasonal history.'}</p>}
+      {capital && policy && <p>Base financing · {dollars(capital.available)} of modeled liquidity, {dollars(capital.note)} of notes
+        {' '}and {dollars(capital.draws)} of equipment borrowing. The model repays {dollars(capital.repaid)} of principal
+        {' '}and {dollars(capital.interest_and_coupons)} of interest and coupons. It assumes access to {(policy.securities*100).toFixed(0)}% of securities
+        {' '}and up to {(policy.access*100).toFixed(0)}% of the facility at {(policy.interest*100).toFixed(1)}%.</p>}
       {stress.retrospective && <p>Calculated now using the saved forecast. The original judge did not see these tests.</p>}
       <p>Each test changes one input in the base DCF and recalculates affordable buybacks and dilution.
         The range describes these tests only. {stress.crosses_price && 'The result crosses the reference price.'}</p>
@@ -323,7 +341,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
         )}
         <p style={{ fontSize: 'var(--text-caption, 11px)', color: 'var(--color-ink-3)', margin: '8px 0' }}>
           Forecast {pt.forecast_as_of}
-          {basis === 'gaap' && Object.values(pt.scenarios || {}).some((s) => s.multiple != null) && <> · Forward EPS window {pt.method.earnings_start} to {pt.method.earnings_end}</>}
+          {basis === 'gaap' && Object.values(pt.scenarios || {}).some((s) => s.multiple != null) && <> · {pt.method.explicit_reinvestment && 'P/E uses trailing earnings at target · '}Implied forward EPS window {pt.method.earnings_start} to {pt.method.earnings_end}</>}
         </p>
         {shownUpside != null && shownUpside < -.2 && ['BUY', 'STRONG_BUY'].includes(signal) && (
           <p style={{ fontSize: 'var(--text-small, 12px)', color: 'var(--color-warn-fg)', margin: '8px 0' }}>

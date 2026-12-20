@@ -1,5 +1,6 @@
 """Price arithmetic is independent of how plausible the assumptions are."""
 from .audit import CASES, iso, numeric
+from .capital import earnings_check, financing_check, reconciled_rows
 from app.valuation_model.review import check_review, review_packet
 from app.valuation_model.economics import window_total
 from app.forecast.model import _add_months
@@ -78,6 +79,12 @@ def cash_flows(audit, scenarios, at, due):
                 if not numeric(rate) or not numeric(growth) or rate <= growth:
                     raise ValueError("discount must exceed terminal growth")
                 ledger = []
+                finance = key == "dcf" and dcf.get("financing")
+                expected = None
+                if finance:
+                    financing_check(audit, case, at)
+                if key == "dcf" and funded and "operating_cash_margin" in funded[0]:
+                    expected = reconciled_rows(audit, case, at)
                 drawn = peak = 0.
                 reserve = case.get("operating_reserve") or {}
                 for i, row in enumerate(dcf["cash_flows"]):
@@ -89,14 +96,16 @@ def cash_flows(audit, scenarios, at, due):
                         quarter = case["funded_quarters"][i]
                         income = quarter["net_income"] if key == "dcf" else quarter["operating_income"] * .79
                         if key == "dcf" and "operating_cash_margin" in quarter:
-                            terms = case["valuation_inputs"]
                             for k in ("operating_cash_margin", "capex_margin"):
-                                audit.compare("cash_budget", f"{name} {k}", quarter[k], terms[k][i // 4], 1e-9)
-                            cash = quarter["revenue"] * (terms["operating_cash_margin"][i // 4] -
-                                                         terms["capex_margin"][i // 4]) - row["repurchase_cash"]
+                                audit.compare("cash_budget", f"{name} {k}", quarter[k], expected[i][k], 1e-9)
+                            cash = quarter["revenue"] * (expected[i]["operating_cash_margin"] -
+                                                         expected[i]["capex_margin"]) - row["repurchase_cash"]
                         else:
                             cash = income * dcf["fcf_conversion"] - row["repurchase_cash"]
-                        if key == "dcf":
+                        if finance:
+                            audit.compare("cash_budget", label+" gross", row["reported_fcf"], cash, .01)
+                            cash = 0.  # Traced to liquidity and debt service above.
+                        elif key == "dcf":
                             gross = cash + row["repurchase_cash"]
                             opening = drawn
                             drawn = max(0., drawn - gross)
@@ -172,6 +181,7 @@ def pricing(audit, value, judge):
     target = value.get("price_target")
     if not ready and target is not None:
         audit.add("block", "unapproved_price", "Published price lacks an approved valuation.")
+    earnings_check(audit, method)
     if not cases and not ready:
         return
     if set(cases) != set(CASES):

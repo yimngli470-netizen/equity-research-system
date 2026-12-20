@@ -16,7 +16,8 @@ from app.valuation_model.routes import projected_cash
 
 
 def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: float,
-                      reference_price: float, stock_comp_ratio: float, reserve_limit: float = 0.) -> tuple[list[dict], list[dict]]:
+                      reference_price: float, stock_comp_ratio: float, reserve_limit: float = 0.,
+                      retain_cash: bool = False) -> tuple[list[dict], list[dict]]:
     """Return a new funded path and an audit entry for each binding cash constraint.
 
     Requested net issuance is preserved, including issuance beyond the SBC share proxy.
@@ -57,6 +58,12 @@ def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: fl
             raise ValueError("Projected cash funding amounts must be finite")
         if "reserve_drawn" in row or "reserve_change" in row:
             raise ValueError("Cash reserves must be calculated from the original forecast")
+        if retain_cash:
+            if reserve_limit or "operating_cash_margin" not in row:
+                raise ValueError("Financing must use a single explicit cash ledger.")
+            # The financing ledger services debt and restores opening liquidity first.
+            # No buybacks in the explicit period. Unretired shares dilute EPS.
+            fcf = 0.
         if drawn or fcf < 0:
             # Restore the opening reserve at par first. No new debt, interest,
             # or surplus cash credited as additional value. Preserve gross FCF.

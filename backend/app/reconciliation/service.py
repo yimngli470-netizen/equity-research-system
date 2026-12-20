@@ -71,6 +71,19 @@ async def before_target(db, ticker, forecast_id, values, judge, at):
     if forecast_id:
         await forecast_check(db, audit, ticker, forecast_id, rows)
     for name, case in values["scenarios"].items():
+        finance = case.get("dcf", {}).get("financing")
+        if case.get("cash_budget") != method.get("cash_budget"):
+            audit.add("block", "cash_plan", "Cash plan changed across scenarios.")
+        if bool(finance) != bool(method.get("financing")):
+            audit.add("block", "debt", "Financing changed across scenarios.")
+        if finance:
+            from app.valuation_model.financing import summary
+            plan = finance["inputs"]
+            if (not rows or rows[0]["source"] != "edgar" or str(rows[0]["period_end_date"]) != plan["period"]
+                    or summary(finance) != (method.get("financing") or {}).get("cases", {}).get(name)):
+                audit.add("block", "debt", "Financing differs from the dated filing or judge input.")
+            else:
+                audit.compare("debt", "Opening cash", plan["terms"]["opening_cash"], rows[0]["cash_and_equivalents"], .01)
         reserve = case.get("operating_reserve")
         if reserve:
             source = rows[0] if rows else {}

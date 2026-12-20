@@ -13,6 +13,8 @@ from .economics import number
 def reverse_dcf(case, at, price):
     try:
         d = case["dcf"]
+        if d.get("financing"):
+            return  # The fixed conversion inversion cannot replay dated debt service.
         start = date.fromisoformat(str(at))
         rate, stable = d["discount_rate"], d["terminal_growth"]
         shares = d["terminal_shares"]

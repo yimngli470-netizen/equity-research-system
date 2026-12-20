@@ -33,6 +33,7 @@ export function newRequestId(): string {
 }
 
 export type ValuationNotice = {
+  earnings?: { base: number; bear: number; bull: number; eps: number; pe: number; due: string };
   title: string; reason: string; action: string; evidence?: string | null; detail?: string | null;
 };
 
@@ -274,6 +275,15 @@ export interface PriceTargetInfo {
     assignment?: {primary:string; check:string; driver:string; profile:string};
     disagreement?: {message:string; low:number; high:number; reference:number; check?:{explanation:string[]}};
     explicit_reinvestment?:boolean;
+    cash_plan?: {
+      first_quarters: { base?: { end:string; operating:number; capex:number } };
+      guidance: { capex_margin?: { year:number; annual:number; ytd:number; remaining:number; source:string } };
+      seasonal: string[];
+    };
+    financing?: {
+      policy: { access:number; securities:number; interest:number };
+      cases: { base?: { available:number; note:number; draws:number; interest_and_coupons:number; repaid:number } };
+    };
     earnings_start?: string;
     earnings_end?: string;
     price_date?: string;

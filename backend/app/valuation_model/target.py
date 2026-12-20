@@ -26,7 +26,7 @@ from app.valuation_model.equity import TailFundingGap, equity_dcf
 from app.valuation_model.funding import funded_share_path
 from app.valuation_model.wacc import build_wacc
 from app.valuation_model.review import scenario_packet, check_review
-from app.valuation_model.routes import CYCLE, SCALE_PROFILES, directions, route_for, validate_inputs, duration, cash_path
+from app.valuation_model.routes import CYCLE, SCALE_PROFILES, directions, route_for, validate_inputs, duration
 from app.valuation_model.scale import scale_inputs
 from app.valuation_model.history import historical_anchor
 from app.assessments.differences import disagreement
@@ -379,6 +379,33 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 pe = anchor["multiple"]
                 method["multiple_basis"] = anchor["source"]
         method["comparable_anchor"] = anchor
+        financing = budget = None
+        if reinvest:
+            from app.forecast.issuer_guidance import guidance_sources
+            from .cash_budget import allocate, cash_inputs, earnings_reference
+            from .financing import financing_inputs, summary
+            # An earnings cross-check must survive a failed cash or capital test.
+            reference = earnings_reference(f.projections, shares, px.close, sbc_ratio, pe, target_date)
+            if reference:
+                method["earnings_reference"] = reference
+            budget = cash_inputs(fins, await guidance_sources(db, ticker), at)
+            method["cash_budget"] = budget
+            method["cash_plan"] = dict(
+                basis=budget["basis"], quarters_filed=len(budget["history"]),
+                seasonal=list(budget["weights"]), guidance=budget["guidance"], first_quarters={})
+            financing = await financing_inputs(db, f, fins[0], at)
+            if financing:
+                method["financing"] = dict(
+                    policy=financing["policy"], observed=financing["terms"]["observed"],
+                    basis="Hold all explicit cash. Apply the reviewed cash allowance and a fraction of securities. "
+                          "Finance eligible equipment to preserve cash for forecast shortfalls, including note principal and interest. "
+                          "Existing debt rolls over. New debt service is incremental to forecast cash flow. "
+                          "Facility access is assumed, not guaranteed. Use unchanged forecast earnings for P/E. "
+                          "No distributions from borrowing. Restore the opening pool before paying shareholders.",
+                    cases={})
+                method["share_funding"]["assumption"] = (
+                    "No buybacks during the explicit forecast. Retain operating cash for dated obligations. "
+                    "Recognize SBC dilution and any net conversion shares above the hedge cap at maturity.")
         if anchor.get("aggregation"):
             method["peer_aggregation"] = anchor["aggregation"]
             method["multiple_basis"] += " using the weighted basket earnings yield"
@@ -415,7 +442,11 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             quarters = proj.get("quarters") or []
             case_conv = conv
             if reinvest:
-                quarters = cash_path(quarters, terms)
+                quarters = allocate(quarters, terms, budget)
+                first = quarters[0]
+                method["cash_plan"]["first_quarters"][name] = dict(
+                    end=first["end_approx"], operating=first["revenue"]*first["operating_cash_margin"],
+                    capex=first["revenue"]*first["capex_margin"])
                 year_income = sum(q["net_income"] for q in quarters[-4:])
                 year_cash = sum(q["revenue"] * (q["operating_cash_margin"] - q["capex_margin"]) for q in quarters[-4:])
                 if year_income <= 0 or year_cash <= 0:
@@ -431,14 +462,15 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             # Liquidity stress budget, never an assertion about unrestricted cash.
             # A draw is research-only until reviewed against actual commitments.
             reserves = None
-            if reinvest and any(q["capex_margin"] > q["operating_cash_margin"] for q in quarters):
+            if reinvest and not financing and any(q["capex_margin"] > q["operating_cash_margin"] for q in quarters):
                 row = fins[0]
                 if (row.source == "edgar" and row.filed_date and row.period_end_date <= row.filed_date <= px.date
                         and (at - row.period_end_date).days <= 150 and number(row.cash_and_equivalents)
                         and row.cash_and_equivalents > 0):
                     reserves = dict(period=str(row.period_end_date), filed=str(row.filed_date),
                                     cash=row.cash_and_equivalents, limit=.10 * row.cash_and_equivalents)
-            qs, funding_adjustments = funded_share_path(quarters, shares, reserve_limit=reserves["limit"] if reserves else 0.,
+            qs, funding_adjustments = funded_share_path(quarters, shares, retain_cash=bool(financing),
+                reserve_limit=reserves["limit"] if reserves else 0.,
                 conversion=case_conv, reference_price=px.close, stock_comp_ratio=sbc_ratio)
             if reserves:
                 reserves["peak"] = max(q.get("reserve_drawn", 0.) for q in qs)
@@ -449,7 +481,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             method["share_funding"]["adjustments_by_scenario"][name] = funding_adjustments
             if funding_adjustments:
                 extra = qs[-1]["shares"] / proj["quarters"][-1]["shares"] - 1
-                funding_notes.append(f"{name} +{extra:.1%}")
+                funding_notes.append(f"{name} +{extra:.1%}" if extra >= .0005 else f"{name} under +0.05%")
             eps = window_total(qs, target_date, end, "eps")
             economics = forecast_economics(stock, proj, at, cap, debt)
             if eps is None or economics is None:
@@ -461,7 +493,10 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             sp = duration(select_policy(economics), terms)
             try:
                 dcf = equity_dcf(qs, case_conv, discount.cost_of_equity, sp, at, target_date, shares,
-                                 normalized_income=income_anchor, sales_path=scale, reference_price=px.close, stock_comp_ratio=sbc_ratio)
+                                 normalized_income=income_anchor, sales_path=scale, reference_price=px.close,
+                                 stock_comp_ratio=sbc_ratio, financing=financing)
+                if financing:
+                    method["financing"]["cases"][name] = summary(dcf["financing"])
             except TailFundingGap as exc:
                 details = dict(exc.details, scenario=name)
                 # Scale only. Gross cash is not verified unencumbered liquidity.
@@ -476,7 +511,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 from app.valuation_model.stress import conversion_history, stress_cash
                 stress = stress_cash(quarters, case_conv, discount.cost_of_equity, sp, at, target_date,
                                      shares, px.close, sbc_ratio, income_anchor, reserves["limit"] if reserves else 0.,
-                                     dcf, conversion_history(fins), sales_path=scale)
+                                     dcf, conversion_history(fins), sales_path=scale, financing=financing)
                 method["cash_stress"] = stress
                 if stress["crosses_price"]:
                     method["warnings"].append("Base DCF sensitivities fall on both sides of the reference price.")
@@ -498,7 +533,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 mult_eps = total / dcf["target_shares"] if total is not None else None
             else:
                 mult_eps = eps
-            if pe is not None and mult_eps is not None and mult_eps > 0 and sp.dcf_weight < 1:
+            if pe is not None and mult_eps is not None and mult_eps > 0 and (sp.dcf_weight < 1 or reinvest):
                 mult_pe, factor = (pe, 1.) if (cyclical or own) else adjusted_multiple(
                     pe, economics, anchor["revenue_growth"], anchor["operating_margin"])
             multiple = mult_eps * mult_pe if mult_pe is not None else None
@@ -514,6 +549,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 "multiple_value": round(multiple, 2) if multiple is not None else None,
                 "multiple_pe": None if sales else mult_pe, "multiple_ps": mult_pe if sales else None,
                 "multiple_type": "P/S" if sales else "P/E", "multiple_adjustment": factor, "eps_at_horizon": eps, "multiple_eps": None if sales else mult_eps, "sales_per_share": mult_eps if sales else None,
+                **({"cash_budget": budget} if budget else {}),
                 "valuation_inputs": terms, "cycle_income": case_income, "operating_reserve": reserves,
                 "blended_operating": op["price_at_horizon"] if op else None,
                 "revenue_growth": economics.revenue_growth, "operating_margin": economics.operating_margin,
@@ -569,7 +605,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         growths = [policy.terminal_growth + d for d in (-.005, 0, .005)]
         grid = [[equity_dcf(funded_projections["base"], scenarios["base"]["dcf"]["fcf_conversion"], r, replace(policy, terminal_growth=g),
                 at, target_date, shares, normalized_income=None if profile in SCALE_PROFILES else scenarios["base"]["cycle_income"],
-                sales_path=scenarios["base"]["dcf"].get("sales_path"),
+                sales_path=scenarios["base"]["dcf"].get("sales_path"), financing=financing,
                 reference_price=px.close, stock_comp_ratio=sbc_ratio)["fair_value_per_share"]
                 if r > g else None for g in growths] for r in rates]
         values.update(fair_value=round(fv, 2), price_target=round(pt, 2), upside=round(pt / px.close - 1, 4),

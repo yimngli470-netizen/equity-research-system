@@ -1,4 +1,4 @@
-"""Dated equity cash-flow proxy: reported FCF assumes zero net borrowing.
+"""Dated equity cash-flow proxy. Default to zero net borrowing absent a verified ledger.
 
 Discount at cost of equity, with no second subtraction of debt. Historical FCF includes
 financing costs; the operating normalization uses a historical after-financing conversion too.
@@ -31,7 +31,7 @@ class TailFundingGap(ValueError):
 def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: ValuationPolicy,
                as_of: date, target_date: date, shares_now: float, *, reference_price: float,
                stock_comp_ratio: float, operating=False,
-               tax_rate=.21, terminal_roe=.15, normalized_income=None, sales_path=None) -> dict:
+               tax_rate=.21, terminal_roe=.15, normalized_income=None, sales_path=None, financing=None) -> dict:
     """Value one continuing share, including dilution after the target date.
 
     ``shares_now`` anchors the forecast's first quarter at its preceding actual date.
@@ -51,6 +51,8 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
     qs = sorted(quarters, key=lambda q: q["end_approx"])
     if len(qs) < 8:
         raise ValueError("DCF needs at least eight explicit quarters")
+    if financing and (operating or len(qs) != 12 or any("reserve_change" in q for q in qs)):
+        raise ValueError("Financing requires one 12-quarter ledger without a separate reserve.")
     prev = _add_months(date.fromisoformat(qs[0]["end_approx"]), -3)
     if not prev <= as_of < target_date:
         raise ValueError("DCF dates must be covered by the forecast")
@@ -67,7 +69,7 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
         if operating:
             income *= 1 - tax_rate
         reported_fcf = income * conversion if operating else projected_cash(q, income, conversion)
-        available = reported_fcf + (0 if operating else q.get("reserve_change", 0))
+        available = 0. if financing else reported_fcf + (0 if operating else q.get("reserve_change", 0))
         sbc = revenue * stock_comp_ratio
         share_change = shares - previous_shares
         repurchases = max(0., sbc - share_change * reference_price)
@@ -75,6 +77,10 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
         # path, buybacks must offset any issuance beyond that path, plus net retirements.
         if end > as_of and repurchases > max(0., available) + max(1e-6, abs(available) * 1e-9):
             raise ValueError(f"Repurchases through {end} cannot be funded by projected quarterly FCF alone; cash reserves and borrowing are not modeled")
+        if financing:
+            if repurchases > .01:
+                raise ValueError("Repurchases are not permitted during funded reinvestment.")
+            repurchases = 0.
         cash = available - repurchases
         streams.append({"start": prev, "end": end, "value": cash, "shares": shares,
                         "per_share": cash / shares, "reported_fcf": reported_fcf,
@@ -132,7 +138,16 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
                         "phase": "cash_settled_tail"})
         annual_incomes.append(latest_income)
         prev = end
-    if deficits:
+    finance = None
+    if financing:
+        from .financing import plan_draws, settle
+        ledger = plan_draws(qs, streams, financing)
+        if ledger["gap"] > .01:
+            raise ValueError(f"Operating funding gap from {ledger['shortfall_day']} after eligible "
+                             f"financing. Peak shortfall ${ledger['gap']:,.0f}.")
+        finance = settle(streams, annual_incomes, financing, ledger, reference_price, policy.terminal_growth)
+        prev, previous_shares = streams[-1]["end"], streams[-1]["shares"]
+    elif deficits:
         raise TailFundingGap(deficits, conversion * cycle_start, sum(stock_comp[-4:]))
     terminal_value_per_share = streams[-1]["per_share"] * (1 + policy.terminal_growth) / (rate - policy.terminal_growth)
 
@@ -150,11 +165,14 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
     if now <= 0 or future <= 0:
         raise ValueError("Equity cash-flow model does not support positive equity value")
     return {
+        **({"financing": finance} if finance else {}),
         **({"sales_path": scale} if scale else {}),
         "fair_value_per_share": round(now, 2),
         "price_at_horizon": round(future, 2),
         "equity_value": round(now * current_shares), "enterprise_value": None,
-        "discount_rate": rate, "cash_flow_basis": "per-share equity distributions after funded repurchases, zero net borrowing",
+        "discount_rate": rate, "cash_flow_basis": (
+            "per-share distributions after restoring liquidity and servicing dated incremental debt"
+            if finance else "per-share equity distributions after funded repurchases, zero net borrowing"),
         "fcf_conversion": conversion, "terminal_growth": policy.terminal_growth,
         "terminal_roe": terminal_roe, "terminal_conversion": terminal_conversion,
         "maturity_year": policy.maturity_year, "target_shares": target_shares,
@@ -166,7 +184,10 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
                      + [round(s["value"]) for s in streams[len(qs):]],
         "ni_years": [round(sum(incomes[i:i + 4])) for i in range(0, len(incomes), 4)] + annual_incomes,
         "cash_flows": [{**s, "start": s["start"].isoformat(), "end": s["end"].isoformat()} for s in streams],
-        "notes": ["Reported FCF assumes zero net borrowing; cash remaining after funded repurchases is distributed per projected share. "
+        "notes": ["All explicit cash retained. Existing debt rolls over. New coupon and draw interest "
+                  "are incremental to operating cash. At maturity principal settles in cash and excess "
+                  "conversion shares reflect the capped call at the fixed reference price."
+                  if finance else "Reported FCF assumes zero net borrowing; cash remaining after funded repurchases is distributed per projected share. "
                   "no separate cash/investment asset value is added. Refinancing and asset sales are not modeled.",
                   "Terminal retention = terminal growth / declared sustainable ROE (15% policy prior).",
                   "Operating mode normalizes the earnings-to-cash bridge; it is not adjusted EPS."]
@@ -175,6 +196,6 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
                  + ["SBC = forecast revenue × historical SBC/revenue. Repurchase cash = max(0, SBC − net share issuance × constant reference price). "
                     "Share issuance supplies no assumed financing proceeds; repurchases must be funded by forecast FCF.",
                     "Each distribution uses its projected share count, including dilution after the target date. "
-                    "After the explicit forecast, diluted shares freeze and compensation is cash settled; the cash bridge fades to terminal retention without a second SBC charge."]
+                    "Except for modeled conversion, after the explicit forecast diluted shares freeze and compensation is cash settled; the cash bridge fades to terminal retention without a second SBC charge."]
                  + ([f"Tail earnings growth {raw_growth:.1%} limited to {growth:.1%}"] if cycle_terminal is None and growth != raw_growth else []),
     }

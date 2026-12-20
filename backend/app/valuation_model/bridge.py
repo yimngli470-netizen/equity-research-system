@@ -53,7 +53,7 @@ def _interim_cash(dcf, at, end):
             interim += row["per_share"] * elapsed / (stop-start).days * (1+rate)**((end-stop).days/365.25)
         factor = (1+rate)**((end-at).days/365.25)
         # The two published prices are rounded to cents independently.
-        if (not prior or prior < end or not _positive(interim)
+        if (not prior or prior < end or (not _positive(interim) and not (interim == 0 and dcf.get("financing")))
                 or abs(today * factor - interim - horizon) > .005001 * (factor + 1)):
             return
         return dict(as_of=str(at), end=str(end), fair_value=today, price_at_horizon=horizon,
@@ -135,9 +135,21 @@ def explain_gap(method, scenarios, close, *, as_of=None):
     if (method.get("explicit_reinvestment") and isinstance(cash, list) and isinstance(spend, list)
             and len(cash) == len(spend) > 0 and all(number(v) is not None for v in cash + spend)):
         margins = [a - b for a, b in zip(cash, spend)]
+        if base.get("cash_budget"):
+            rows = base["funded_quarters"]
+            info["initial_cash_margins"] = margins
+            margins = []
+            for i in range(0, len(rows), 4):
+                year = rows[i:i+4]
+                after = sum(q["revenue"]*(q["operating_cash_margin"]-q["capex_margin"]) for q in year)
+                margins.append(after/sum(q["revenue"] for q in year))
+            lines.append("After the quarterly cash reconciliation, operating cash less capital spending "
+                         "as a share of sales by forecast year is "
+                         + ", ".join(f"{x:.1%}" for x in margins) + ".")
+        else:
+            lines.append("Operating cash less capital spending, before buybacks, as a share of sales by year is "
+                         + ", ".join(f"{x:.1%}" for x in margins) + ".")
         info["cash_after_capex_margins"] = margins
-        lines.append("Operating cash less capital spending, before buybacks, as a share of sales by year is "
-                     + ", ".join(f"{x:.1%}" for x in margins) + ".")
     timing = _interim_cash(base.get("dcf") or {}, as_of or method.get("valuation_date"), method.get("target_date"))
     if timing and timing["price_at_horizon"] == gap.get("dcf"):
         info["dcf_timing"] = timing

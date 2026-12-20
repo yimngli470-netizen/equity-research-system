@@ -80,7 +80,14 @@ def valuation_notice(method, judge=None, *, current_route=None):
     profile = (method.get("assignment") or {}).get("profile")
 
     def notice(title, reason, action, *, evidence=None, detail=None):
-        return dict(title=title, reason=reason, action=action, evidence=evidence, detail=detail)
+        result = dict(title=title, reason=reason, action=action, evidence=evidence, detail=detail)
+        ref = method.get("earnings_reference")
+        if (ref and not blocks and status != "refresh_required" and ref == (method.get("scenario_packet") or {}).get("earnings_reference")):
+            cases = ref["cases"]
+            result["earnings"] = dict(
+                base=cases["base"]["price"], bear=cases["bear"]["price"], bull=cases["bull"]["price"],
+                eps=cases["base"]["eps"], pe=ref["pe"], due=ref["due"])
+        return result
 
     if status == "refresh_required":
         return notice("Valuation out of date", str(issues[-1]) if issues else "The inputs need refreshing.",
@@ -138,6 +145,9 @@ def valuation_notice(method, judge=None, *, current_route=None):
         return notice("Funding gap", "The later years assume cash instead of new shares for compensation. "
                       "Projected cash flow cannot cover that cost.",
                       "Check sustainable cash generation and dilution before relying on a target.", detail=issue)
+    if issue.startswith("Operating funding gap") and method.get("financing"):
+        return notice("Funding gap after financing", issue,
+                      "Check eligible equipment funding, borrowing costs and debt maturities.")
     if issue.startswith("Operating funding gap"):
         return notice("Funding gap", "Projected cash flow falls below zero and the model cannot cover the shortfall.",
                       "The model needs cash reserves or financing assumptions before it can value these scenarios.")

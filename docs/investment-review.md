@@ -78,12 +78,59 @@ a withheld receipt. Older publications remain untouched. Keep these cases
 unscored until a pricing rule with a testable mechanism and a benchmark is
 registered prospectively.
 
+## Reinvestment cash plans
+
+For an explicit reinvestment forecast the calculator preserves the analyst's
+original paths. It builds a separate cash ledger for each of the three cases.
+
+* With two or three complete sets of consecutive filed quarters, use the
+  issuer's median operating cash and gross purchase margins for each fiscal
+  quarter. Scale each set of four forecasts to conserve the original dollar
+  budget. When the history is insufficient or its median margins are
+  nonpositive, keep the flat input for that measure.
+* Use explicit fiscal-year US dollar guidance from the captured SEC exhibits.
+  Reconcile the midpoint with matching filed year-to-date amounts and allocate
+  the remainder only to the guided quarters. A quoted estimate is approximate.
+  Cash capex means gross purchases in this model. Issuer cash-flow definitions
+  may deduct sale proceeds or incentives. Missing statements or contradictory
+  amounts can block the bridge. Unsupported language is left unpriced by the
+  guidance parser, with the original forecast budget available for review.
+* A dated liquidity package must match the listing, period, filed cash, original
+  forecast and review dates. Check its original forecast hash and cash path before
+  applying the financing terms to a newer forecast on the same statements.
+  Recompute every cash flow. With no package, the legacy reserve stress and its
+  publication restriction remain in force.
+* The financed path makes 10% of cash and 80% of securities available. It models
+  the note net of issuance and hedge costs. A supplier facility can fund up to
+  half the stated capacity at an assumed 6%, subject to dates and equipment
+  spending. The last eligible purchase can preserve cash for later obligations.
+  Draws repay in five years. No-facility and higher-rate tests show dependence
+  on those assumptions. Eligibility, floating rates, future stock prices and
+  hedge performance remain uncertain.
+* Keep explicit cash for reinvestment. Model stock compensation as dilution
+  without buybacks. Existing debt is assumed to roll over and forecast operating
+  cash includes its servicing. Incremental coupon and loan interest are cash
+  costs. At maturity repay face in cash and recognize net conversion shares at
+  the reference price, with a separate above-cap example. After the explicit
+  forecast, accrue annual operating cash evenly to payment dates. Release cash
+  above restored liquidity and remaining principal. Require a clean terminal
+  year after settlement. Any residual shortfall blocks that DCF.
+* Calculate the company's own post-filing trailing P/E independently, using the
+  twelve months of forecast GAAP profit ending at the target date and diluted
+  shares without buybacks. This comparison assumes the earnings forecast as
+  supplied. A DCF failure can leave an unweighted P/E estimate visible.
+  Reconciliation failures and stale results suppress that estimate. Only
+  complete, ordered and approved cases can support an official weighted price.
+  Large method disagreements continue to defer entry.
+
 ## Specialist research checks
 
 When the stock lacks a publishable target, the brief can show a separate, dated
 example. Python reads a private, reviewed snapshot from
-`backend/config/research/specialist-inputs/<ticker>.check.json`. Only the
-read-only stock view requests it. The date on the example and its reference
+`backend/config/research/specialist-inputs/<ticker>.check.json`. The
+stock view requests the historical example. For a reinvestment company the
+calculator can also verify that file together with its matching capital
+disclosures, under the separate rules above. The date on the example and its reference
 close remain fixed until a new snapshot is reviewed. These calculations have no
 connection to an order path, signal, eligible universe or recorded target.
 

@@ -74,7 +74,7 @@ def conversion(terms, price):
     }
 
 
-def liquidity_path(check, terms, rows, flows, *, securities, access, interest, service):
+def liquidity_path(check, terms, rows, flows, *, securities, access, interest, service, planned_draw=None):
     """Reflect quarterly funding availability. A modeled deficit remains a visible gap.
 
     Existing interest/operating leases belong in CFO. The high burden test adds
@@ -127,8 +127,11 @@ def liquidity_path(check, terms, rows, flows, *, securities, access, interest, s
         # Facility draws occur at quarter end and accruing interest starts next period.
         charge = drawn * interest * (day - last).days / 365
         available = cash + proceeds + operating - capex - additional - coupon - charge - redeem
+        # An optional dated capex draw can preserve internal liquidity for future
+        # obligations. The original diagnostic still draws only against current deficits.
+        requested = (planned_draw or {}).get(str(day), 0.)
         draw = (
-            min(max(-available, 0.0), terms["facility"] * access - drawn, capex)
+            min(max(requested, -available, 0.0), terms["facility"] * access - drawn, capex)
             if start <= day <= end
             else 0.0
         )
