@@ -292,9 +292,18 @@ export interface PriceTargetInfo {
     reverse_dcf?: ReverseDcfTest;
     market_model?: {
       spot: number; quote_date: string; operating_cash_margin: number;
+    } & ({
+      version: 'amzn-segments-1';
       sales: {factors: {bear: number; bull: number}};
       cases: Record<string, {primary: number; check: number; required_margins: Record<string, number>}>;
-    };
+    } | {
+      version: 'googl-operating-1'; capital_conflict: boolean;
+      filed_sales: number; filed_fcf: number;
+      cash: {median: number; factors: {bear: number; bull: number}};
+      earnings: {median: number};
+      cases: Record<string, {primary: number; check: number; operating_cash: number; capex: number;
+        shares: number; ebitda: number; net_debt: number; fy2027_capex: number}>;
+    });
     cash_stress?: {
       retrospective?:boolean;
       low:number; high:number; crosses_price:boolean; blocked:number;

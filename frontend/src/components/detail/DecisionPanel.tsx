@@ -77,10 +77,12 @@ function ScenarioLegsTable({
   scenarios,
   probabilities,
   basis,
+  alphabet,
 }: {
   scenarios: NonNullable<NonNullable<Decision['price_target']>['scenarios']>;
   probabilities: Record<string, number | string>;
   basis: PtBasis;
+  alphabet?: boolean;
 }) {
   const cols = SCENARIO_ORDER.filter((s) => scenarios[s]);
   if (cols.length === 0) return null;
@@ -88,7 +90,7 @@ function ScenarioLegsTable({
   const dcfOf = (s: string) => (op ? scenarios[s]?.dcf_operating : scenarios[s]?.dcf);
   const segment = !op && cols.every(s => scenarios[s].check_price != null);
   const multOf = (s: string) => (op ? scenarios[s]?.multiple_operating : segment ? scenarios[s]?.check_price : scenarios[s]?.multiple);
-  const comparison = segment ? 'Forward EV/EBITDA check' : 'Multiple value';
+  const comparison = alphabet ? 'EV/EBITDA check' : segment ? 'Forward EV/EBITDA check' : 'Multiple value';
   const cashLabel = segment ? 'DCF sensitivity' : 'DCF at target date';
   const blendOf = (s: string) => (op ? scenarios[s]?.blended_operating : scenarios[s]?.blended);
   const hasMultiple = !op && cols.some((s) => multOf(s) != null);
@@ -132,7 +134,7 @@ function ScenarioLegsTable({
         </tr>
         </>}
         <tr>
-          <th scope="row" style={{ ...label, fontWeight: 400, color: 'var(--color-ink-2)' }}>{segment ? 'Segment sales target' : 'Scenario target'}</th>
+          <th scope="row" style={{ ...label, fontWeight: 400, color: 'var(--color-ink-2)' }}>{alphabet ? 'Operating cash target' : segment ? 'Segment sales target' : 'Scenario target'}</th>
           {cols.map((s) => (
             <td key={s} style={{ ...cell, fontWeight: 600, color: 'var(--color-ink)' }}>
               {fmt(blendOf(s))}
@@ -206,6 +208,8 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
   const stress = pt.method?.cash_stress;
   const plan = pt.method?.cash_plan;
   const guide = plan?.guidance.capex_margin;
+  const google = pt.method.market_model?.version === 'googl-operating-1' ? pt.method.market_model : undefined;
+  const base = google?.cases.base;
   const first = plan?.first_quarters.base;
   const policy = pt.method?.financing?.policy;
   const capital = pt.method?.financing?.cases.base;
@@ -257,7 +261,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
       {pt.method?.status === 'review_required' && pt.scenarios && Object.keys(pt.scenarios).length > 0 &&
         pt.probabilities?.source !== 'financial reconciliation required' &&
         <details className="valuation-cases"><summary>Inspect unpublished scenarios</summary>
-          <ScenarioLegsTable scenarios={pt.scenarios} probabilities={{}} basis="gaap" />
+          <ScenarioLegsTable scenarios={pt.scenarios} alphabet={!!google} probabilities={{}} basis="gaap" />
         </details>}
       <span style={{ color: 'var(--color-ink-3)' }}>Last calculation {pt.as_of} · forecast {pt.forecast_as_of || 'unavailable'}</span>
     </div>
@@ -334,12 +338,17 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
           {typeof pt.wacc?.cost_of_equity === 'number' ? ` · Cost of equity ${(pt.wacc.cost_of_equity * 100).toFixed(1)}%` : ''}
           {typeof pt.wacc?.beta === 'number' ? ` (β ${(pt.wacc.beta as number).toFixed(2)})` : ''}
         </p>
-        {pt.method.market_model && <p>
+        {google && base && <p>The base case prices {dollars(base.operating_cash*1e6)} of operating cash at {google.cash.median.toFixed(1)}×.
+          After {dollars(base.capex*1e6)} of capital spending, {base.operating_cash < base.capex ? 'the shortfall is' : 'cash left is'} <b>{dollars(Math.abs(base.operating_cash-base.capex)*1e6)}</b>.
+          {google.capital_conflict
+            ? <>Entry is on hold. The model assumes {dollars(base.fy2027_capex*1e6)} of 2027 capex, below management’s expectation of growth from roughly $200B.</>
+            : 'The DCF still constrains entry.'}</p>}
+        {pt.method.market_model?.version === 'amzn-segments-1' && <p>
           At ${pt.method.market_model.spot.toFixed(2)}, a 12% annual return requires cash available to shareholders
           to reach <b>{(100*pt.method.market_model.cases.base.required_margins['12']).toFixed(1)}% of sales</b> by year seven in the base case.
           Current operating cash flow is {(100*pt.method.market_model.operating_cash_margin).toFixed(1)}% of sales before capital spending.
         </p>}
-        {pt.scenarios && <ScenarioLegsTable scenarios={pt.scenarios} probabilities={pt.probabilities} basis={basis} />}
+        {pt.scenarios && <ScenarioLegsTable scenarios={pt.scenarios} alphabet={!!google} probabilities={pt.probabilities} basis={basis} />}
         {hasOperating && (
           <p style={{ fontSize: 'var(--text-micro-plus, 10.5px)', color: 'var(--color-ink-3)', margin: '6px 0 0', fontStyle: 'italic' }}>
             {basis === 'operating'
@@ -359,11 +368,16 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
         {(pt.method.warnings || []).map((warning) => <p key={warning} style={{ fontSize: 'var(--text-caption, 11px)', color: 'var(--color-ink-2)' }}>{warning}</p>)}
         <details className="valuation-assumptions" style={{ fontSize: 'var(--text-caption, 11px)', lineHeight: 1.6, color: 'var(--color-ink-2)', marginTop: 8 }}>
           <summary style={{ cursor: 'pointer' }}>Why this model and these assumptions</summary>
-          {pt.method.market_model ? <p>Only segment sales set the scenario prices. The base uses median multiples from eight filing dates.
+          {google && base && <p>The eight most recent post-filing closes set the base multiple. The bear and bull cases apply historical
+            repricing of {((google.cash.factors.bear-1)*100).toFixed(0)}% and +{((google.cash.factors.bull-1)*100).toFixed(0)}%.
+            The check uses {google.earnings.median.toFixed(1)}× operating income plus estimated depreciation and adjusts for net debt and preferred stock.
+            Both estimates use four projected quarters and {(base.shares/1000).toFixed(2)}B funded shares. Neither capitalizes investment gains as recurring profit.
+            The model assumes {dollars(base.fy2027_capex*1e6)} of 2027 capex. Alphabet expects a significant increase from its 2026 range of $195–205B.</p>}
+          {pt.method.market_model?.version === 'amzn-segments-1' ? <p>Only segment sales set the scenario prices. The base uses median multiples from eight filing dates.
             The bear and bull cases use historical one-year changes relative to those medians
             ({((pt.method.market_model.sales.factors.bear-1)*100).toFixed(0)}% and +{((pt.method.market_model.sales.factors.bull-1)*100).toFixed(0)}%).
             Forward EV/EBITDA checks the price using projected operating income and estimated depreciation.</p>
-            : <p>{pt.method.policy?.rationale}. {pt.method.policy?.source}.</p>}
+            : !google && <p>{pt.method.policy?.rationale}. {pt.method.policy?.source}.</p>}
           {basis === 'gaap' && pt.method.cycle_sensitivity && <p>
             All three DCFs use the same normalized annual earnings (${(pt.method.cycle_sensitivity.normalized_income_today / 1e9).toFixed(1)}B today).
             {' '}If each case instead holds its last forecast year's earnings through maturity, the DCF targets are{' '}
@@ -388,7 +402,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
             Stock compensation: {(pt.method.share_funding.stock_comp_ratio * 100).toFixed(1)}% of revenue · {pt.method.share_funding.source} · {pt.method.share_funding.start} to {pt.method.share_funding.end}.
             {' '}Buybacks needed to reach the modeled share count reduce distributable cash flow, priced at a constant ${pt.method.share_funding.reference_price.toFixed(2)} per share. {pt.method.share_funding.assumption}
           </p>}
-          <p>{pt.method.period_note} Growth-duration and multiple adjustments are declared assumptions, not calibrated forecasts. {pt.method.market_model ? 'The cash model includes debt service and uses' : 'The DCF assumes zero net borrowing and uses'} {pt.method.explicit_reinvestment ? 'projected operating cash and capex budgets' : 'historical cash conversion'}.</p>
+          <p>{pt.method.period_note} Growth-duration and multiple adjustments are declared assumptions, not calibrated forecasts. {pt.method.market_model?.version === 'amzn-segments-1' ? 'The cash model includes debt service and uses' : 'The DCF assumes zero net borrowing and uses'} {pt.method.explicit_reinvestment ? 'projected operating cash and capex budgets' : 'historical cash conversion'}.</p>
         </details>
       </div>
     </div>

@@ -147,10 +147,11 @@ function Returns({points, model, label}: {points: Point[]; model: string; label:
 
 function Comparison({data}: {data: Report}) {
   const keys = Object.keys(data.labels);
-  const [first,setFirst] = useState(keys[0]);
-  const [second,setSecond] = useState(keys[1]);
+  const google = data.ticker === 'GOOGL';
+  const [first,setFirst] = useState(google ? 'ocf' : keys[0]);
+  const [second,setSecond] = useState(google ? 'ebitda' : keys[1]);
   const [year,setYear] = useState('all');
-  const [forward,setForward] = useState(false);
+  const [forward,setForward] = useState(google);
   const a = keys.includes(first) ? first : keys[0];
   const b = keys.includes(second) && second !== a ? second : keys.find(k => k !== a)!;
   const years = [...new Set(data.points.map(p => p.date.slice(0,4)))];
@@ -205,6 +206,9 @@ function Comparison({data}: {data: Report}) {
       {key !== 'flat' && !!count && <small>Beat price only on {wins} of {count} dates</small>}
     </div>)}</div>
     <p>{count ? 'Scored on '+count+' of '+points.length+' dates with both estimates and an observed close. Lower absolute percentage error is better.' : 'No matched outcomes in this view. Try another model or filing year.'} Price only uses {forward?'the starting price.':'the preceding filing close.'}</p>
+    {google && <p>Both House multiples measure the business before capital spending. The replay carries forward sales growth and margins.
+      {pair.includes('operatingPE') && ' Operating P/E uses operating income after an assumed 21% tax.'}
+      {pair.includes('cloudMix') && ' Cloud sales get 1.25× the weight of other sales.'}</p>}
     {data.amazon && <AmazonCases info={data.amazon}/>}
     {data.ticker==='AMZN' && !data.amazon && <p>Amazon’s separate scenario comparison needs a matching reviewed filing, funding schedule, forecast and recent price.</p>}
     <Returns points={points} model={a} label={labels[0]}/>

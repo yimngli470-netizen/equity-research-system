@@ -19,20 +19,28 @@ def conversion_history(rows):
 
 
 def stress_cash(quarters, conversion, rate, policy, at, due, shares, price, sbc, normalized,
-                reserve_limit, base, history, *, sales_path=None, financing=None):
+                reserve_limit, base, history, *, sales_path=None, financing=None, prefund=False):
     """Hold sales, earnings and duration fixed. Fund repurchases from the changed cash path."""
     explicit = "capex_margin" in quarters[0]
     values = []
 
-    def trial(label, discount=rate, shift=0., historical=None, plan=financing):
+    def trial(label, discount=rate, shift=0., historical=None, plan=financing, next_capex=None):
         test = dict(test=label, rate=discount)
         try:
             q = quarters
             ratio = conversion if historical is None else historical
             if explicit:
                 q = [dict(r, capex_margin=r["capex_margin"] + shift) for r in quarters]
-                if any(r["capex_margin"] < 0 for r in q):
-                    raise ValueError("Negative capital spending")
+                if next_capex is not None:
+                    # Only the Alphabet Q3 2026 path has this dated sensitivity.
+                    year = q[1:5]
+                    budget = sum(r["revenue"]*r["capex_margin"] for r in year)
+                    if budget <= 0:
+                        raise ValueError("No FY2027 capex to rescale")
+                    for r in year:
+                        r["capex_margin"] *= next_capex/budget
+                if any(r["capex_margin"] < 0 or r["capex_margin"] > 1 for r in q):
+                    raise ValueError("Invalid capital spending")
                 cash = sum(r["revenue"] * (r["operating_cash_margin"] - r["capex_margin"]) for r in q[-4:])
                 earnings = sum(r["net_income"] for r in q[-4:])
                 if earnings <= 0:
@@ -46,7 +54,7 @@ def stress_cash(quarters, conversion, rate, policy, at, due, shares, price, sbc,
                 raise ValueError("Cash conversion outside the supported range")
             funded, changes = funded_share_path(q, shares, conversion=ratio, reference_price=price,
                                                 stock_comp_ratio=sbc, reserve_limit=reserve_limit,
-                                                retain_cash=bool(plan))
+                                                retain_cash=bool(plan), prefund=prefund)
             result = equity_dcf(funded, ratio, discount, policy, at, due, shares, normalized_income=normalized, sales_path=sales_path,
                                 financing=plan,
                                 reference_price=price, stock_comp_ratio=sbc)
@@ -67,6 +75,9 @@ def stress_cash(quarters, conversion, rate, policy, at, due, shares, price, sbc,
     if explicit:
         trial("capex/sales -1 pp", shift=-.01)
         trial("capex/sales +1 pp", shift=.01)
+        if prefund and str(quarters[0]["end_approx"])[:7] == "2026-12":
+            trial("FY2027 capex $220B", next_capex=220e9)
+            trial("FY2027 capex $240B", next_capex=240e9)
         if financing:
             trial("no equipment facility", plan=dict(financing, policy=dict(financing["policy"], access=0.)))
             trial("equipment interest +200 bp", plan=dict(financing, policy=dict(
@@ -100,7 +111,7 @@ def saved_cash_test(pt, method):
             q["shares"] = q.pop("requested_shares", q["shares"])
             if "requested_eps" in q:
                 q["eps"] = q.pop("requested_eps")
-            for key in ("funding_carry_shares", "reserve_change", "reserve_drawn"):
+            for key in ("funding_carry_shares", "reserve_change", "reserve_drawn", "set_aside", "earmarked"):
                 q.pop(key, None)
             requested.append(q)
         opening = rows[0]["shares"] - dcf["cash_flows"][0]["net_share_change"]
@@ -110,7 +121,7 @@ def saved_cash_test(pt, method):
             ValuationPolicy(**case["policy"]), pt.as_of, date.fromisoformat(method["target_date"]),
             opening, pt.price_at, dcf["stock_comp_ratio"], normalized,
             (case.get("operating_reserve") or {}).get("limit",0.), dcf, [], sales_path=path,
-            financing=(dcf.get("financing") or {}).get("inputs"))
+            financing=(dcf.get("financing") or {}).get("inputs"), prefund="set_aside" in rows[0])
         if abs(stress["tests"][0]["end_shares"] - rows[-1]["shares"]) > .0001:
             return None
         return dict(stress, retrospective=True)

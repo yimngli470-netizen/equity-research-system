@@ -80,7 +80,7 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
         if s.get("cash_budget") and dcf.get("cash_flows"):
             cases[name]["cash_phases"] = cash_phases(s, dcf, method["target_date"])
     gap = explain_gap(method, scenarios, price_at)
-    hurdle = None if method.get("market_model") else reverse_dcf((scenarios or {}).get("base"), method.get("valuation_date"), price_at)
+    hurdle = reverse_dcf((scenarios or {}).get("base"), method.get("valuation_date"), price_at)
     anchor = method.get("comparable_anchor") or {}
     peers = {}
     if anchor.get("aggregation"):
@@ -113,7 +113,8 @@ def check_review(report, packet):
     """Keep the qualitative judgment. Admit weights only for three reviewed, reconciled cases."""
     if set(packet["cases"]) != set(CASES):
         return "A complete set of scenario targets is unavailable."
-    if packet.get("reserve_tests"):
+    from .alphabet_cash import reviewed_liquidity
+    if packet.get("reserve_tests") and not reviewed_liquidity(packet):
         return "A stress case requires available cash. Verify liquidity and commitments before publishing."
     targets = [number(case.get("target")) if isinstance(case, dict) else None
                for case in (packet["cases"][k] for k in CASES)]

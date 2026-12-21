@@ -85,7 +85,7 @@ def cash_flows(audit, scenarios, at, due):
                     financing_check(audit, case, at)
                 if key == "dcf" and funded and "operating_cash_margin" in funded[0]:
                     expected = reconciled_rows(audit, case, at)
-                drawn = peak = 0.
+                drawn = peak = buffer = 0.
                 reserve = case.get("operating_reserve") or {}
                 for i, row in enumerate(dcf["cash_flows"]):
                     start, stop = iso(row["start"]), iso(row["end"])
@@ -107,6 +107,23 @@ def cash_flows(audit, scenarios, at, due):
                             cash = 0.  # Traced to liquidity and debt service above.
                         elif key == "dcf":
                             gross = cash + row["repurchase_cash"]
+                            if "set_aside" in quarter or "earmarked" in quarter:
+                                from app.valuation_model.alphabet_cash import verified
+                                if not verified(reserve):
+                                    raise ValueError("unverified cash set aside")
+                                cumulative = need = 0.
+                                for future in funded[i+1:]:
+                                    cumulative += future["revenue"]*(future["capex_margin"]-future["operating_cash_margin"])
+                                    need = max(need, cumulative)
+                                move = (min(max(0., gross-drawn), max(0., need-buffer))
+                                        if gross >= 0 else max(-buffer, gross))
+                                buffer += move
+                                audit.compare("capex_buffer", label+" set aside", quarter["set_aside"], move, .01)
+                                audit.compare("capex_buffer", label+" balance", quarter["earmarked"], buffer, .01)
+                                cash -= move
+                                gross -= move
+                                if abs(gross) < .0001:
+                                    gross = 0.
                             opening = drawn
                             drawn = max(0., drawn - gross)
                             peak = max(peak, drawn)
@@ -124,9 +141,14 @@ def cash_flows(audit, scenarios, at, due):
                     audit.compare("dcf_cash", label + " per share", row["per_share"], per_share, .00001)
                     ledger.append((start, stop, per_share))
                 if key == "dcf" and reserve:
-                    if not iso(reserve["period"]) <= iso(reserve["filed"]) <= at or drawn:
+                    if not iso(reserve["period"]) <= iso(reserve["filed"]) <= at or drawn or abs(buffer) > .01:
                         raise ValueError("invalid reserve dates or balance")
-                    audit.compare("reserve", label + " limit", reserve["limit"], .10 * reserve["cash"], .01)
+                    from app.valuation_model.alphabet_cash import verified
+                    limit = .10 * reserve["cash"]
+                    if verified(reserve):
+                        limit += (.8 * reserve["government"] - reserve["current_debt"]
+                                  - reserve["equity_commitments"] - reserve["dividend_allowance"])
+                    audit.compare("reserve", label + " limit", reserve["limit"], limit, .01)
                     audit.compare("reserve", label + " peak", reserve["peak"], peak, .01)
                 terminal = ledger[-1][2] * (1 + growth) / (rate - growth)
                 audit.compare("terminal", label + " terminal value", dcf["terminal_value_per_share"], terminal, .0001)
@@ -219,7 +241,11 @@ def pricing(audit, value, judge):
             compared = base["dcf"]
             if (method.get("market_model") or packet.get("market_model")
                     or (method.get("assignment") or {}).get("price_model")):
-                from .amazon import prices
+                from app.valuation_model.alphabet_market import MODEL as ALPHABET
+                if (method.get("assignment") or {}).get("price_model") == ALPHABET:
+                    from .alphabet_market import prices
+                else:
+                    from .amazon import prices
                 prices(audit, value, cases, packet)
                 compared = base["check_price"]
             if disagreement(compared, base.get("multiple"), value.get("price_at")) != bool(method.get("disagreement")):

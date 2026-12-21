@@ -30,7 +30,8 @@ from app.valuation_model.routes import CYCLE, SCALE_PROFILES, directions, route_
 from app.valuation_model.scale import scale_inputs
 from app.valuation_model.history import historical_anchor
 from app.assessments.differences import disagreement
-from .amazon_house import MODEL as AMAZON_MODEL, apply_prices, load_market, pricing_route
+from . import amazon_house, alphabet_market, alphabet_cash
+from .market import pricing_route
 
 logger = logging.getLogger(__name__)
 HORIZON_MONTHS = 12
@@ -243,7 +244,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                                  .order_by(Financial.period_end_date.desc()).limit(24))).scalars())
     instructions = route_for(ticker)
     assignment = pricing_route(ticker, instructions)
-    amazon = (assignment or {}).get("price_model") == AMAZON_MODEL
+    pricing = {amazon_house.MODEL: amazon_house, alphabet_market.MODEL: alphabet_market}.get(
+        (assignment or {}).get("price_model"))
     # Unassigned commodity businesses use the same margin on both sides too.
     # No company-specific assumptions are inserted into the forecast.
     profile = assignment["profile"] if assignment else (
@@ -326,8 +328,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         validate_inputs(assignment, raw)
         inputs = {n: (raw.get(n) or {}).get("valuation_inputs") or {} for n in ("base", "bear", "bull")} if assignment else {}
         reinvest = profile == "reinvestment" and all("operating_cash_margin" in x for x in inputs.values())
-        if amazon and (not reinvest or horizon_months != 12):
-            raise ValueError("Amazon needs a 12-month horizon and three funded reinvestment cases.")
+        if pricing and (not reinvest or horizon_months != 12):
+            raise ValueError(f"{ticker} needs a 12-month horizon and three funded reinvestment cases.")
         if profile == "reinvestment" and not reinvest:
             method["warnings"].append("Incomplete three-case reinvestment budget. Historical cash conversion fallback.")
         method["explicit_reinvestment"] = reinvest
@@ -367,7 +369,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             raise ValueError("Cyclical valuation requires positive normalized earning power.")
         own = profile in ("subscription", "franchise", "reinvestment")
         sales = profile == "subscription"
-        if amazon:
+        if pricing:
             pe, anchor = None, {}
         elif own or profile in CYCLE:
             anchor = await historical_anchor(db, ticker, fins, at, supplement=supplement, sales=sales, cycle=cyclical,
@@ -397,12 +399,14 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             if reference:
                 method["earnings_reference"] = reference
             budget = cash_inputs(fins, await guidance_sources(db, ticker), at)
+            if pricing is alphabet_market:
+                alphabet_cash.qualify(budget, fins[0], px.date, at)
             method["cash_budget"] = budget
             method["cash_plan"] = dict(
                 basis=budget["basis"], quarters_filed=len(budget["history"]),
                 seasonal=list(budget["weights"]), guidance=budget["guidance"], first_quarters={})
             financing = await financing_inputs(db, f, fins[0], at)
-            if amazon and not financing:
+            if pricing is amazon_house and not financing:
                 raise ValueError("Amazon pricing requires a verified financing bridge for this quarter.")
             if financing:
                 method["financing"] = dict(
@@ -419,7 +423,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         if anchor.get("aggregation"):
             method["peer_aggregation"] = anchor["aggregation"]
             method["multiple_basis"] += " using the weighted basket earnings yield"
-        if pe is None and not amazon:
+        if pe is None and not pricing:
             method["warnings"].append(anchor.get("reason") or "Insufficient through-cycle multiple history. DCF only.")
         cycle_paths = profile in CYCLE and len(inputs) == 3 and all("sustainable_net_margin" in x for x in inputs.values())
         if profile in CYCLE and not cycle_paths:
@@ -472,21 +476,26 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             # Liquidity stress budget, never an assertion about unrestricted cash.
             # A draw is research-only until reviewed against actual commitments.
             reserves = None
-            if reinvest and not financing and any(q["capex_margin"] > q["operating_cash_margin"] for q in quarters):
+            if reinvest and not financing and (pricing is alphabet_market or any(
+                    q["capex_margin"] > q["operating_cash_margin"] for q in quarters)):
                 row = fins[0]
                 if (row.source == "edgar" and row.filed_date and row.period_end_date <= row.filed_date <= px.date
                         and (at - row.period_end_date).days <= 150 and number(row.cash_and_equivalents)
                         and row.cash_and_equivalents > 0):
                     reserves = dict(period=str(row.period_end_date), filed=str(row.filed_date),
                                     cash=row.cash_and_equivalents, limit=.10 * row.cash_and_equivalents)
+            if reserves and pricing is alphabet_market:
+                reserves = alphabet_cash.liquidity()
             qs, funding_adjustments = funded_share_path(quarters, shares, retain_cash=bool(financing),
+                prefund=pricing is alphabet_market,
                 reserve_limit=reserves["limit"] if reserves else 0.,
                 conversion=case_conv, reference_price=px.close, stock_comp_ratio=sbc_ratio)
             if reserves:
                 reserves["peak"] = max(q.get("reserve_drawn", 0.) for q in qs)
                 method.setdefault("reserve_tests", {})[name] = reserves
-                method["warnings"].append(f"{name.capitalize()} requires a temporary draw of "
-                    f"{reserves['peak'] / reserves['cash']:.1%} of filed cash. Verify available liquidity before publication.")
+                if pricing is not alphabet_market:
+                    method["warnings"].append(f"{name.capitalize()} requires a temporary draw of "
+                        f"{reserves['peak'] / reserves['cash']:.1%} of filed cash. Verify available liquidity before publication.")
             funded_projections[name] = qs
             method["share_funding"]["adjustments_by_scenario"][name] = funding_adjustments
             if funding_adjustments:
@@ -521,7 +530,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 from app.valuation_model.stress import conversion_history, stress_cash
                 stress = stress_cash(quarters, case_conv, discount.cost_of_equity, sp, at, target_date,
                                      shares, px.close, sbc_ratio, income_anchor, reserves["limit"] if reserves else 0.,
-                                     dcf, conversion_history(fins), sales_path=scale, financing=financing)
+                                     dcf, conversion_history(fins), sales_path=scale, financing=financing,
+                                     prefund=pricing is alphabet_market)
                 method["cash_stress"] = stress
                 if stress["crosses_price"]:
                     method["warnings"].append("Base DCF sensitivities fall on both sides of the reference price.")
@@ -568,11 +578,16 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         if funding_notes:
             method["warnings"].append("Cash-limited buybacks increase ending shares versus the requested path ("
                 + ", ".join(funding_notes) + "). EPS and both valuation legs include this additional dilution.")
-        if amazon:
-            market = await load_market(db, f, scenarios, px.close, px.date, at, fins[0].period_end_date)
-            apply_prices(method, scenarios, market)
+        if pricing:
+            market = await pricing.load_market(db, f, scenarios, px.close, px.date, at, fins[0].period_end_date)
+            pricing.apply_prices(method, scenarios, market)
+            if pricing is alphabet_market:
+                peak = max(r["reserve_peak"] + r["purchase_buffer"] for r in market["cases"].values())
+                limit = alphabet_cash.liquidity()["limit"]/1e9
+                method["warnings"].append(f"Peak cash need including the purchase buffer is ${peak/1000:.1f}B of a modeled "
+                                          f"${limit:.1f}B limit. This assumes access to government bonds.")
         complete = all(s["multiple_value"] is not None for s in scenarios.values())
-        prefer_multiple = amazon or (cyclical and profile != "equipment") or profile == "earnings"
+        prefer_multiple = pricing is not None or (cyclical and profile != "equipment") or profile == "earnings"
         use_multiple = prefer_multiple and complete
         if use_multiple:
             selected = (assignment or {}).get("primary", "Mid-cycle P/E")
@@ -604,12 +619,16 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         method["w_dcf"] = scenarios["base"]["w_dcf"]
         base_dcf = scenarios["base"]["dcf"]["price_at_horizon"]
         base_multiple = scenarios["base"]["multiple_value"]
-        if amazon:
+        if pricing:
             check = scenarios["base"]["check_price"]
             if disagreement(check, base_multiple, px.close):
                 prices = [s[k] for s in scenarios.values() for k in ("multiple_value", "check_price")]
-                message = (f"Segment sales ${base_multiple:,.2f} vs forward EV/EBITDA ${check:,.2f}. "
-                           "Check AWS mix and incremental operating margins before entering.")
+                if pricing is alphabet_market:
+                    message = (f"Operating cash flow ${base_multiple:,.2f} vs EV/EBITDA ${check:,.2f}. "
+                               "Check cash conversion, depreciation and operating margins before entering.")
+                else:
+                    message = (f"Segment sales ${base_multiple:,.2f} vs forward EV/EBITDA ${check:,.2f}. "
+                               "Check AWS mix and incremental operating margins before entering.")
                 method["disagreement"] = dict(message=message, low=min(prices), high=max(prices),
                                               reference=base_multiple, challenger=check)
         elif disagreement(base_dcf, base_multiple, px.close):
@@ -637,7 +656,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         logger.info("[pt] %s unavailable: %s", ticker, exc)
     packet = scenario_packet(method, values["scenarios"], values["price_at"], f.id if f else None)
     method["scenario_packet"] = packet
-    if (persist or judge_report is not None or method.get("reserve_tests")) and method["status"] == "ready":
+    unverified = method.get("reserve_tests") and not alphabet_cash.reviewed_liquidity(packet)
+    if (persist or judge_report is not None or unverified) and method["status"] == "ready":
         report = judge_report or {}
         issue = check_review(report, packet)
         if not issue and report.get("reviewed_scenarios") != packet:

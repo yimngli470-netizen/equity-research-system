@@ -1,7 +1,7 @@
 """AMZN market prices and required owner cash are answers to different questions."""
 from datetime import date
-from statistics import median, quantiles
 
+from .market import calibration
 from .amazon_lenses import MIX, _case
 from .model_replay import Quotes, amazon_panel, positive
 
@@ -17,35 +17,6 @@ def pricing_route(ticker, assignment):
     return assignment
 
 
-def calibration(panel, field):
-    """Compare one-year-later multiples with eight observations known at each origin."""
-    ratios = {}
-    for row in panel:
-        if not positive(row[field]):
-            continue
-        ev = row["price"] * row["shares"] + row["netdebt"]
-        if not positive(ev):
-            raise ValueError("Invalid Amazon enterprise value.")
-        period = row["period"]
-        ratios[period.year * 4 + (period.month - 1) // 3] = ev / row[field]
-    last = panel[-1]["period"]
-    end = last.year * 4 + (last.month - 1) // 3
-
-    def window(q):
-        return [ratios[i] for i in range(q - 7, q + 1) if i in ratios]
-
-    now = window(end)
-    shocks = [ratios[q + 4] / median(window(q)) for q in sorted(ratios)
-              if q + 4 in ratios and len(window(q)) == 8]
-    if len(now) != 8 or len(shocks) < 24:
-        raise ValueError("Amazon needs eight consecutive filing closes and 24 completed repricing observations.")
-    deciles = quantiles(shocks, n=10, method="inclusive")
-    if not 0 < deciles[0] < 1 < deciles[-1]:
-        raise ValueError("Amazon's historical multiples no longer support a two-sided range.")
-    return dict(median=median(now), observations=len(shocks), inputs=now,
-                factors=dict(bear=deciles[0], base=1., bull=deciles[-1]))
-
-
 def calculate(prices, forecast, scenarios, spot, day, at, period):
     """Use only closes known on the quote date and the exact forecast's funded paths."""
     if (not positive(spot) or not 0 <= (at-day).days <= 7
@@ -56,8 +27,8 @@ def calculate(prices, forecast, scenarios, spot, day, at, period):
             or not 0 <= (forecast.as_of - panel[-1]["date"]).days <= 120):
         raise ValueError("Update Amazon's dated segment, debt and depreciation inputs for this filing.")
     r = panel[-1]
-    sales = calibration(panel, "basket")
-    earnings = calibration(panel, "forward")
+    sales = calibration(panel, "basket", company="Amazon")
+    earnings = calibration(panel, "forward", company="Amazon")
     cases = {}
     for name in MIX:
         scale = sales["median"] * sales["factors"][name]

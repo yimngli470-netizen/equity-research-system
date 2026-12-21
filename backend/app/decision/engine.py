@@ -133,7 +133,7 @@ def entry_support(target):
         if (measures.get("market_cases") != 3 or not numeric(cash_value)
                 or cash_value != target.get("fair_value")):
             return None
-        if cash_value <= quote:
+        if method["market_model"].get("capital_conflict") or cash_value <= quote:
             return False
     return price > quote and upside > 0
 
@@ -170,7 +170,7 @@ def investment_view(raw, flags, judge, confidence, target):
         reason = critical[0].message if critical[0].rule != "ai_overvalued" else "The valuation model indicates a material premium to fair value"
         if critical[0].rule == "ai_overvalued" and ((target or {}).get("method") or {}).get("market_model"):
             reason = ("The valuation analyst questions whether cash after reinvestment supports today's price. "
-                      "The 12-month target estimates what investors may pay for sales")
+                      "The 12-month target estimates what investors may pay for the business")
         reasons.append(reason.rstrip(".") + ".")
     # A single economic risk can fire several checks. Count each category only once.
     major = {f.category for f in fundamental if f.level == "major"} - {f.category for f in critical}
@@ -213,7 +213,10 @@ def investment_view(raw, flags, judge, confidence, target):
             return "HOLD", "low", VALUATION_DEFERRAL
         if not support:
             signal = "HOLD"
-            if target.get("upside", 0) > 0 and target["method"].get("market_model"):
+            if (target["method"].get("market_model") or {}).get("capital_conflict"):
+                reasons.append("The base case assumes lower spending than the issuer expects next year. "
+                               "Wait for evidence that the additional investment can be funded.")
+            elif target.get("upside", 0) > 0 and target["method"].get("market_model"):
                 reasons.append("The market target suggests upside, but projected cash after reinvestment "
                                "does not cover the current price at the modeled cost of equity. Wait before adding.")
             else:

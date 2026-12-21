@@ -69,7 +69,7 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
         if operating:
             income *= 1 - tax_rate
         reported_fcf = income * conversion if operating else projected_cash(q, income, conversion)
-        available = 0. if financing else reported_fcf + (0 if operating else q.get("reserve_change", 0))
+        available = 0. if financing else reported_fcf + (0 if operating else q.get("reserve_change", 0) - q.get("set_aside", 0))
         sbc = revenue * stock_comp_ratio
         share_change = shares - previous_shares
         repurchases = max(0., sbc - share_change * reference_price)

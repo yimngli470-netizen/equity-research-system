@@ -93,7 +93,10 @@ async def before_target(db, ticker, forecast_id, values, judge, at):
                 audit.add("block", "reserve_source", "The draw is missing a matching filed cash balance.")
             audit.compare("reserve_cash", name + " cash", reserve.get("cash"), source.get("cash_and_equivalents"), .01)
     if values["scenarios"] and (method.get("market_model") or (method.get("assignment") or {}).get("price_model")):
-        from .amazon import inputs
+        if ticker == "GOOGL":
+            from .alphabet_market import inputs
+        else:
+            from .amazon import inputs
         await inputs(audit, db, ticker, forecast_id, values, at)
     cash_flows(audit, values["scenarios"], at, iso(method["target_date"]))
     pricing(audit, dict(values, scenarios=scenario_summary(values["scenarios"]), as_of=str(at)), judge or {})

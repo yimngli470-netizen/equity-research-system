@@ -26,6 +26,8 @@ SHARE_UNITS = {
 }
 # Positive, economically comparable denominators only.
 METHODS = {
+    "operatingPE": ("Operating P/E proxy", "operating", False),
+    "cloudMix": ("Cloud + other sales", "mix", True),
     "parts": ("Segment sales", "basket", True), "ebitda": ("EV / EBITDA proxy", "ebitda", True),
     "forward": ("EV / forward EBITDA proxy", "forward", True),
     "sales": ("Price / sales", "sales", False), "earnings": ("Price / earnings", "ni", False),
@@ -34,8 +36,9 @@ METHODS = {
     "gross": ("EV / gross profit", "gross", True), "ebit": ("EV / operating income", "oi", True),
 }
 MARGINS = {"dcf10": .10, "dcf15": .15, "dcf20": .20}
+ALPHABET_MARGINS = {"dcf25": .25, "dcf30": .30, "dcf35": .35}
 LABELS = {key: v[0] for key, v in METHODS.items()} | {
-    key: f"DCF · {margin:.0%} mature margin" for key, margin in MARGINS.items()
+    key: f"DCF · {margin:.0%} mature margin" for key, margin in (MARGINS | ALPHABET_MARGINS).items()
 } | {"flat": "Price only"}
 
 
@@ -143,6 +146,32 @@ def ordinary_panel(ticker, rows, quotes):
     return result
 
 
+def alphabet_panel(quotes):
+    """GOOGL post-filing closes with all classes in Class A equivalent split units."""
+    result = []
+    with Path(__file__).with_name("alphabet_filings.csv").open() as src:
+        for record in csv.DictReader(src):
+            period = date.fromisoformat(record.pop("period"))
+            filed = date.fromisoformat(record.pop("filed"))
+            url = record.pop("url")
+            d = quotes.at(filed + timedelta(days=1))
+            if not d:
+                continue
+            r = {k: float(v) if v else None for k, v in record.items()}
+            if (not all(positive(r[k]) for k in ("shares", "sales", "oi", "cfo", "da"))
+                    or not 9000 <= r["shares"] <= 16000 or not period < filed < d
+                    or r["netdebt"] != r["long_debt"] + r["short_debt"] + r["preferred"] - r["liquid"]
+                    or r["fcf"] != r["cfo"] - r["capex"]
+                    or (result and (period <= result[-1]["period"] or d <= result[-1]["date"]))):
+                raise ValueError("Inconsistent Alphabet filing history")
+            r["operating"] = r["oi"] * .79
+            r["ebitda"] = r["oi"] + r["da"]
+            if positive(r["cloud"]):
+                r["mix"] = r["sales"] + .25*r["cloud"]
+            result.append(dict(**r, price=quotes.close[d], date=d, period=period, filed=filed, url=url))
+    return result
+
+
 def amazon_panel(quotes):
     """Original accession-specific figures include marketable securities and reported D&A."""
     result = []
@@ -221,7 +250,8 @@ def estimates(r, sample, financial=False):
                     (fit * (1+growth) - net) / r["shares"] if valid(growth) and -1 < growth <= 1 else None]
     if (not financial and positive(r["sales"]) and valid(r["netdebt"]) and valid(r["oi"])
             and valid(r["yoy"]) and -.5 <= r["yoy"] <= 1 and abs(r["oi"]) <= r["sales"]):
-        for key, margin in MARGINS.items():
+        margins = (MARGINS | ALPHABET_MARGINS) if "operating" in r else MARGINS
+        for key, margin in margins.items():
             out[key] = value_dcf(r, margin)
     return {k: [v if positive(v) else None for v in pair] for k, pair in out.items() if any(map(positive, pair))}
 
@@ -239,6 +269,8 @@ def evaluate(panel, quotes, window, financial=False):
             last_shares = r["shares"]
         if i < 4 or r["date"].year < 2017:
             continue
+        if window and "operating" in r and i < window:
+            continue
         if window:
             prior = panel[max(start, i-window):i]
         else:
@@ -248,6 +280,10 @@ def evaluate(panel, quotes, window, financial=False):
         # Never pass future observations into the reconstruction, even for sparse data.
         assert not prior or prior[-1]["date"] < r["date"]
         models = estimates(r, prior, financial)
+        if "operating" in r:
+            # Score the shorter Cloud history only after a full comparison window.
+            if any(not positive(p.get("mix")) for p in prior):
+                models.pop("cloudMix", None)
         models["flat"] = [panel[i-1]["price"], r["price"]]
         dates = [quotes.at(anniversary(r["date"], y)) for y in (1, 2, 3)]
         points.append(dict(date=r["date"], filed=r["filed"], period=r["period"], url=r.get("url"),
@@ -267,6 +303,10 @@ def report(stock, rows, prices, window=8, forecast=None, target=None):
     panel = ordinary_panel(ticker, sorted(rows, key=lambda r: r.period_end_date), quotes)
     special = None
     amazon_through = None
+    if ticker == "GOOGL" and latest:
+        exact = alphabet_panel(quotes)
+        if exact:
+            panel = exact + [dict(r, netdebt=None) for r in panel if r["period"] > exact[-1]["period"]]
     if ticker == "AMZN" and latest:
         exact = amazon_panel(quotes)
         if exact:

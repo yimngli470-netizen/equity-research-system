@@ -17,7 +17,7 @@ from app.valuation_model.routes import projected_cash
 
 def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: float,
                       reference_price: float, stock_comp_ratio: float, reserve_limit: float = 0.,
-                      retain_cash: bool = False) -> tuple[list[dict], list[dict]]:
+                      retain_cash: bool = False, prefund: bool = False) -> tuple[list[dict], list[dict]]:
     """Return a new funded path and an audit entry for each binding cash constraint.
 
     Requested net issuance is preserved, including issuance beyond the SBC share proxy.
@@ -34,7 +34,16 @@ def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: fl
 
     if reserve_limit < 0:
         raise ValueError("Negative operating reserve")
-    drawn = 0.
+    # Use only projected cash already generated, setting it aside as late as
+    # possible for scheduled spending. Do not pay out and then borrow it back.
+    needs = [0.] * len(quarters)
+    if prefund:
+        if retain_cash or any("operating_cash_margin" not in q for q in quarters):
+            raise ValueError("Prefunding requires a separate operating cash budget")
+        for i in range(len(quarters)-1, 0, -1):
+            q = quarters[i]
+            needs[i-1] = max(0., needs[i] - projected_cash(q, q["net_income"], conversion))
+    buffer = drawn = 0.
     output, adjustments = [], []
     previous_requested = previous_funded = float(shares_now)
     previous_date = None
@@ -56,7 +65,7 @@ def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: fl
         fcf, sbc = projected_cash(row, ni, conversion), revenue * stock_comp_ratio
         if not math.isfinite(fcf) or not math.isfinite(sbc):
             raise ValueError("Projected cash funding amounts must be finite")
-        if "reserve_drawn" in row or "reserve_change" in row:
+        if any(k in row for k in ("reserve_drawn", "reserve_change", "set_aside", "earmarked")):
             raise ValueError("Cash reserves must be calculated from the original forecast")
         if retain_cash:
             if reserve_limit or "operating_cash_margin" not in row:
@@ -64,6 +73,14 @@ def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: fl
             # The financing ledger services debt and restores opening liquidity first.
             # No buybacks in the explicit period. Unretired shares dilute EPS.
             fcf = 0.
+        if prefund:
+            change = (min(max(0., fcf-drawn), max(0., needs[len(output)]-buffer))
+                      if fcf >= 0 else max(-buffer, fcf))
+            buffer += change
+            row = dict(row, set_aside=change, earmarked=buffer)
+            fcf -= change
+            if abs(fcf) < .0001:
+                fcf = 0.
         if drawn or fcf < 0:
             # Restore the opening reserve at par first. No new debt, interest,
             # or surplus cash credited as additional value. Preserve gross FCF.
@@ -126,4 +143,6 @@ def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: fl
             })
         output.append(updated)
         previous_requested, previous_funded, previous_date = requested, funded, end
+    if abs(buffer) > .01:
+        raise ValueError("Cash set aside for capex did not clear")
     return output, adjustments

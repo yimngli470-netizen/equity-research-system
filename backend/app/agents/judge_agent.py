@@ -29,7 +29,23 @@ class JudgeAgent(BaseAgent):
         self._prepared_packet = None
         self._review_input = packet
         context = await build_judge_context(db, ticker)
-        if packet.get("market_model"):
+        if ticker == "GOOGL" and packet.get("market_model"):
+            context += """
+Review the 12-month operating cash flow prices, their implied forward P/Es and the EV/EBITDA
+cross-check before assigning any weights. Treat both as conditional market prices. Both can
+overstate value when capital intensity rises. Check Search and Cloud margins, cash conversion,
+depreciation, dilution, the pricing stress and the effect of excluding investment gains.
+Historical stress percentiles are not probabilities. Challenge the cases if unsupported.
+Check the liquidity assumptions. The October 28 issuer call maintained $195–205B of 2026 capex
+and indicated a significant increase in 2027 without a numeric guide. Compare each fy2027_capex
+with that direction. The forecast is conditional. FY2027 dollar stresses are illustrations.
+Assess whether operating cash flow can sustain these prices even if investment is higher.
+Purchase commitments include inventory and energy. An excess over budgeted capex consumes
+liquidity in the purchase buffer and is not a second bill for the full contract amount.
+Assess the ownership thesis and entry separately using after-capex cash, the equity DCF and
+its growth hurdle. Explain what must improve to justify entry even if the market sees upside.
+"""
+        elif packet.get("market_model"):
             context += """
 Review the segment-sales 12-month prices and implied P/Es as conditional market outcomes.
 Check the forward EV/EBITDA proxy, mix, shared pricing risks, debt, and the downside repricing stress.
