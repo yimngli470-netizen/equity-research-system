@@ -281,6 +281,18 @@ class ArenaView(unittest.TestCase):
             r["slots"].append(key)
             return path
 
+        self.assertNotIn("entry_policy", view()["intraday"])
+        old_heads = {k:v["head"] for k,v in rows.items()}
+        change = dict(protocol=self.reg, heads=old_heads,
+                      previous=arena.digest(dict(previous=origin,heads=old_heads)),
+                      first=note["first"], policy=dict(note["policy"], entry_policy="purchase-case-v1"))
+        receipt("purchase-policy.json", change)
+        for k,v in rows.items():
+            v["head"] = arena.digest(dict(previous=old_heads[k],purchase_policy=arena.digest(change),manager=k))
+        self.assertEqual(view()["intraday"]["entry_policy"],"purchase-case-v1")
+        receipt("purchase-policy.json",dict(change, previous="wrong head"))
+        self.assertEqual(view()["phase"],"unavailable")
+        receipt("purchase-policy.json",change)
         record("astra","1030")
         record("opus","1030")
         afternoon = record("astra","1430")

@@ -2,6 +2,7 @@
 from copy import deepcopy
 from math import floor, isclose
 
+import arena_entries as entries
 from arena_market import f, require, PASSIVE
 
 RULES = dict(initial_cash=100_000, target_limit_pct=15, max_positions=12, slippage_bps=5,
@@ -22,7 +23,7 @@ def propose(state, report, marks, at, passive=False):
     return size_targets(state, report, marks, at, day, passive)
 
 
-def size_targets(state, report, marks, at, day, passive=False):
+def size_targets(state, report, marks, at, day, passive=False, *, reviewed=None):
     """Shared sizing only. The caller enforces the applicable commitment window."""
     require(not state["pending"], "Duplicate instructions")
     checks = []
@@ -47,8 +48,29 @@ def size_targets(state, report, marks, at, day, passive=False):
         order = dict(symbol=s, quantity=abs(qty), action="buy" if qty > 0 else "sell", reference=close,
                      target_pct=row["target_pct"], committed_at=at, activation_session=day,
                      thesis=row["thesis"], invalidation=row["invalidation"])
+        check = dict(symbol=s, status="pending")
+        if reviewed is not None and current and row["action"] == "target":
+            # Quotes can move during research. Never turn an add into a sale or a trim into a buy.
+            before = reviewed["holdings"][s]["last_close"]
+            intended = floor(reviewed["equity"] * row["target_pct"] / 100 / before) - current
+            if intended * qty <= 0 or (qty < 0 and row.get("entry")):
+                checks.append(dict(symbol=s, status="not_ordered", reason="No matching change at review price"))
+                continue
+        if reviewed is not None and qty > 0:
+            entry = row.get("entry")
+            if not entry:
+                checks.append(dict(symbol=s, status="not_ordered", reason="Missing or invalid purchase case"))
+                continue
+            estimated, commission = trade_price(close, True), f.fee(qty, RULES)
+            check["sizing_return_pct"] = entries.annual_return(
+                entry["target_3y_usd"], f.fill_cash(qty, estimated, commission, True)/qty)
+            if entries.exceeds_limit(entry, qty, estimated, commission):
+                check.update(status="not_ordered", reason="Sizing cost exceeds entry limit or return hurdle")
+                checks.append(check)
+                continue
+            order["entry"] = entry
         state["pending"].append(order)
-        checks.append(dict(symbol=s, status="pending"))
+        checks.append(check)
     return checks
 
 
@@ -83,6 +105,8 @@ def purchase(state, order, qty, cost):
     p = state["positions"].setdefault(order["symbol"], dict(
         entry_session=state["last_session"], quantity=0, cost_basis=0.,
         thesis=order["thesis"], invalidation=order["invalidation"]))
+    if not p["quantity"] and "entry" in order:
+        p["original_entry"] = order["entry"]
     p["quantity"] += qty
     p["cost_basis"] = money(p["cost_basis"] + cost)
 
@@ -95,16 +119,27 @@ def fill(state, order, ref):
     settle(state, order, ref)
 
 
+def trade_price(ref, buying):
+    return round(ref * (1 + (1 if buying else -1)*RULES["slippage_bps"]/10000), 8)
+
+
 def settle(state, order, ref, *, print_at=None):
     """Post the same costs for both execution policies, after the time checks."""
     s, quantity = order["symbol"], order["quantity"]
     buying = order["action"] == "buy"
-    price = round(ref * (1 + (1 if buying else -1)*RULES["slippage_bps"]/10000), 8)
+    price = trade_price(ref, buying)
     p = state["positions"].get(s)
     if buying:
         qty = min(quantity, floor(state["cash"]/price))
         while qty and f.fill_cash(qty, price, f.fee(qty, RULES), True) > state["cash"]:
             qty -= 1
+        if print_at and qty:
+            # Cash clipping can increase the per-share cost of the minimum fee.
+            require(order.get("entry"), "Missing committed entry case")
+            if entries.exceeds_limit(order["entry"], qty, price, f.fee(qty, RULES)):
+                f.event(state, "unfilled", symbol=s, quantity=quantity, reference=ref, print_at=print_at,
+                        reason="Fill cost exceeds entry limit or return hurdle")
+                return
         if qty < quantity:
             f.event(state, "unfilled", symbol=s, quantity=quantity - qty,
                     reason="Available cash" if print_at else "Available cash at open")

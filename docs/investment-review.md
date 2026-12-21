@@ -995,6 +995,38 @@ If a review fails the account keeps its positions. Preserve any interrupted
 attempt, unsupported corporate action or source mismatch for inspection.
 Do not reset or edit the ledger to resume a run.
 
+### Purchase decisions from the first intraday review
+
+For each new position and **every addition**, Astra and Opus each give their
+own three-year USD target, valuation calculation, reference price, required annual
+price return, maximum entry price, key assumption, case for choosing this
+allocation over an alternative, and an observable exit condition. The manager
+chooses the method and assumptions. A valuation range includes a central or
+expected price for the calculation. Expand the stock in the decision journal to
+inspect the case and any skipped order. Each manager receives only its own
+investment history. There is no additional analyst call or cross-review.
+
+Python computes `100 × ((target / price)^(1/3) − 1)` at the manager's reference
+price and again using the all-in sizing and fill costs. The all-in ceiling is
+the lesser of the manager's maximum and `target / (1 + hurdle_pct / 100)^3`,
+rounded down to cents. These are annualized price projections. Dividends enter
+portfolio cash when earned. They are excluded from the forecast calculation.
+The checks verify the arithmetic and fields. They cannot establish whether the
+business forecasts are reasonable.
+
+Missing or invalid purchase evidence skips that purchase. Both sizing and the
+fresh post-order print must clear the ceiling, including 5 bp of slippage and
+the commission for the actual quantity after cash clipping. A quote change
+cannot switch an addition to a trim or vice versa. Existing hold, trim and
+exit instructions require no purchase calculation. The simulator retains the
+original holding thesis and records each later addition separately.
+
+The one-time `entry-policy --expected-head <verified-head>` transition links
+`purchase-policy.json` to both verified intraday heads before either manager's
+first slot on December 21, 2026. It preserves the prior registration, account
+history and opening commitments. Future scheduled jobs use the usual `tick`
+and `verify` commands. Missing or changed policy records block the runner.
+
 ### Independent manager records and optional comparisons
 
 On December 17 a revised SPY price blocked the old combined review before

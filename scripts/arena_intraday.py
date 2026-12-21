@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import timedelta
 
 import arena_book as book
+import arena_entries as purchase
 import arena_managers as managers
 import arena_market as market
 import arena_quotes as quotes
@@ -10,7 +11,7 @@ from arena_market import f, require
 
 SLOTS = ("1030", "1430")
 CLOSE = "close"
-POLICY = dict(reviews_et=list(SLOTS), start_window_minutes=15, cutoff_minutes=45,
+POLICY = dict(entry_policy=purchase.VERSION, reviews_et=list(SLOTS), start_window_minutes=15, cutoff_minutes=45,
               price="Yahoo Finance regularMarketPrice", max_age_seconds=int(quotes.AGE.total_seconds()),
               expires_seconds=int(quotes.EXPIRY.total_seconds()), closing_mark="regular session")
 
@@ -54,13 +55,61 @@ def activate(root, protocol, origin, rows, expected):
     return note
 
 
-def registration(root, protocol, origin):
+AMENDMENT = "purchase-policy.json"
+
+
+def pre_entry_protocol(protocol):
+    # These exact files were registered before the first intraday session.
+    sources = dict(protocol["source"])
+    del sources["arena_entries.py"]
+    sources.update({
+        "paper_arena.py": "542f3a9683e9a383e6a99c49488c8a03f10ca79e359f5017f6a92b37228743b8",
+        "arena_intraday.py": "f173550007c2b203e7b6238d1d3c7704de8997a3343faa746a1406f10a45ec65",
+        "arena_book.py": "f2c8b51cb8d9f5e17497247727c4ebc09e62077f0c4fb4e73228bbd854ac304d",
+        "arena_managers.py": "e6ad7af9ee880316f91f9cb9de8ce7c63657fe5d94138e18efd6c3ee7ba77770",
+    })
+    return dict(protocol, source=sources)
+
+
+def activate_entries(root, protocol, origin, rows, expected):
+    """One explicit transition before either book has an intraday decision."""
     note = f.model.load(root/"intraday.json")
-    require(note["protocol"] == protocol and note["policy"] == POLICY
+    require(all(r.get("slots") == [] and not (r.get("blocked") or r.get("gap"))
+                for r in rows.values()), "Both books must be verified before any intraday slots")
+    heads = {k:r["head"] for k,r in rows.items()}
+    require(expected == f.digest(dict(previous=origin, heads=heads)) == f.read(root/"dashboard.json")["head"],
+            "Expected the last verified intraday head")
+    at = f.now()
+    require(f.stamp(note["at"]) <= f.stamp(at) < quotes.bounds(note["first"])[0],
+            "Register the purchase policy before the first opening")
+    f.model.publish(root/AMENDMENT, dict(protocol=protocol, policy=POLICY, previous=expected,
+                                       heads=heads, at=at, first=note["first"]))
+    return registration(root, protocol, origin)
+
+
+def registration(root, protocol, origin, *, amending=False):
+    note = f.model.load(root/"intraday.json")
+    old = note["protocol"] == pre_entry_protocol(protocol)
+    expected = {k:v for k,v in POLICY.items() if k != "entry_policy"} if old else POLICY
+    require((old or note["protocol"] == protocol) and note["policy"] == expected
             and set(note["heads"]) == set(managers.MODELS)
             and note["previous"] == f.digest(dict(previous=origin, heads=note["heads"]))
             and f.stamp(note["at"]) < quotes.bounds(note["first"])[0], "Changed intraday policy")
-    return note
+    if amending:
+        require(old and not (root/AMENDMENT).exists(), "Purchase policy already active")
+        return note
+    if not old:
+        require(not (root/AMENDMENT).exists(), "Unexpected purchase policy amendment")
+        return note
+    require((root/AMENDMENT).is_file(), "Missing purchase policy amendment")
+    change = f.model.load(root/AMENDMENT)
+    heads = {k:f.digest(dict(previous=v, intraday=f.digest(note), manager=k)) for k,v in note["heads"].items()}
+    require(change["protocol"] == protocol and change["policy"] == POLICY
+            and change["heads"] == heads and change["previous"] == f.digest(dict(previous=origin, heads=heads))
+            and change["first"] == note["first"]
+            and f.stamp(note["at"]) <= f.stamp(change["at"]) < quotes.bounds(note["first"])[0],
+            "Changed purchase policy or parent")
+    return dict(note, amendment=change)
 
 
 def begin(state, day, actions):
@@ -154,7 +203,7 @@ def plan(path, start, job, state, listed, record):
     # A missing holding mark compromises percentage sizing. Exact exits can still proceed.
     exits = {d["symbol"] for d in report["decisions"] if d["action"] == "sell"}
     prices = {s:q["price"] for s,q in marks.items() if held <= marks.keys() or s in exits}
-    checks = book.size_targets(state, report, prices, at, day)
+    checks = book.size_targets(state, report, prices, at, day, reviewed=job["prompt"]["portfolio"])
     intent = dict(answered=answered, at=at, job=start["job"], previous=start["previous"],
                   report=f.digest(report), marks=marks, orders=state["pending"])
     if record:
@@ -212,6 +261,9 @@ def execute(path, state, start, review, record):
                          price=event["price"], quantity=event["quantity"], print_at=quote["at"])
             if check["status"] == "partial":
                 check["reason"] = "Available cash"
+            if order["action"] == "buy":
+                check["fill_return_pct"] = purchase.annual_return(
+                    order["entry"]["target_3y_usd"], -event["cash_change"]/event["quantity"])
             if symbol in positions:
                 positions[symbol]["last_close"] = quote["price"]
     state["pending"] = []
@@ -253,13 +305,17 @@ def replay(folder, name, row, states, memory, note, published):
     states[name] = deepcopy(states[name])
     require(row["head"] == note["heads"][name] and f.next_session(row["through"]) == note["first"],
             "Changed pre-switch portfolio")
-    head = f.digest(dict(previous=row["head"], intraday=f.digest(note), manager=name))
+    original = {k:v for k,v in note.items() if k != "amendment"}
+    head = f.digest(dict(previous=row["head"], intraday=f.digest(original), manager=name))
+    if "amendment" in note:
+        head = f.digest(dict(previous=head, purchase_policy=f.digest(note["amendment"]), manager=name))
     entries = sorted((folder/"sessions").glob("*"))
     keys = [p.name for p in entries]
     prior = published.get("slots", [])
     require(keys[:len(prior)] == prior, "Missing published Arena session")
     if not prior and "slots" in published:
-        require(head == published["head"], "Changed initial session head")
+        require(head == published["head"] or ("amendment" in note and
+                note["amendment"]["heads"][name] == published["head"]), "Changed initial session head")
     for i, path in enumerate(entries):
         seal = f.read(path/"seal.json")
         require(seal == dict(previous=head, hashes=f.files(path)), "Changed session seal " + path.name)

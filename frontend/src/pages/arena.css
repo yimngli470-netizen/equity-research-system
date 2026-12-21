@@ -33,6 +33,12 @@
 .arena-notes summary {overflow-wrap:anywhere}
 .arena-notes summary span {display:inline-block; text-transform:capitalize; margin-left:12px; font-weight:450}
 .arena-notes summary small {float:right; padding-left:6px}
+.arena-entry {background:var(--color-surface); border:1px solid var(--color-rule-soft); border-radius:7px; padding:10px 12px; margin:10px 0 13px; container-type:inline-size}
+.arena-entry dl {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px 12px; margin-bottom:6px; overflow-wrap:anywhere}
+.arena-entry dt {font-size:12px; color:var(--color-ink-2)}
+.arena-entry dd {font-size:16px; font-weight:600; line-height:1.35}
+.arena-entry small {display:block; margin-top:4px; overflow-wrap:anywhere}
+@container (min-width:420px){.arena-entry dl {grid-template-columns:repeat(4,minmax(0,1fr))}}
 .arena-notes sup {font-size:12px; margin-left:3px; color:var(--color-ink-2)}
 .arena-notes ol {padding:8px 0 0 21px; list-style:decimal}
 .arena-notes li {font-size:12px; margin-bottom:5px; overflow-wrap:anywhere; color:var(--color-ink-2)}

@@ -5,6 +5,7 @@ import shutil
 from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid5
 
+import arena_entries as entries
 import arena_runtime as f
 
 MODELS = {"astra": f.model.INDEPENDENT_MODEL, "opus": "claude-opus-5"}
@@ -76,7 +77,10 @@ def question(name, day, market, state, cfg, previous, *, slot=None):
     if slot:
         day += "-" + slot
         del prompt["next_open_et"]
-        prompt["assignment"] = INTRADAY_MANDATE
+        # Original next-open requests must still reproduce byte for byte.
+        decision["properties"]["entry"] = entries.SCHEMA
+        decision["required"].append("entry")
+        prompt["assignment"] = INTRADAY_MANDATE + entries.MANDATE
     return dict(kind="independent-web-v1", run_id=str(uuid5(NAMESPACE_URL, f"paper-arena/013/{day}/{name}")),
                 author=name, model=MODELS[name], effort=f.model.EFFORT, schema=schema, prompt=prompt)
 
@@ -185,7 +189,9 @@ def decode(raw, job):
     raw = dict(raw, sources=[citation(s) for s in sources],
                decisions=[dict(d) if isinstance(d, dict) else d for d in raw["decisions"]])
     seen, count, total = set(), 0, 0.
+    purchase_cases = "entry" in job["schema"]["properties"]["decisions"]["items"]["properties"]
     for row in raw["decisions"]:
+        entry = row.pop("entry", None) if purchase_cases and isinstance(row, dict) else None
         if not isinstance(row, dict) or set(row) != {"symbol", "action", "target_pct", "thesis", "invalidation"}:
             raise ValueError("Invalid decision fields")
         symbol = row["symbol"].strip().upper().replace("-", ".")
@@ -203,6 +209,8 @@ def decode(raw, job):
             total += weight
         elif not (held and action == "sell" and type(weight) in (int, float) and weight == 0):
             raise ValueError("Invalid decision or allocation")
+        if purchase_cases:
+            row["entry"] = entries.case(entry) if action == "target" else None
         texts.extend([row["thesis"], row["invalidation"]])
     if total > 100.00001 or count > cfg["max_positions"]:
         raise ValueError("Portfolio target exceeds budget")

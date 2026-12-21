@@ -18,7 +18,11 @@ type Metric = number | null;
 type Book = {curve:number[]; equity:number; cash:number; net:number; fills:number; holdings:string[];
   returns:Metric; exposure:Metric; drawdown:Metric; turnover:Metric};
 type Board = Partial<Record<Lane,Book>>;
-type Decision = {symbol:string; thesis:string; invalidation:string; action:string; target_pct:Metric};
+type PurchaseCase = {reference_usd:number; target_3y_usd:number; expected_return_pct:number;
+  required_return_pct:number; max_entry_usd:number; effective_max_usd:number;
+  valuation:string; key_assumption:string; opportunity_cost:string};
+type Decision = {symbol:string; thesis:string; invalidation:string; action:string; target_pct:Metric;
+  entry?:PurchaseCase|null};
 type Order = Decision & {quantity:number; activation_session:string; reference:number};
 type Activity = {id:number; print_at?:string; reference?:number; kind:string; session:string; symbol:string; quantity?:number; price?:number;
   net_pnl?:number; amount?:number; ratio?:number; reason?:string; fee?:number; method?:string; slippage_cost?:number};
@@ -26,14 +30,15 @@ type Detail = {latest?:Book; current?:Pick<Book,'equity'|'cash'|'holdings'|'fill
   net:number; thesis:string; invalidation:string}[]; pending:Order[]; events:Activity[];
   costs:number; realized:number; dividends:number};
 type Verdict = {status:string; searches:number; at:string; orders:Order[];
-  checks:{symbol:string; reason?:string; status:string; quantity?:number; price?:number; sizing_price?:number; print_at?:string}[];
+  checks:{symbol:string; reason?:string; status:string; quantity?:number; price?:number; sizing_price?:number;
+    print_at?:string; sizing_return_pct?:number; fill_return_pct?:number}[];
   report:{summary:string; decisions:Decision[]; sources:string[]} | null};
 type Review = {session:string; slot?:string|null; day:string; managers:Record<Manager,Verdict>;
   launch_correction?:{at:string; astra_recovery:boolean}|null;
   average_execution?:{session:string}|null};
 type Progress = {missed_slots?:string[]; last_slot?:string|null; through?:string; last_review?:string; missed:string[]; gap?:string;
   blocked?:boolean; unavailable?:boolean; in_progress:boolean};
-type Settings = {intraday?:{first:string; max_age_seconds:number; expires_seconds:number};
+type Settings = {intraday?:{first:string; max_age_seconds:number; expires_seconds:number; entry_policy?:string};
   portfolios?:Partial<Record<Manager,Progress>>; first:string; in_progress:boolean; models:Record<Manager,string>; verified:string;
   missed:string[]; rules:{initial_cash:number; target_limit_pct:number; max_positions:number;
   slippage_bps:number; minimum_commission:number; commission_per_share:number}};
@@ -237,6 +242,28 @@ function Scoreboard({data}:{data:Live}) {
   </section>;
 }
 
+function PurchaseDetails({entry,check}:{entry:PurchaseCase;check?:Verdict['checks'][number]}) {
+  return <>
+    <div className="arena-entry">
+      <dl>
+        <div><dt>3-year target</dt><dd>{cash(entry.target_3y_usd)}</dd></div>
+        <div><dt>All-in limit</dt><dd>{cash(entry.effective_max_usd)}</dd></div>
+        <div><dt>Expected / yr</dt><dd>{entry.expected_return_pct.toFixed(2)}%</dd></div>
+        <div><dt>Required / yr</dt><dd>{entry.required_return_pct.toFixed(2)}%</dd></div>
+      </dl>
+      <small>Expected annual price return from {cash(entry.reference_usd)}, excluding dividends.</small>
+      {entry.effective_max_usd < entry.max_entry_usd &&
+        <small>The required return lowers the manager’s {cash(entry.max_entry_usd)} maximum to {cash(entry.effective_max_usd)}.</small>}
+      {check?.fill_return_pct != null
+        ? <small>At the simulated fill including costs, projected return is <strong>{check.fill_return_pct.toFixed(2)}% per year</strong>.</small>
+        : check?.sizing_return_pct != null && <small>At the sizing price including costs, projected return is <strong>{check.sizing_return_pct.toFixed(2)}% per year</strong>.</small>}
+    </div>
+    <p><strong>Valuation</strong> · {entry.valuation}</p>
+    <p><strong>Key assumption</strong> · {entry.key_assumption}</p>
+    <p><strong>Why this over alternatives</strong> · {entry.opportunity_cost}</p>
+  </>;
+}
+
 function ReviewNotes({name,review}:{name:Manager;review:Review}) {
   const r=review.managers[name];
   const report=r.report;
@@ -254,19 +281,23 @@ function ReviewNotes({name,review}:{name:Manager;review:Review}) {
       {report.decisions.map(d=>{
         const order=r.orders.find(o=>o.symbol===d.symbol);
         const check=r.checks.find(o=>o.symbol===d.symbol);
+        const skipped=review.slot && check?.status==='not_ordered';
         return <details key={d.symbol}>
           <summary><b>{d.symbol}</b>
             <span>{check?.status==='assumed'?'Assumed buy × '+check.quantity+' at '+cash(check.price!):
-              review.slot && check?.status==='unfilled'?'Unfilled':
+              skipped?'Skipped':review.slot && check?.status==='unfilled'?'Unfilled':
               review.slot && order && check?.print_at?words(order.action)+' × '+check.quantity+' at '+cash(check.price!):
               order?words(order.action)+' × '+order.quantity:check?.reason || 'Hold'}</span>
             {d.target_pct!=null && <small>{d.target_pct}% target</small>}</summary>
+          {skipped && check?.reason && <p>{check.reason}</p>}
           {check?.sizing_price!=null && <p>Sized at {cash(check.sizing_price)} · {dayLabel(review.day)} session average fill.</p>}
           {order && (review.slot ? <p>Requested {words(order.action)} × {order.quantity} · Sized at {cash(order.reference)}
             {check?.print_at && ' · '+words(check.status)+' at '+eastern(check.print_at)}
             {check?.reason && ' · '+check.reason}</p> :
             <p>Submitted for {dayLabel(review.day)} · {cash(order.reference)} sizing price</p>)}
-          <p>{d.thesis}</p><p><strong>What changes the view</strong> · {d.invalidation}</p>
+          <p>{d.thesis}</p>
+          {d.entry && <PurchaseDetails entry={d.entry} check={check}/>}
+          <p><strong>What changes the view</strong> · {d.invalidation}</p>
         </details>;
       })}
       <details><summary>Research sources <small>{report.sources.length}</small></summary>
@@ -316,6 +347,10 @@ function Method({data}:{data:Settings}) {
       We record orders first, then simulate fills using a later Yahoo Finance price up to {data.intraday.max_age_seconds} seconds old.
       Orders expire within {data.intraday.expires_seconds} seconds. Quotes can be delayed. Earlier orders keep their original opening rules.</p> :
       <p>A close determines whole shares for the next regular open. The next completed daily bar confirms fills.</p>}
+    {data.intraday?.entry_policy==='purchase-case-v1' && <p>For new purchases and additions, each manager sets a maximum entry price and a required annual return.
+      The all-in limit is the lower of that maximum and the price that delivers the required return at the three-year target.
+      The simulated cost per share includes slippage and commission.
+      Expand the stock in the decision journal to see the assumptions and any reason a purchase was skipped.</p>}
     <p>Each manager has separate listing and price checks, decisions and trade records.
       Sales precede purchases, subject to available cash.
       The simulation uses {r.slippage_bps} basis points of slippage per side and ${r.commission_per_share}

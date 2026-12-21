@@ -176,7 +176,7 @@ def portfolios(folder, reg, verified, records):
     rows = verified["portfolios"]
     check(set(rows) == set(MANAGERS) and verified["head"] ==
           digest(dict(previous=origin, heads={k:v["head"] for k,v in rows.items()})))
-    live = None
+    live = change = None
     if any("slots" in row for row in rows.values()):
         receipt = read(folder/"intraday.json")
         live = receipt["record"]
@@ -186,6 +186,19 @@ def portfolios(folder, reg, verified, records):
               and all(live["protocol"][k] == reg[k] for k in ("first","study","models","rules"))
               and live["policy"]["reviews_et"] == ["1030", "1430"])
         verified["intraday"] = dict(live["policy"], first=live["first"])
+    if (folder/"purchase-policy.json").exists():
+        receipt = read(folder/"purchase-policy.json")
+        change = receipt["record"]
+        check(live and "entry_policy" not in live["policy"]
+              and receipt["digest"] == digest(change, ascii_only=True)
+              and change["first"] == live["first"]
+              and change["policy"] == dict(live["policy"], entry_policy="purchase-case-v1")
+              and {k:v for k,v in change["protocol"].items() if k != "source"} ==
+                  {k:v for k,v in live["protocol"].items() if k != "source"}
+              and change["heads"] == {k:digest(dict(previous=v, intraday=digest(live), manager=k))
+                                      for k,v in live["heads"].items()}
+              and change["previous"] == digest(dict(previous=origin, heads=change["heads"])))
+        verified["intraday"] = dict(change["policy"], first=change["first"])
     updates, status = {}, {}
     for name in MANAGERS:
         row = rows[name]
@@ -213,6 +226,8 @@ def portfolios(folder, reg, verified, records):
             if live:
                 check(head == live["heads"][name] and account and row["slots"] == sorted(set(row["slots"])))
                 head = digest(dict(previous=head, intraday=digest(live), manager=name))
+                if change:
+                    head = digest(dict(previous=head, purchase_policy=digest(change), manager=name))
                 for key in row["slots"]:
                     directory = path/"sessions"/key
                     seal = read(directory/"seal.json")

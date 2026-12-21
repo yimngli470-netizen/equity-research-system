@@ -55,7 +55,8 @@ def registration(first):
     paths = [Path(__file__)]
     paths.extend(Path(__file__).with_name(name+".py") for name in
                  ("arena_managers", "arena_market", "arena_book", "arena_astra", "arena_average",
-                  "arena_runtime", "arena_receipts", "arena_opus", "arena_intraday", "arena_quotes"))
+                  "arena_runtime", "arena_receipts", "arena_opus", "arena_intraday", "arena_quotes",
+                  "arena_entries"))
     return dict(study="arena-013", first=first, models=MODELS, rules=book.RULES, passive=PASSIVE,
                 scope="managers", source={p.name: f.checksum(p) for p in paths},
                 universe="Open US exchange-listed equities", horizon="3–5 years",
@@ -66,6 +67,7 @@ def at_open_policy(policy):
     # Frozen identities at the final next-open review. Current code is pinned
     # separately by the prospective intraday receipt.
     sources = dict(policy["source"])
+    del sources["arena_entries.py"]
     del sources["arena_intraday.py"], sources["arena_quotes.py"]
     sources.update({
         "paper_arena.py": "eb7a669c32cb13348a8af307586f2db2edcda9ccef7458d19af234f66ab8fb15",
@@ -419,6 +421,8 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
     protocol = registration(reg["first"])
     switching = command == "intraday"
     active = (ROOT/"intraday.json").exists()
+    amending = command == "entry-policy"
+    require(active or not (amending or (ROOT/intraday.AMENDMENT).exists()), "Missing intraday registration")
     require(not (switching and active), "Intraday trading already active")
     allowed = (protocol, at_open_policy(protocol)) if switching or active else (protocol,)
     require(link["previous"] == parent and link["protocol"] in allowed
@@ -429,7 +433,7 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
     prev = ROOT/"dashboard.json"
     published = f.read(prev).get("portfolios", {}) if prev.exists() else {}
 
-    note = intraday.registration(ROOT, protocol, origin) if active else None
+    note = intraday.registration(ROOT, protocol, origin, amending=amending) if active else None
     require(active or not any("slots" in v for v in published.values()), "Missing intraday receipt")
 
     def verify(name):
@@ -448,8 +452,11 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
 
     for k in MODELS:
         verify(k)
-    if switching:
-        note = intraday.activate(ROOT, protocol, origin, summary, expected_head)
+    if switching or amending:
+        if switching:
+            note = intraday.activate(ROOT, protocol, origin, summary, expected_head)
+        else:
+            note = intraday.activate_entries(ROOT, protocol, origin, summary, expected_head)
         for k in MODELS:
             verify(k)
     if command == "tick":
@@ -490,13 +497,14 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
                                                fetch=command == "indexes" or (command == "tick" and closing))
         except Exception as exc:
             comparisons = {"unavailable": str(exc)[:180]}
-    result = {"register":"registered", "isolate":"isolated", "intraday":"activated"}.get(command, "verified")
+    result = {"register":"registered", "isolate":"isolated", "intraday":"activated",
+              "entry-policy":"activated"}.get(command, "verified")
     if command == "tick":
         result = "recorded" if "recorded" in status.values() else next(iter(status.values()), "blocked")
     if any(r.get("gap") or r.get("blocked") or r.get("error") for r in summary.values()):
         result = "partial"
     return dict(status=result, head=head, first_close=reg["first"], through=through,
-                intraday=note["policy"] if note else None,
+                intraday=intraday.POLICY if note else None,
                 next_open=f.next_session(through) if through else None, missed=projection["missed"],
                 accounts={k:dict(equity=f.equity(v[k]), pending=len(v[k]["pending"]))
                           for k,v in states.items() if not summary[k].get("unavailable")},
@@ -522,9 +530,9 @@ def run(command, expected_head=None, manager=None):
         first = session or f.next_session((local-timedelta(days=1)).isoformat())
         f.write_once(manifest, registration(first))
     reg = f.read(manifest)
-    require(link.exists() or command != "intraday", "Individual portfolios required")
+    require(link.exists() or command not in ("intraday", "entry-policy"), "Individual portfolios required")
     if link.exists():
-        require(command in ("verify", "indexes", "tick", "intraday"), "Individual portfolios are already active")
+        require(command in ("verify", "indexes", "tick", "intraday", "entry-policy"), "Individual portfolios are already active")
     elif (ROOT/"portfolios").exists() or (command == "tick" and manager):
         raise ValueError("Missing individual portfolio protocol")
     if command in ("repair-opus", "repair-both", "assume-dec17"):
@@ -587,13 +595,13 @@ def run(command, expected_head=None, manager=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["preview", "register", "verify", "tick", "repair-opus", "repair-both",
-                                            "assume-dec17", "separate", "isolate", "indexes", "intraday"])
+                                            "assume-dec17", "separate", "isolate", "indexes", "intraday", "entry-policy"])
     parser.add_argument("--manager", choices=tuple(MODELS), help="Only tick the specified manager")
     parser.add_argument("--expected-head", help="Required for a one-time protocol change")
     args = parser.parse_args()
     command = args.command
-    if bool(args.expected_head) != (command in ("assume-dec17", "separate", "isolate", "intraday")):
-        parser.error("--expected-head is required only for intraday, isolate, separate or assume-dec17")
+    if bool(args.expected_head) != (command in ("assume-dec17", "separate", "isolate", "intraday", "entry-policy")):
+        parser.error("--expected-head is required only for protocol changes")
     if args.manager and command != "tick":
         parser.error("--manager is for tick only")
     if command == "preview":
