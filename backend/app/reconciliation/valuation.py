@@ -4,6 +4,7 @@ from .capital import earnings_check, financing_check, reconciled_rows
 from app.valuation_model.review import check_review, review_packet
 from app.valuation_model.economics import window_total
 from app.forecast.model import _add_months
+from app.valuation_model import software_cash
 
 
 def cash_flows(audit, scenarios, at, due):
@@ -84,7 +85,7 @@ def cash_flows(audit, scenarios, at, due):
                 if finance:
                     financing_check(audit, case, at)
                 if key == "dcf" and funded and "operating_cash_margin" in funded[0]:
-                    expected = reconciled_rows(audit, case, at)
+                    expected = reconciled_rows(audit, case, at, name=name)
                 drawn = peak = buffer = 0.
                 reserve = case.get("operating_reserve") or {}
                 for i, row in enumerate(dcf["cash_flows"]):
@@ -109,7 +110,7 @@ def cash_flows(audit, scenarios, at, due):
                             gross = cash + row["repurchase_cash"]
                             if "set_aside" in quarter or "earmarked" in quarter:
                                 from app.valuation_model.alphabet_cash import verified
-                                if not verified(reserve):
+                                if not (verified(reserve) or software_cash.verified(reserve)):
                                     raise ValueError("unverified cash set aside")
                                 cumulative = need = 0.
                                 for future in funded[i+1:]:
@@ -145,6 +146,9 @@ def cash_flows(audit, scenarios, at, due):
                         raise ValueError("invalid reserve dates or balance")
                     from app.valuation_model.alphabet_cash import verified
                     limit = .10 * reserve["cash"]
+                    if software_cash.verified(reserve):
+                        limit += (.8 * reserve["government"] - reserve["current_debt"]
+                                  - reserve["current_leases"] - reserve["declared_dividend"])
                     if verified(reserve):
                         limit += (.8 * reserve["government"] - reserve["current_debt"]
                                   - reserve["equity_commitments"] - reserve["dividend_allowance"])
@@ -253,9 +257,13 @@ def pricing(audit, value, judge):
                     or (method.get("assignment") or {}).get("price_model")):
                 from app.valuation_model.alphabet_market import MODEL as ALPHABET
                 from app.valuation_model.nvidia_market import MODEL as NVIDIA
-                if (method.get("assignment") or {}).get("price_model") == NVIDIA:
+                from app.valuation_model.software_market import MODELS as SOFTWARE
+                model = (method.get("assignment") or {}).get("price_model")
+                if model == NVIDIA:
                     from .nvidia_market import prices
-                elif (method.get("assignment") or {}).get("price_model") == ALPHABET:
+                elif any(model == version for version, _, _ in SOFTWARE.values()):
+                    from .software_market import prices
+                elif model == ALPHABET:
                     from .alphabet_market import prices
                 else:
                     from .amazon import prices

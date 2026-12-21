@@ -30,7 +30,7 @@ from app.valuation_model.routes import CYCLE, SCALE_PROFILES, forecast_direction
 from app.valuation_model.scale import scale_inputs
 from app.valuation_model.history import historical_anchor
 from app.assessments.differences import disagreement
-from . import amazon_house, alphabet_market, alphabet_cash, nvidia, nvidia_market
+from . import amazon_house, alphabet_market, alphabet_cash, nvidia, nvidia_market, software_market, software_cash
 from .market import pricing_route
 
 logger = logging.getLogger(__name__)
@@ -245,7 +245,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
     instructions = route_for(ticker)
     assignment = pricing_route(ticker, instructions)
     pricing = {amazon_house.MODEL: amazon_house, alphabet_market.MODEL: alphabet_market,
-               nvidia_market.MODEL: nvidia_market}.get(
+               nvidia_market.MODEL: nvidia_market,
+               **{values[0]: software_market for values in software_market.MODELS.values()}}.get(
         (assignment or {}).get("price_model"))
     # Unassigned commodity businesses use the same margin on both sides too.
     # No company-specific assumptions are inserted into the forecast.
@@ -328,13 +329,15 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         raw = (f.assumptions or {}).get("scenarios") or {}
         validate_inputs(assignment, raw)
         inputs = {n: (raw.get(n) or {}).get("valuation_inputs") or {} for n in ("base", "bear", "bull")} if assignment else {}
-        reinvest = profile == "reinvestment" and all("operating_cash_margin" in x for x in inputs.values())
+        software = pricing is software_market
+        microsoft = software and ticker == "MSFT"
+        reinvest = (profile == "reinvestment" or software) and all("operating_cash_margin" in x for x in inputs.values())
         if (pricing is alphabet_market and str(fins[0].period_end_date) == alphabet_cash.PERIOD
                 and any("fy2027_capex_usd" not in terms for terms in inputs.values())):
             raise ValueError("The forecast omitted a 2027 capex estimate. Check calendar spending in all three cases.")
         if pricing is nvidia_market and horizon_months != 12:
             raise ValueError("NVIDIA prices require a 12-month horizon.")
-        if pricing in (amazon_house, alphabet_market) and (not reinvest or horizon_months != 12):
+        if pricing in (amazon_house, alphabet_market, software_market) and (not reinvest or horizon_months != 12):
             raise ValueError(f"{ticker} needs a 12-month horizon and three funded reinvestment cases.")
         if profile == "reinvestment" and not reinvest:
             method["warnings"].append("Incomplete three-case reinvestment budget. Historical cash conversion fallback.")
@@ -407,13 +410,15 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             if reference:
                 method["earnings_reference"] = reference
             budget = cash_inputs(fins, await guidance_sources(db, ticker), at)
+            if software:
+                software_cash.prepare(ticker, budget, fins[0], px.date, at)
             if pricing is alphabet_market:
                 alphabet_cash.qualify(budget, fins[0], px.date, at)
             method["cash_budget"] = budget
             method["cash_plan"] = dict(
                 basis=budget["basis"], quarters_filed=len(budget["history"]),
                 seasonal=list(budget["weights"]), guidance=budget["guidance"], first_quarters={})
-            financing = await financing_inputs(db, f, fins[0], at)
+            financing = None if software else await financing_inputs(db, f, fins[0], at)
             if pricing is amazon_house and not financing:
                 raise ValueError("Amazon pricing requires a verified financing bridge for this quarter.")
             if financing:
@@ -464,7 +469,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             quarters = proj.get("quarters") or []
             case_conv = conv
             if reinvest:
-                quarters = allocate(quarters, terms, budget)
+                quarters = allocate(quarters, terms, budget, name=name)
                 first = quarters[0]
                 method["cash_plan"]["first_quarters"][name] = dict(
                     end=first["end_approx"], operating=first["revenue"]*first["operating_cash_margin"],
@@ -484,7 +489,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             # Liquidity stress budget, never an assertion about unrestricted cash.
             # A draw is research-only until reviewed against actual commitments.
             reserves = None
-            if reinvest and not financing and (pricing is alphabet_market or any(
+            if reinvest and not financing and (pricing is alphabet_market or microsoft or any(
                     q["capex_margin"] > q["operating_cash_margin"] for q in quarters)):
                 row = fins[0]
                 if (row.source == "edgar" and row.filed_date and row.period_end_date <= row.filed_date <= px.date
@@ -494,14 +499,16 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                                     cash=row.cash_and_equivalents, limit=.10 * row.cash_and_equivalents)
             if reserves and pricing is alphabet_market:
                 reserves = alphabet_cash.liquidity()
+            if microsoft:
+                reserves = software_cash.liquidity()
             qs, funding_adjustments = funded_share_path(quarters, shares, retain_cash=bool(financing),
-                prefund=pricing is alphabet_market,
+                prefund=pricing is alphabet_market or microsoft,
                 reserve_limit=reserves["limit"] if reserves else 0.,
                 conversion=case_conv, reference_price=px.close, stock_comp_ratio=sbc_ratio)
             if reserves:
                 reserves["peak"] = max(q.get("reserve_drawn", 0.) for q in qs)
                 method.setdefault("reserve_tests", {})[name] = reserves
-                if pricing is not alphabet_market:
+                if pricing is not alphabet_market and not microsoft:
                     method["warnings"].append(f"{name.capitalize()} requires a temporary draw of "
                         f"{reserves['peak'] / reserves['cash']:.1%} of filed cash. Verify available liquidity before publication.")
             funded_projections[name] = qs
@@ -540,7 +547,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                                      shares, px.close, sbc_ratio, income_anchor, reserves["limit"] if reserves else 0.,
                                      dcf, conversion_history(fins, operating_tax=nvidia.TAX if pricing is nvidia_market else None),
                                      sales_path=scale, financing=financing,
-                                     prefund=pricing is alphabet_market)
+                                     prefund=pricing is alphabet_market or microsoft)
                 method["cash_stress"] = stress
                 if stress["crosses_price"]:
                     method["warnings"].append("Base DCF sensitivities fall on both sides of the reference price.")
@@ -590,6 +597,12 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         if pricing:
             market = await pricing.load_market(db, f, scenarios, px.close, px.date, at, fins[0].period_end_date)
             pricing.apply_prices(method, scenarios, market)
+            if microsoft:
+                peak = max(r["reserve_peak"] for r in market["cases"].values())
+                limit = software_cash.liquidity()["limit"]
+                if peak:
+                    method["warnings"].append(f"Peak temporary funding need ${peak/1e9:.1f}B of a modeled "
+                                              f"${limit/1e9:.1f}B. This assumes access to US government securities.")
             if pricing is alphabet_market:
                 peak = max(r["reserve_peak"] + r["purchase_buffer"] for r in market["cases"].values())
                 limit = alphabet_cash.liquidity()["limit"]/1e9
@@ -632,7 +645,10 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             check = scenarios["base"]["check_price"]
             if disagreement(check, base_multiple, px.close):
                 prices = [s[k] for s in scenarios.values() for k in ("multiple_value", "check_price")]
-                if pricing is nvidia_market:
+                if software:
+                    message = (f"{assignment['primary']} ${base_multiple:,.2f} vs {assignment['check']} ${check:,.2f}. "
+                               "Review gross margins, operating leverage and cash conversion before entering.")
+                elif pricing is nvidia_market:
                     message = (f"Forward operating P/E ${base_multiple:,.2f} vs EV/gross profit ${check:,.2f}. "
                                "Review projected spending, margins and share dilution before entering.")
                 elif pricing is alphabet_market:
@@ -669,7 +685,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         logger.info("[pt] %s unavailable: %s", ticker, exc)
     packet = scenario_packet(method, values["scenarios"], values["price_at"], f.id if f else None)
     method["scenario_packet"] = packet
-    unverified = method.get("reserve_tests") and not alphabet_cash.reviewed_liquidity(packet)
+    unverified = method.get("reserve_tests") and not (alphabet_cash.reviewed_liquidity(packet)
+                                                     or software_cash.reviewed_liquidity(packet))
     if (persist or judge_report is not None or unverified) and method["status"] == "ready":
         report = judge_report or {}
         issue = check_review(report, packet)

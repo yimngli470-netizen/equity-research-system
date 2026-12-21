@@ -29,7 +29,23 @@ class JudgeAgent(BaseAgent):
         self._prepared_packet = None
         self._review_input = packet
         context = await build_judge_context(db, ticker)
-        if ticker == "NVDA" and packet.get("market_model"):
+        if ticker in ("MSFT", "NOW") and packet.get("market_model"):
+            from datetime import date
+            from app.valuation_model.software_cash import guidance
+            model = packet["market_model"]
+            context += f"""
+For {ticker}, review each 12-month {model['primary_label']} price and {model['check_label']} cross-check.
+Return the exact cases.target and cases.implied_forward_pe (GAAP) in scenario_review. Both prices
+depend on today's price and the same House projections. Keep the market outlook distinct from
+cash value. The base holds multiples constant. Bear and bull use stress ratios, not probabilities.
+Assess plausible weights only after reviewing the actual prices, margins, cash and implied P/Es.
+Challenge unsupported assumptions. Judge ownership and entry separately using the reinvestment DCF
+and reverse hurdle. Consider dilution, lease obligations and temporary liquidity needs. Never count
+the two methods as independent confirmation or attribute House projections to management.
+State top-level leaning. Keep explanations concise. Use strictly valid JSON.
+"""
+            context += guidance(ticker, model["period"], date.today())
+        elif ticker == "NVDA" and packet.get("market_model"):
             from datetime import date
             from app.valuation_model.nvidia import guidance
             context += """

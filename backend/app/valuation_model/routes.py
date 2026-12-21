@@ -60,11 +60,13 @@ def directions(route):
     if profile in ("bank", "fund", "reit", "utility"):
         return base + " Report missing inputs. Do not issue an industrial cash-flow valuation."
     extra = ""
-    if profile == "reinvestment":
+    if profile == "reinvestment" or route.get("explicit_cash"):
         extra = (" Include operating_cash_margin and capex_margin as two arrays of THREE annual fractions "
                  "of sales (forecast quarters 1–4, 5–8, 9–12). Use cash from operations including SBC, "
                  "and positive cash capex, with no buyback deduction. Explain replacement vs expansion, "
-                 "the lag to utilization and incremental returns. Omit both if unsupported.")
+                 "the lag to utilization and incremental returns." +
+                 (" Both arrays are required. Label unguided projections as assumptions."
+                  if profile == "subscription" else " Omit both if unsupported."))
     if profile in SCALE_PROFILES:
         extra = (" Include sustainable_net_margin as a fraction of mature revenue, after all costs and tax. "
                  "Separate changes in business scale from temporary margins. Explain the investment "
@@ -85,7 +87,17 @@ def directions(route):
 
 def forecast_directions(ticker, route, period, at):
     """The prompt, cache and target must all refer to the very same dated instructions."""
-    from . import nvidia
+    from . import nvidia, software_market, software_cash
+    if software_market.applies(ticker, route):
+        from .market import pricing_route
+        return (directions(pricing_route(ticker, route))
+                + " All three cases require gross_margin_path with 12 explicit consolidated GAAP "
+                  "fractions and valuation_inputs with both three-year cash arrays. Operating cash "
+                  "includes the SBC add-back. Python separately funds repurchases or dilutes shares. "
+                  "Use total revenue as the denominator throughout. Keep explanations concise."
+                + (" Check the forecast against the eight reported cash-flow quarters below."
+                   if route["profile"] == "subscription" else "")
+                + software_cash.guidance(ticker, period, at))
     if nvidia.applies(ticker, route):
         from .market import pricing_route
         return (directions(pricing_route(ticker, route))
@@ -142,7 +154,8 @@ def validate_inputs(route, assumptions):
         if any(k in inputs for k in keys):
             for key in keys:
                 row = inputs.get(key)
-                if (route["profile"] != "reinvestment" or not isinstance(row, list) or len(row) != 3 or
+                if ((route["profile"] != "reinvestment" and not route.get("explicit_cash"))
+                        or not isinstance(row, list) or len(row) != 3 or
                         not all(number(x) is not None and 0 <= x <= 1 for x in row)):
                     raise ValueError(f"Invalid {case} cash-flow assumption for {key}")
 

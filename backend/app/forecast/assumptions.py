@@ -26,7 +26,23 @@ logger = logging.getLogger(__name__)
 
 MODEL = settings.opus_model
 
-SYSTEM_PROMPT = """You are a senior equity analyst building the ASSUMPTIONS for a driver-based
+def system_prompt(ticker):
+    """Keep the forecast contract consistent with the issuer's actual calculation."""
+    from app.valuation_model.routes import route_for
+    from app.valuation_model.software_market import applies
+    required = applies(ticker, route_for(ticker))
+    gross = ("Report a full gross_margin_path in every case for the gross profit valuation."
+             if required else "You MAY also emit gross_margin_path as optional context, but it is\n  not used to compute operating income.")
+    margins = ("REQUIRED consolidated GAAP gross margins, one per quarter" if required
+               else "OPTIONAL context; omit if not filed")
+    terms = ("""{
+        "maturity_year": integer 5 through 12,
+        "basis": "explain cash conversion, reinvestment and growth duration",
+        "operating_cash_margin": [3 annual fractions of revenue],
+        "capex_margin": [3 annual cash purchase fractions of revenue]
+      } REQUIRED for base, bear and bull""" if required else
+             "OPTIONAL object only when the House methodology section requests it, using its exact fields")
+    return """You are a senior equity analyst building the ASSUMPTIONS for a driver-based
 quarterly forecast model. Code will compile your assumptions into an EPS path — you set the inputs,
 you do NOT compute EPS yourself.
 
@@ -46,8 +62,7 @@ RULES:
   to the company's RECENT ACTUAL operating margin in the driver table, then project operating leverage
   (margin expansion as it scales, or compression in the bear) per guidance/trend. Do NOT let it drift
   far from recent actuals without an explicit driver — a name running a 14% operating margin does not
-  collapse to 5% in the base case. (You MAY also emit gross_margin_path as optional context, but it is
-  not used to compute operating income.)
+  collapse to 5% in the base case. (""" + gross + """)
 - QUARTER 1 IS USUALLY ALREADY GUIDED (it is the in-progress or just-ended, not-yet-reported
   quarter). Anchor q1 revenue AND operating margin tightly to management guidance and the most recent
   actual in ALL scenarios — guidance for an ending quarter is rarely off by more than a few percent.
@@ -94,12 +109,12 @@ Respond with valid JSON only, this exact schema:
     "base": {
       "revenue_yoy_path": [12 fractions],
       "operating_margin_path": [12 fractions],
-      "gross_margin_path": [12 fractions]  (OPTIONAL context; omit if not filed),
+      "gross_margin_path": [12 fractions]  (""" + margins + """),
       "net_factor": fraction,
       "next_quarter_net_factor": fraction or null,
       "next_quarter_basis": "basis for this quarter alone",
       "guidance_departures": {"eps": {"source_id": "G1", "passage_id": "P1", "reason": "explain the divergence if any"}},
-      "valuation_inputs": OPTIONAL object only when the House methodology section requests it, using its exact fields,
+      "valuation_inputs": """ + terms + """,
       "share_change_qoq": fraction,
       "rationale": "string — the 2-3 sentence story of this path"
     },
@@ -120,10 +135,11 @@ async def build_assumptions_context(db: AsyncSession, ticker: str, drivers: Driv
     eps = await latest_issuer_eps(db, ticker)
     sections = [format_drivers_for_llm(drivers), eps.context()]
     from app.valuation_model.routes import forecast_directions, route_for
+    from app.valuation_model.market import pricing_route
     route = route_for(ticker)
     if route:
         sections.append(forecast_directions(ticker, route, drivers.latest.end, date.today()))
-    if route and route["profile"] == "reinvestment":
+    if route and (route["profile"] == "reinvestment" or pricing_route(ticker, route).get("explicit_cash")):
         from app.models.financial import Financial
         rows = (await db.scalars(select(Financial).where(Financial.ticker == ticker)
                                 .order_by(Financial.period_end_date.desc()).limit(8))).all()
@@ -206,7 +222,7 @@ async def generate_assumptions(db: AsyncSession, ticker: str, drivers: DriverHis
     user = (f"Today's date is {date.today().isoformat()}.\n\n"
             f"Build the 12-quarter forecast assumptions for {ticker}.\n\n{context}\n\n"
             f"Respond with JSON only.")
-    out = await asyncio.to_thread(_call_llm, SYSTEM_PROMPT, user)
+    out = await asyncio.to_thread(_call_llm, system_prompt(ticker), user)
     packet = guidance_packet(sources)
     verified, context_notes = resolve_citations(out.get("guidance_review"), packet)
     out["guidance_review"] = verified

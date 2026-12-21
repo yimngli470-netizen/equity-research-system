@@ -213,13 +213,18 @@ function Returns({points, model, label}: {points: Point[]; model: string; label:
 function Comparison({data}: {data: Report}) {
   const google = data.ticker === 'GOOGL';
   const nvidia = data.ticker === 'NVDA';
-  const [forward,setForward] = useState(google || nvidia);
-  const keys = Object.keys(data.labels).filter(k => forward || !['nvRunPE','nvRunSales'].includes(k));
-  const [first,setFirst] = useState(nvidia ? 'nvRunPE' : google ? 'ocf' : keys[0]);
-  const [second,setSecond] = useState(nvidia ? 'gross' : google ? 'ebitda' : keys[1]);
+  const software = data.ticker === 'MSFT' || data.ticker === 'NOW';
+  const [forward,setForward] = useState(google || nvidia || software);
+  const keys = Object.keys(data.labels).filter(k => forward || data.points.some(p => finite(p.models[k]?.[0])));
+  const defaults = data.ticker === 'MSFT' ? ['steadyPE','steadyGross'] : data.ticker === 'NOW' ? ['steadyGross','steadyOCF']
+    : nvidia ? ['nvRunPE','gross'] : google ? ['ocf','ebitda'] : keys;
+  const [first,setFirst] = useState(defaults[0]);
+  const [second,setSecond] = useState(defaults[1]);
   const [year,setYear] = useState('all');
-  const a = keys.includes(first) ? first : keys[0];
-  const b = keys.includes(second) && second !== a ? second : keys.find(k => k !== a)!;
+  const sameDay = data.ticker === 'MSFT' ? ['operatingPE','gross'] : data.ticker === 'NOW' ? ['gross','ocf'] : [];
+  const choices = [...sameDay.filter(k => keys.includes(k)), ...keys];
+  const a = keys.includes(first) ? first : choices[0];
+  const b = keys.includes(second) && second !== a ? second : choices.find(k => k !== a)!;
   const displayDate = (p: Point) => forward ? p.targetDate : p.date;
   const years = [...new Set(data.points.map(p => displayDate(p).slice(0,4)))];
   const chosen = years.includes(year) ? year : 'all';
@@ -282,6 +287,10 @@ function Comparison({data}: {data: Report}) {
       </div>)}</div>
       <p>Scored on {count} of {points.length} dates with both estimates and an observed close. Lower absolute percentage error is better. Price only uses {forward?'the starting price.':'the preceding filing close.'}</p>
     </> : <p>{pending ? 'These targets are still pending and do not count toward the scores.' : 'No matched outcomes in this view. Try another model or year.'}</p>}
+    {software && <p>{forward && pair.some(k => k.startsWith('steady'))
+      ? 'Unchanged multiples assume the latest annual growth rate for each metric repeats. The House uses fresh forward estimates and stresses the multiples in bear and bull cases.'
+      : 'The multiples use earlier post-filing closes.'}
+      {' '}{data.ticker === 'MSFT' ? 'Operating P/E assumes 20% tax. Net debt includes finance leases.' : 'Share counts reflect the five-for-one split. Operating cash flow is before capital spending.'}</p>}
     {nvidia && <p>{forward
       ? 'The replay annualizes the latest quarter over 52 weeks. Unchanged multiples use the starting price, so they only appear for future targets. Other multiples use earlier filing dates.'
       : 'Historical multiples use earlier filing dates. The operating P/E excludes investment gains and applies a 17% tax rate.'}
@@ -346,7 +355,7 @@ export default function ValuationHistory({ticker}: {ticker: string}) {
           <p><strong>Price history only.</strong> {data.reason}</p>
           {!!data.fallback.length && <><Plot rows={data.fallback.map(p => ({...p,actual:p.price}))} names={[]}/>
             <p>Last available price each month through {data.latest} · USD</p></>}
-        </> : <Comparison data={data}/>)}
+        </> : <Comparison key={data.ticker} data={data}/>)}
       </div>
     </div>}
   </details>;

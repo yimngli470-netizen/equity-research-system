@@ -46,6 +46,12 @@ LABELS = {key: v[0] for key, v in METHODS.items()} | {
 } | {"nvRunPE": "Unchanged operating P/E · run rate", "nvRunSales": "Unchanged P/S · run rate",
      "flat": "Price only"}
 
+SOFTWARE = {"MSFT": ("microsoft", "789019"), "NOW": ("servicenow", "1373715")}
+TREND = {"steadyPE": ("Operating P/E", "operating", False), "steadyOCF": ("P/operating cash flow", "cfo", False),
+         "steadyFCF": ("P/free cash flow", "fcf", False), "steadySales": ("EV/sales", "sales", True),
+         "steadyGross": ("EV/gross profit", "gross", True)}
+LABELS.update({k: f"Unchanged {label} · trailing trend" for k, (label, _, _) in TREND.items()})
+
 
 def valid(x):
     return isinstance(x, (float, int)) and isfinite(x)
@@ -148,6 +154,39 @@ def ordinary_panel(ticker, rows, quotes):
                            fcf=total(recent, "free_cash_flow"),
                            netdebt=(debt-cash)/1e6 if debt is not None and min(debt, cash) >= 0 else None,
                            book=q.total_equity/1e6 if valid(q.total_equity) else None))
+    return result
+
+
+def software_panel(ticker, quotes):
+    """Dollar flows and diluted shares in millions, each known at its own filing."""
+    company, cik = SOFTWARE[ticker]
+    result, past = [], {}
+    with Path(__file__).with_name(company + "_filings.csv").open() as src:
+        for record in csv.DictReader(src):
+            filed = date.fromisoformat(record["filed"])
+            if not quotes.days or filed >= quotes.days[-1]:
+                break
+            period = date.fromisoformat(record["period"])
+            url = record["url"]
+            r = {k: float(record[k]) for k in ("shares", "sales", "oi", "ni", "cfo", "capex", "gross", "netdebt")}
+            if (not period < filed or period.month not in (3, 6, 9, 12)
+                    or not url.startswith(f"https://www.sec.gov/Archives/edgar/data/{cik}/")
+                    or not all(valid(x) for x in r.values()) or r["capex"] < 0
+                    or not 0 < r["gross"] <= r["sales"] or r["oi"] > r["gross"]
+                    or not (500 < r["shares"] < 1500 if ticker == "NOW" else 6000 < r["shares"] < 9500)
+                    or (past and (period <= max(past) or filed <= past[max(past)]["filed"]))):
+                raise ValueError(f"Inconsistent {ticker} filing history")
+            r.update(period=period, filed=filed, url=url, fcf=r["cfo"]-r["capex"],
+                     operating=r["oi"]*.8, software=ticker)
+            prior = past.get(anniversary(period, -1))
+            past[period] = r
+            d = quotes.at(filed + timedelta(days=1))
+            if not d:
+                continue
+            trend = {field: r[field]/prior[field] for _, field, _ in TREND.values()
+                     if prior and positive(prior[field]) and positive(r[field])}
+            result.append(dict(**r, date=d, price=quotes.close[d], trends=trend,
+                               yoy=trend["sales"]-1 if "sales" in trend else None))
     return result
 
 
@@ -277,6 +316,14 @@ def estimates(r, sample, financial=False):
         return out
     nvidia = "run_growth" in r
     trend = r.get("run_growth") if nvidia else r.get("yoy")
+    # A constant multiple has no independent contemporaneous estimate. Project
+    # each denominator by its own last filed annual change, without future data.
+    for key, (_, field, enterprise) in TREND.items():
+        factor = r.get("trends", {}).get(field)
+        if positive(factor):
+            debt = r["netdebt"] if enterprise else 0
+            ev = r["price"] * r["shares"] + debt
+            out[key] = [None, (ev * factor - debt) / r["shares"]]
     if nvidia and not financial and positive(r["price"]):
         # These two hypotheses use the starting close. A same-day estimate
         # would be circular. Hold shares and the observed multiple constant.
@@ -357,7 +404,8 @@ def report(stock, rows, prices, window=8, forecast=None, target=None):
     latest = quotes.days[-1] if quotes.days else None
     # NVDA's quarter run rates and liquid assets require the dated issuer
     # supplement. Never extend them with an incompatible local denominator.
-    panel = (nvidia_panel(quotes) if ticker == "NVDA" else
+    panel = (software_panel(ticker, quotes) if ticker in SOFTWARE else
+             nvidia_panel(quotes) if ticker == "NVDA" else
              ordinary_panel(ticker, sorted(rows, key=lambda r: r.period_end_date), quotes))
     special = None
     amazon_through = None

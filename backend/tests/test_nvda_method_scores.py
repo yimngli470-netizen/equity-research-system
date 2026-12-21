@@ -10,8 +10,8 @@ from app.assessments.method_scores import score_methods
 DAY = date(2026, 12, 21)
 ENTRY = date(2026, 12, 22)
 DUE = date(2027, 12, 21)
-BARS = {"NVDA": {DAY: (90, 90), ENTRY: (95, 95), DUE: (100, 100)},
-        "SPY": {DAY: (500, 500), ENTRY: (510, 510), DUE: (540, 540)}}
+BARS = {ticker: {DAY: (90, 90), ENTRY: (95, 95), DUE: (100, 100)} for ticker in ("NVDA", "NOW", "MSFT")}
+BARS["SPY"] = {DAY: (500, 500), ENTRY: (510, 510), DUE: (540, 540)}
 
 
 def _run(key="r"):
@@ -29,21 +29,43 @@ def _score(*runs, sessions=(DAY, ENTRY, DUE)):
                                                for r, b in runs}, BARS, sessions)
 
 
-def test_frozen_prices_scored_once_at_the_original_maturity():
+@pytest.mark.parametrize("ticker,model,primary,check", [
+    ("NVDA", "nvda-operating-2", "Operating P/E", "EV / gross profit"),
+    ("MSFT", "msft-operating-1", "Operating P/E", "EV / gross profit"),
+    ("NOW", "now-cash-1", "EV / gross profit", "P / operating cash flow"),
+])
+def test_frozen_prices_scored_once_at_the_original_maturity(ticker, model, primary, check):
     row, body = _run()
+    row["ticker"] = ticker
+    body["assignment"]["price_model"] = model
     original = deepcopy(body)
     pending = _score((row, body), sessions=(DAY, ENTRY))
+    assert [s["method"] for s in pending] == [primary, check, "DCF"]
+    assert all(s["vintage"] == model for s in pending)
     assert all(s["total"] == 1 and not s["graded"] and s["weighted"] for s in pending)
+    assert [e["method"] for e in row["method_estimates"]] == [primary, check, "DCF"]
     assert [e["price"] for e in row["method_estimates"]] == [104, 119, 90]
     assert all(e["error"] is None and e["hit"] is None for e in row["method_estimates"])
     settled = {s["method"]: s for s in _score((row, body))}
-    for k, error, hits in (("Operating P/E", .04, 1), ("EV / gross profit", .19, 0), ("DCF", .10, 1)):
+    for k, error, hits in ((primary, .04, 1), (check, .19, 0), ("DCF", .10, 1)):
         assert settled[k]["mae"] == pytest.approx(error)
         assert settled[k]["hits"] == hits and settled[k]["graded"] == 1
     assert row["method_estimates"][2]["error"] == pytest.approx(-.1)
     assert body == original and row["target"] == 104
     row["reference"] = 40
     assert all(not s["graded"] for s in _score((row, body)))
+
+
+def test_model_must_belong_to_issuer_and_older_runs_keep_base_legs():
+    row, body = _run()
+    row["ticker"] = "NOW"
+    body["assignment"] = dict(profile="subscription", version=1, price_model="msft-operating-1")
+    assert not _score((row, body)) and "method_estimates" not in row
+    del body["assignment"]["price_model"]
+    body["scenarios"] = {"base": dict(dcf=81, multiple_ps=3, multiple=125)}
+    scores = _score((row, body))
+    assert [s["method"] for s in scores] == ["DCF", "P/S"]
+    assert all(not s["weighted"] for s in scores) and "method_estimates" not in row
 
 
 def test_exclude_incomplete_or_unreconciled_cases():

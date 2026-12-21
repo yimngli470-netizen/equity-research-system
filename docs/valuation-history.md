@@ -101,3 +101,39 @@ Eight prior filings, first forecast May 2018, prices through December 18, 2026. 
 | Unchanged share price | 45.8% | 43.4% | 41.2% |
 
 EV/gross profit had the lowest mean error across the full period, but its median miss was large. The operating P/E check beat an unchanged price on 11 of 12 recent starts and only 7 of 19 earlier starts. The 2023 split is descriptive and the one-year periods overlap. Neither the economic DCF nor the operating P/E check has established a reliable trading advantage.
+
+## Microsoft and ServiceNow
+
+### What sets the 12-month target
+
+- **Microsoft** uses forward operating P/E, with EV/gross profit as a check. The House taxes operating profit at 20% and excludes nonoperating investment gains and losses. [Microsoft’s earnings release](https://www.microsoft.com/en-us/investor/earnings/fy-2027-q1/press-release-webcast/) shows why OpenAI can distort GAAP comparisons. [RBC uses forward earnings](https://wealthwise.rbc.com/docs/6923fbda-86d3-4773-8bed-fa4f40571108.pdf#page=44). The House chooses its own earnings definition and multiple. [Microsoft’s October call](https://www.microsoft.com/en-us/investor/events/fy-2027/earnings-fy-2027-q1) includes finance lease commencements in capex. That budget differs from cash paid for equipment.
+- **ServiceNow** uses forward EV/gross profit to capture both sales growth and cost of delivery. Price/operating cash flow checks whether collections support the valuation. The [FY2026 outlook](https://www.sec.gov/Archives/edgar/data/1373715/000137371526000095/erq3fy262.htm) implies 37% operating cash margin less 3% cash capex, leaving 34% before a 2-point acquisition-related add-back. Only the base case reconciles the full-year guidance to nine months of actuals to infer Q4. The adjusted 36% is unsuitable for the cash ledger.
+
+Both start with today's price and the base forecast for months 1–12. Apply those multiples to each case’s months 13–24. Hold the base multiples flat. For bear and bull scenarios multiply each by the lower and upper quartiles of historical one-year changes in that issuer’s trailing multiple, measured as ratios. Hold net debt fixed in enterprise valuations. Only primary prices receive the judge’s weights. The checks share forecast inputs. Present DCF must still support entry.
+
+### Historical comparison
+
+The historical proxies use trailing statements because the original forward forecasts are unavailable. **Unchanged** holds the starting multiple and projects its denominator by its own last annual growth rate. **Rolling** applies the median of eight earlier filing multiples and grows the denominator at the trailing sales growth rate. Both hold shares and net debt fixed. DCF uses the mechanical assumptions above with a 35% mature margin.
+
+Mean absolute percentage error against the 12-month close, prices through December 18, 2026. The first matched starts were October 25, 2018 for MSFT and May 9, 2018 for NOW. Recent starts begin in 2023.
+
+| Method | MSFT all (29) | MSFT recent (12) | NOW all (31) | NOW recent (12) |
+| --- | ---: | ---: | ---: | ---: |
+| Unchanged price | 21.2% | 15.2% | 35.2% | 46.6% |
+| Unchanged operating P/E | 20.4% | 19.3% | — | 98.6% |
+| Unchanged EV/gross profit | 19.7% | 17.0% | 34.7% | 52.4% |
+| Unchanged EV/sales | 20.0% | 17.2% | 35.4% | 52.9% |
+| Unchanged price/operating cash flow | 22.2% | 21.7% | 38.2% | 54.3% |
+| Rolling GAAP P/E | 19.5% | 15.5% | — | 143.8% |
+| Rolling EV/gross profit | 21.3% | 13.5% | 43.8% | 50.8% |
+| Rolling price/operating cash flow | 22.8% | 16.4% | 39.3% | 49.1% |
+| Mechanical DCF | 42.1% | 50.2% | 41.8% | 40.3% |
+
+Dashes exclude shorter NOW earnings samples. Both selected unchanged-multiple proxies for each company trailed a flat price on recent starts. The slight full-period improvement for NOW gross profit also masks a +21.2% signed mean error. The windows overlap. Use Track Record to judge the live forecasts.
+
+### Filing basis
+
+Each CSV links to the original SEC filings. Amounts and diluted shares are in millions. Estimate fiscal Q4 diluted shares from day-weighted annual and nine-month figures. Trailing flows use the last annual report plus current year to date less the comparative period. Only closes strictly after filing qualify.
+
+- [MSFT](../backend/app/valuation_model/microsoft_filings.csv) has 41 filings from September 2016 through September 2026. For September 2017 through March 2018 use the [published FY2017 recast](https://www.sec.gov/Archives/edgar/data/789019/000119312517247395/d410488dex991.htm). Net debt includes borrowings and finance leases less cash and short-term investments. Through June 2017 use minimum capital lease payments less interest.
+- [NOW](../backend/app/valuation_model/servicenow_filings.csv) has 44 filings from December 2015 through September 2026. The first predates available quotes. Multiply pre-split shares by five for the December 2025 split. For Q1–Q3 2018 sum four originally issued quarters to avoid mixing the old annual basis with recast prior periods. Deduct cash and marketable investments from short- and long-term debt. Both issuers exclude operating leases.

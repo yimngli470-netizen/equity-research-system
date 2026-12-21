@@ -101,7 +101,7 @@ def cash_inputs(fins, sources, at):
                       "before proceeds and incentives.")
 
 
-def allocate(rows, terms, budget):
+def allocate(rows, terms, budget, *, name=None):
     """Keep unguided quarters at their seasonal allocations. No forced catch-up next FY."""
     path = cash_path(rows, terms)
     for key in METRICS:
@@ -115,6 +115,9 @@ def allocate(rows, terms, budget):
             scale = terms[key][start//4]*sum(sales)/sum(x*y for x,y in zip(sales, values))
             for q, weight in zip(group, values):
                 q[key] = scale*weight
+        if "now_base" in budget and name == "base":
+            from .software_cash import bridge
+            bridge(path, key, budget)
         guide = budget["guidance"].get(key)
         if guide:
             covered = path[:guide["quarters"]]

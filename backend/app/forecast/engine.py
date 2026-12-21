@@ -40,7 +40,7 @@ async def _fingerprint(db: AsyncSession, ticker: str) -> dict:
         "statement_values": await fp.statement_values(db, ticker),
         "transcript": await fp.transcript_marker(db, ticker),
         "estimates": await fp.estimates_marker(db, ticker),
-        "prompt": hashlib.sha256(assumptions_mod.SYSTEM_PROMPT.encode()).hexdigest()[:12],
+        "prompt": hashlib.sha256(assumptions_mod.system_prompt(ticker).encode()).hexdigest()[:12],
         "compiler": COMPILER_VERSION,
         "quarter_policy": BRIDGE_VERSION,
     }
@@ -144,9 +144,18 @@ async def ensure_forecast(db: AsyncSession, ticker: str, mode: str = "smart") ->
         raw = await assumptions_mod.generate_assumptions(db, ticker, drivers)
     scenarios_raw = raw.get("scenarios") or {}
     from app.valuation_model.routes import route_for, validate_inputs
-    validate_inputs(route_for(ticker), scenarios_raw)
+    from app.valuation_model.market import pricing_route
+    route = pricing_route(ticker, route_for(ticker))
+    validate_inputs(route, scenarios_raw)
     for name in ("base", "bull", "bear"):
         scenario = scenarios_raw.get(name) or {}
+        if (route or {}).get("explicit_cash"):
+            margins = scenario.get("gross_margin_path")
+            if (not isinstance(margins, list) or len(margins) != HORIZON
+                    or not all(type(x) in (float, int) and 0 < x <= 1 for x in margins)):
+                raise ValueError(f"{name} requires {HORIZON} explicit gross margins.")
+            if "operating_cash_margin" not in (scenario.get("valuation_inputs") or {}):
+                raise ValueError(f"{name} requires three years of operating cash and cash capex margins.")
         if not all(isinstance(scenario.get(k), list) and len(scenario[k]) == HORIZON
                    for k in ("revenue_yoy_path", "operating_margin_path")):
             raise ValueError(f"{name} requires {HORIZON} explicit revenue and operating-margin assumptions")

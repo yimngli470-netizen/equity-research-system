@@ -115,7 +115,8 @@ def check_review(report, packet):
     if set(packet["cases"]) != set(CASES):
         return "A complete set of scenario targets is unavailable."
     from .alphabet_cash import reviewed_liquidity
-    if packet.get("reserve_tests") and not reviewed_liquidity(packet):
+    from .software_cash import reviewed_liquidity as software_liquidity
+    if packet.get("reserve_tests") and not (reviewed_liquidity(packet) or software_liquidity(packet)):
         return "A stress case requires available cash. Verify liquidity and commitments before publishing."
     targets = [number(case.get("target")) if isinstance(case, dict) else None
                for case in (packet["cases"][k] for k in CASES)]

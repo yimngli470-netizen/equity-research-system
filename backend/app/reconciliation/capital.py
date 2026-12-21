@@ -25,7 +25,7 @@ def earnings_check(audit, method):
         audit.add("block", "pe_basis", f"Cannot verify standalone P/E ({exc}).")
 
 
-def reconciled_rows(audit, case, at):
+def reconciled_rows(audit, case, at, *, name=None):
     budget, terms = case.get("cash_budget"), case["valuation_inputs"]
     rows = case["funded_quarters"]
     if not budget:
@@ -41,7 +41,14 @@ def reconciled_rows(audit, case, at):
         audit.compare("cash_bridge", key+" YTD", guide["ytd"], actual, .01)
         annual = actual + sum(q[key]*q["revenue"] for q in rows[:n])
         audit.compare("cash_bridge", key+" annual", annual, max(actual,(guide["low"]+guide["high"])/2), .01)
-    return allocate(rows, terms, budget)
+    if name == "base" and "now_base" in budget:
+        for key, pct in (("operating_cash_margin", .37), ("capex_margin", .03)):
+            ytd = budget["history"][:3]
+            audit.compare("cash_bridge", key+" annual", sum(q[key] for q in ytd)+rows[0]["revenue"]*rows[0][key],
+                          pct*(sum(q["revenue"] for q in ytd)+rows[0]["revenue"]), .01)
+            audit.compare("cash_bridge", key+" budget", sum(q["revenue"]*q[key] for q in rows[:4]),
+                          terms[key][0]*sum(q["revenue"] for q in rows[:4]), .01)
+    return allocate(rows, terms, budget, name=name)
 
 
 def financing_check(audit, case, at):

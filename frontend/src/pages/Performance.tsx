@@ -122,9 +122,9 @@ function Explanation({r}:{r:Call}) {
       </div>
       {!!r.method_estimates?.length && <>
         <strong>12-month comparison · {r.target_day}</strong>
-        <div className="perf-review">{r.method_estimates.map(e=><div key={e.method}>
+        <div className="perf-review">{r.method_estimates.map((e,i)=><div key={e.method}>
           <h4>{e.method} · {price(e.price)}</h4>
-          <small>{e.method==='Operating P/E'?'House target':e.method==='DCF'?'Cash sensitivity':'Market cross-check'}</small>
+          <small>{i===0?'House target':e.method==='DCF'?'Cash sensitivity':'Market cross-check'}</small>
           <p>{e.hit==null?(r.target_issue?'Check data':'Awaiting outcome'):
             grade(e.hit)+' · '+pct(e.error)+' error'}</p>
         </div>)}</div>
@@ -150,8 +150,8 @@ function MethodScores({scores}:{scores:MethodScore[]}) {
   if (!total) return null;
   return <details className="perf-guide">
     <summary>12-month valuation methods · {graded} of {total} estimates graded</summary>
-    {scores.some(s=>s.weighted) && <p><b>NVDA · Three methods</b> uses the same scenario weights for all three estimates from each run.
-      Only operating P/E sets the House target. Expand a date in Decision history to compare the original estimates.</p>}
+    {scores.some(s=>s.weighted) && <p><b>Three methods</b> use the same scenario weights for each run.
+      Only the primary method sets the House target. Expand a date in Decision history to compare the original estimates.</p>}
     <p>Paired and single rows use base cases. A paired run compares both methods on the same stock and date.
       We count a hit within 10% of the actual close. Average absolute error uses that close as the denominator.
       Deferred entries stay separate. Repeated forecasts can overlap.</p>
@@ -159,7 +159,7 @@ function MethodScores({scores}:{scores:MethodScore[]}) {
     <div className="perf-table" role="region" aria-label="Valuation method accuracy" tabIndex={0}>
       <table><thead><tr>{['Profile','Method','Comparison','Entry','Estimates','Stocks','Graded','Hits','Avg. error','Model'].map(h=><th key={h}>{h}</th>)}</tr></thead>
         <tbody>{scores.map(s=><tr key={[s.profile,s.policy,s.vintage,s.method,s.paired,s.issued].join('|')}>
-          <td>{s.weighted?'NVDA':clean(s.profile)+' · v'+s.policy}</td><td>{s.method}</td><td>{s.weighted?'Three methods':s.paired?'Paired':'Single'}</td>
+          <td>{s.weighted?s.vintage.split('-')[0].toUpperCase():clean(s.profile)+' · v'+s.policy}</td><td>{s.method}</td><td>{s.weighted?'Three methods':s.paired?'Paired':'Single'}</td>
           <td>{s.issued?'Issued':'Deferred'}</td><td>{s.total}</td><td>{s.tickers}</td><td>{s.graded}</td>
           <td>{s.graded?ratio(s.hits,s.graded):'—'}</td><td>{pct(s.mae)}</td><td>{s.vintage}</td>
         </tr>)}</tbody>

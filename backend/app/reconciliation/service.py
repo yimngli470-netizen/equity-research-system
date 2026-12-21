@@ -95,6 +95,8 @@ async def before_target(db, ticker, forecast_id, values, judge, at):
     if values["scenarios"] and (method.get("market_model") or (method.get("assignment") or {}).get("price_model")):
         if ticker == "NVDA":
             from .nvidia_market import inputs
+        elif ticker in ("MSFT", "NOW"):
+            from .software_market import inputs
         elif ticker == "GOOGL":
             from .alphabet_market import inputs
         else:

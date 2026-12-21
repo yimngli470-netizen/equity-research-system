@@ -236,6 +236,22 @@ export interface ReverseDcfTest {
   rate:number; stable_growth:number; required_growth:number|null; terminal_share:number; present_value:number;
 }
 
+type SoftwareCases<T> = Record<'bear' | 'base' | 'bull', T & {
+  primary: number; check: number; shares: number;
+  first_gross_profit: number; gross_profit: number; gross_multiple: number;
+}>;
+
+export type SoftwareMarket = {
+  spot: number; quote_date: string; opening_debt: number; opening_shares: number;
+  primary_label: string; check_label: string;
+} & ({
+  version: 'msft-operating-1';
+  cases: SoftwareCases<{ first_eps: number; eps: number; pe: number }>;
+} | {
+  version: 'now-cash-1';
+  cases: SoftwareCases<{ first_ocf: number; ocf: number; cash_multiple: number }>;
+});
+
 export interface PriceTargetInfo {
   market_outlook?: MarketOutlookData;
   pricing_test?: {
@@ -297,7 +313,7 @@ export interface PriceTargetInfo {
     street_as_of?: string;
     policy?: { maturity_year: number; rationale: string; source: string };
     reverse_dcf?: ReverseDcfTest;
-    market_model?: {
+    market_model?: SoftwareMarket | {
       spot: number; quote_date: string;
     } & ({
       version: 'amzn-segments-1'; operating_cash_margin: number;

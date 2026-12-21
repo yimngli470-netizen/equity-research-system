@@ -126,6 +126,12 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
           This tests one assumption. No probability is assigned.</p>
       </>}
       {pricing?.peer && <p><b>Peer check.</b> {pricing.peer.largest} supplies {(100*pricing.peer.yield_share).toFixed(0)}% of the weighted earnings yield across {pricing.peer.count} peers. The comparison also uses house earnings forecasts.</p>}
+      {(market?.version === 'msft-operating-1' || market?.version === 'now-cash-1') && <>
+        <p>{market.primary_label} gives a base case of <b>{usd.format(market.cases.base.primary)}</b>.
+          {' '}{market.check_label} gives {usd.format(market.cases.base.check)} from the same forecast.</p>
+        <p>{ready ? 'Only the first method sets the weighted price.' : 'These scenarios have no published target.'}
+          {' '}New entry also requires discounted cash flows after capital spending to support the {usd.format(market.spot)} close.</p>
+      </>}
       {market?.version === 'nvda-operating-2' && <>
         <p>Holding the {market.pe.toFixed(2)}× operating P/E steady gives a base price of <b>{usd.format(market.cases.base.primary)}</b>.
           The EV/gross profit check gives {usd.format(market.cases.base.check)}. Both depend on the same operating forecast.</p>

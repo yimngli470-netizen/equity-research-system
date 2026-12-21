@@ -83,7 +83,8 @@ def test_buffer_is_spent_once_and_shortfalls_still_block():
 
 def test_pricing_and_review_guards():
     original = dict(profile="reinvestment", primary="DCF")
-    assert pricing_route("MSFT", original) == original
+    assert pricing_route("AAPL", original) == original
+    assert pricing_route("MSFT", original)["primary"] == "Forward operating P/E"
     assert pricing_route("AMZN", original)["primary"] == "Segment sales"
     assignment = pricing_route("GOOGL", original)
     assert assignment["primary"] == house.PRIMARY and original["primary"] == "DCF"

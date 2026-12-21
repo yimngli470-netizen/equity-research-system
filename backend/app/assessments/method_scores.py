@@ -1,10 +1,15 @@
 """Grade dated valuation legs without adding opinions to the analyst scorecard."""
 from collections import defaultdict
 
-NVIDIA_MODEL = "nvda-operating-2"
+# The sealed price model identifies both the issuer and the two market legs.
+_WEIGHTED_MODELS = {
+    "nvda-operating-2": ("NVDA", "Operating P/E", "EV / gross profit"),
+    "msft-operating-1": ("MSFT", "Operating P/E", "EV / gross profit"),
+    "now-cash-1": ("NOW", "EV / gross profit", "P / operating cash flow"),
+}
 
 
-def _nvidia_estimates(body, row, due):
+def _weighted_estimates(body, row, due, primary, check):
     """Rebuild the three 12-month estimates only from the same published run."""
     from .performance import positive
 
@@ -16,7 +21,7 @@ def _nvidia_estimates(body, row, due):
             or any(type(weights.get(k)) not in (int, float) or not 0 <= weights[k] <= 1 for k in names)
             or abs(sum(weights[k] for k in names) - 1) > 1e-6):
         return {}
-    fields = {"Operating P/E": "multiple", "EV / gross profit": "check_price", "DCF": "dcf"}
+    fields = {primary: "multiple", check: "check_price", "DCF": "dcf"}
     for k in names:
         case = cases.get(k) or {}
         if (not isinstance(case, dict) or case.get("w_dcf") != 0 or case.get("blended") != case.get("multiple")
@@ -24,9 +29,9 @@ def _nvidia_estimates(body, row, due):
             return {}
     values = {label: sum(weights[k] * cases[k][field] for k in names)
               for label, field in fields.items()}
-    if abs(values["Operating P/E"] - row["target"]) > .00501:
+    if abs(values[primary] - row["target"]) > .00501:
         return {}
-    values["Operating P/E"] = row["target"]
+    values[primary] = row["target"]
     return {name: round(value, 2) for name, value in values.items()}
 
 
@@ -51,9 +56,12 @@ def score_methods(rows, groups, bars, sessions):
         if b.get("status") not in {"ready", "review_required"}:
             continue
         model = (b.get("assignment") or {}).get("price_model")
-        weighted = row["ticker"] == "NVDA" and model == NVIDIA_MODEL
+        weighted = isinstance(model, str) and model in _WEIGHTED_MODELS
         if weighted:
-            legs = _nvidia_estimates(b, row, due)
+            ticker, primary, check = _WEIGHTED_MODELS[model]
+            if row["ticker"] != ticker:
+                continue
+            legs = _weighted_estimates(b, row, due, primary, check)
             if not legs:
                 continue
             vintage = model
@@ -63,7 +71,7 @@ def score_methods(rows, groups, bars, sessions):
                 vintage = "nvda-forward-operating-v1"
             legs = {"DCF":case.get("dcf"),"P/S" if case.get("multiple_ps") else "P/E":case.get("multiple")}
         pair = all(positive(x) for x in legs.values())
-        for name, value in legs.items():
+        for index, (name, value) in enumerate(legs.items()):
             if not positive(value):
                 continue
             result = grade(dict(row, target=value, target_day=due), bars[row["ticker"]],bars["SPY"],sessions,12)
@@ -72,13 +80,15 @@ def score_methods(rows, groups, bars, sessions):
                     method=name, price=value, error=result.get("target_error"), hit=result.get("target_hit")))
             if name == "P/E" and b.get("peer_aggregation") == "earnings_yield_v1":
                 name = "P/E · peer basket"
-            key = (profile,policy,vintage,name,pair,b.get("status")=="ready" and not row.get("deferred"))
+            # Keep older rows alphabetical and show weighted runs in decision order.
+            issued = b.get("status") == "ready" and not row.get("deferred")
+            key = (profile, policy, vintage, index if weighted else -1, name, pair, issued)
             books[key].append((result,row["ticker"],due))
     out = []
-    for (profile,policy,vintage,name,pair,issued),values in sorted(books.items()):
+    for (profile, policy, vintage, index, name, pair, issued), values in sorted(books.items()):
         scored = [result for result,_,_ in values if result.get("target_hit") is not None]
         out.append(dict(profile=profile,policy=policy,vintage=vintage,method=name,paired=pair,
-                        weighted=vintage == NVIDIA_MODEL,
+                        weighted=index >= 0,
                         issued=issued,total=len(values), due_first=min(day for _,_,day in values),
                         graded=len(scored),tickers=len({t for _,t,_ in values}),
                         hits=sum(x["target_hit"] for x in scored),

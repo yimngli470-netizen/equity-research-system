@@ -96,8 +96,10 @@ def valuation_notice(method, judge=None, *, current_route=None):
         return notice("Financial checks failed", blocks[0],
                       "The system must reconcile the inputs before it can publish a price.")
     from .alphabet_cash import reviewed_liquidity
+    from .software_cash import reviewed_liquidity as software_liquidity
     if (status == "review_required" and method.get("reserve_tests") and not blocks
-            and not reviewed_liquidity(method.get("scenario_packet") or {})):
+            and not reviewed_liquidity(method.get("scenario_packet") or {})
+            and not software_liquidity(method.get("scenario_packet") or {})):
         return notice("Liquidity check needed", "One scenario depends on drawing cash during heavy reinvestment.",
                       "Check available cash and commitments before relying on a price.")
     if status == "review_required" and issue.startswith("Judge challenged the scenario range."):
