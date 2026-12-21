@@ -126,6 +126,12 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
           This tests one assumption. No probability is assigned.</p>
       </>}
       {pricing?.peer && <p><b>Peer check.</b> {pricing.peer.largest} supplies {(100*pricing.peer.yield_share).toFixed(0)}% of the weighted earnings yield across {pricing.peer.count} peers. The comparison also uses house earnings forecasts.</p>}
+      {market?.version === 'nvda-operating-2' && <>
+        <p>Holding the {market.pe.toFixed(2)}× operating P/E steady gives a base price of <b>{usd.format(market.cases.base.primary)}</b>.
+          The EV/gross profit check gives {usd.format(market.cases.base.check)}. Both depend on the same operating forecast.</p>
+        <p>{ready ? 'Only operating P/E sets the weighted market price.' : 'These scenarios have no published target.'}
+          {' '}New entry also requires discounted cash flows to support paying {usd.format(market.spot)} today.</p>
+      </>}
       {market?.version === 'googl-operating-1' && <>
         <p>The base case is <b>{usd.format(market.cases.base.primary)}</b> at {market.cash.median.toFixed(1)}× operating cash flow.
           EV/EBITDA gives {usd.format(market.cases.base.check)}. {ready ? 'Only the operating cash prices receive weights.' : 'These scenarios have no published target.'}</p>

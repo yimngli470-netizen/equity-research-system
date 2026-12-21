@@ -92,15 +92,17 @@ async def before_target(db, ticker, forecast_id, values, judge, at):
                     or (method.get("reserve_tests") or {}).get(name) != reserve):
                 audit.add("block", "reserve_source", "The draw is missing a matching filed cash balance.")
             audit.compare("reserve_cash", name + " cash", reserve.get("cash"), source.get("cash_and_equivalents"), .01)
-    if ticker == "NVDA" and values["scenarios"] and (method.get("assignment") or {}).get("profile") == "structural":
-        from .nvidia import check
-        check(audit, rows, values, at)
     if values["scenarios"] and (method.get("market_model") or (method.get("assignment") or {}).get("price_model")):
-        if ticker == "GOOGL":
+        if ticker == "NVDA":
+            from .nvidia_market import inputs
+        elif ticker == "GOOGL":
             from .alphabet_market import inputs
         else:
             from .amazon import inputs
         await inputs(audit, db, ticker, forecast_id, values, at)
+    elif ticker == "NVDA" and values["scenarios"] and (method.get("assignment") or {}).get("profile") == "structural":
+        from .nvidia import check
+        check(audit, rows, values, at)
     cash_flows(audit, values["scenarios"], at, iso(method["target_date"]))
     pricing(audit, dict(values, scenarios=scenario_summary(values["scenarios"]), as_of=str(at)), judge or {})
     method["reconciliation"] = audit.snapshot()

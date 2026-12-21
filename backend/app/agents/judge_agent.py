@@ -29,17 +29,22 @@ class JudgeAgent(BaseAgent):
         self._prepared_packet = None
         self._review_input = packet
         context = await build_judge_context(db, ticker)
-        if ticker == "NVDA" and packet.get("operating_check"):
+        if ticker == "NVDA" and packet.get("market_model"):
             from datetime import date
             from app.valuation_model.nvidia import guidance
             context += """
-Review all three funded DCF targets, cash conversion, maturity assumptions and implied GAAP
-P/Es. Only the DCF prices receive probabilities. The operating_check holds today's forward
-operating multiple on base earnings constant across all scenarios. It isolates the impact
-of realized operating growth, shares the forecast with DCF, and cannot validate intrinsic
-value or prove a discount. No peer premium applies. Review stock compensation, the absence
-of repeated equity gains and the risks to margins and collections. Challenge unsupported
-inputs. State the required top-level leaning even if entry is deferred.
+For NVIDIA review each 12-month forward operating P/E market target. Echo each exact
+cases.target and cases.implied_forward_pe (GAAP) in scenario_review. The applied operating
+multiple uses a different denominator. Only the operating P/E prices set the market target.
+Explain compression, persistence or recovery based on demand, pricing, margins and growth
+duration, including what happens if the multiple stays constant. Compare the forward EV/gross
+profit check. Both use the same forecast and spot price. Never count them as independent
+confirmation. Stress quartiles are judgmental assumptions, not scenario probabilities.
+Separately assess ownership and entry with the equity DCF, reverse DCF, funded shares,
+cash conversion, commitments and customer financing. Challenge implausible outcomes.
+Describe both rolling operating EPS windows as House estimates. Attribute only explicitly
+guided metrics and periods to management. Sales or gross margin guidance does not establish EPS.
+State top-level leaning. Keep answers concise and JSON valid. Avoid embedded double quotes.
 """
             context += guidance((packet.get("cases", {}).get("base", {}).get("dcf_conversion_window") or {}).get("end"),
                                 date.today())

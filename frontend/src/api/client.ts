@@ -298,18 +298,27 @@ export interface PriceTargetInfo {
     policy?: { maturity_year: number; rationale: string; source: string };
     reverse_dcf?: ReverseDcfTest;
     market_model?: {
-      spot: number; quote_date: string; operating_cash_margin: number;
+      spot: number; quote_date: string;
     } & ({
-      version: 'amzn-segments-1';
+      version: 'amzn-segments-1'; operating_cash_margin: number;
       sales: {factors: {bear: number; bull: number}};
       cases: Record<string, {primary: number; check: number; required_margins: Record<string, number>}>;
     } | {
-      version: 'googl-operating-1'; capital_conflict: boolean;
+      version: 'googl-operating-1'; capital_conflict: boolean; operating_cash_margin: number;
       filed_sales: number; filed_fcf: number;
       cash: {median: number; factors: {bear: number; bull: number}};
       earnings: {median: number};
       cases: Record<string, {primary: number; check: number; operating_cash: number; capex: number;
         shares: number; ebitda: number; net_debt: number; fy2027_capex: number}>;
+    } | {
+      version: 'nvda-operating-2';
+      pe: number; first_eps: number; gross_multiple: number;
+      trailing_gross_multiple: number; median_gross_multiple: number;
+      cases: Record<'bear' | 'base' | 'bull', {
+        primary: number; check: number; pe: number; eps: number;
+        gross_multiple: number; gross_profit: number; shares: number; net_debt: number;
+        unchanged_pe_price: number;
+      }>;
     });
     cash_stress?: {
       retrospective?:boolean;

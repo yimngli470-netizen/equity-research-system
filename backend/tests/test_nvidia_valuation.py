@@ -45,7 +45,8 @@ def test_no_evidence_leakage_or_persistent_one_quarter_guide():
     for ticker in ["AMD", "AVGO"]:
         assert pricing_route(ticker, ROUTE) == ROUTE
         assert "NVIDIA" not in forecast_directions(ticker, ROUTE, START, date(2026, 12, 20))
-    assert pricing_route("NVDA", ROUTE)["check"] == nvidia.CHECK
+    from app.valuation_model import nvidia_market
+    assert pricing_route("NVDA", ROUTE)["check"] == nvidia_market.CHECK
     assert "75%" in forecast_directions("NVDA", ROUTE, START, date(2026, 12, 20))
     assert not nvidia.guidance(START, date(2026, 12, 8))
     assert not nvidia.guidance(DUE, date(2026, 12, 20))
@@ -64,7 +65,8 @@ def test_excludes_equity_gains_and_checks_funded_values():
     with pytest.raises(ValueError):
         nvidia.conversion(rows[:-1], at)
     cases = scenarios()
-    m = dict(assignment=pricing_route("NVDA", ROUTE), selected=ROUTE["primary"], cash_conversion=meta)
+    m = dict(assignment=dict(ROUTE, check=nvidia.CHECK, check_policy=nvidia.VERSION),
+             selected=ROUTE["primary"], cash_conversion=meta)
     nvidia.apply_check(m, cases, 100, START, DUE)
     m["scenario_packet"] = dict(operating_check=m["operating_check"])
     audit = Audit()

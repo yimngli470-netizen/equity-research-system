@@ -23,6 +23,7 @@ type Score = {
 type Quarter = {day:string; filed:string; revenue?:number; eps?:number; operating?: number};
 type Call = {
   house_view?:HouseView;
+  method_estimates?:{method:string; price:number; error:number|null; hit:boolean|null}[];
   differences?:string[];
   outlook_12m?:{date:string; target_usd:number|null; stance:string; driver:string};
   key: string; ticker: string; day: string; issued: string; status: string; rating?: string; author: Desk;
@@ -40,7 +41,7 @@ type Investigation = {
   title:string; lead:string; detail?:string[]; driver?:string; test?:string; hurdle?:ReverseDcfTest;
   analysts?:{author:Desk; driver?:string; test?:string; target?:number; quote?:number; annual?:number}[];
 };
-type MethodScore = {profile:string; policy:number; vintage:string; method:string; paired:boolean; issued:boolean;
+type MethodScore = {profile:string; policy:number; vintage:string; method:string; paired:boolean; issued:boolean; weighted?:boolean;
   total:number; due_first:string; graded:number; tickers:number; hits:number; mae:number|null};
 type PerformanceData = {investigations?:Record<string,Investigation[]>; method_scores?:MethodScore[]; months:number; rows:Call[]; summary:Record<Desk,Score>; as_of:string; portfolio:string[]};
 type Account = {
@@ -119,6 +120,15 @@ function Explanation({r}:{r:Call}) {
           {!r.original_quarter && <p>No matched starting financial snapshot.</p>}
         </div>
       </div>
+      {!!r.method_estimates?.length && <>
+        <strong>12-month comparison · {r.target_day}</strong>
+        <div className="perf-review">{r.method_estimates.map(e=><div key={e.method}>
+          <h4>{e.method} · {price(e.price)}</h4>
+          <small>{e.method==='Operating P/E'?'House target':e.method==='DCF'?'Cash sensitivity':'Market cross-check'}</small>
+          <p>{e.hit==null?(r.target_issue?'Check data':'Awaiting outcome'):
+            grade(e.hit)+' · '+pct(e.error)+' error'}</p>
+        </div>)}</div>
+      </>}
       {r.correct===false && r.expected && <p><b>Why it missed</b> · {r.deferred ? 'The recorded fallback Hold was scored against the SPY band.' : 'The rating called for '+r.expected+'.'} {r.ticker} {r.outcome} over this window ({pp(r.excess)}).
         {r.target_day && r.mark && r.target_day>r.mark && ' Its target has a later deadline and gets a separate grade.'}
         {r.spaced ? ' This call counts in the non-overlapping sample.' : ' An earlier call already covers part of this period.'}</p>}
@@ -140,14 +150,16 @@ function MethodScores({scores}:{scores:MethodScore[]}) {
   if (!total) return null;
   return <details className="perf-guide">
     <summary>12-month valuation methods · {graded} of {total} estimates graded</summary>
-    <p>Each estimate is one base-case calculation. A paired run has both methods on the same stock and date.
+    {scores.some(s=>s.weighted) && <p><b>NVDA · Three methods</b> uses the same scenario weights for all three estimates from each run.
+      Only operating P/E sets the House target. Expand a date in Decision history to compare the original estimates.</p>}
+    <p>Paired and single rows use base cases. A paired run compares both methods on the same stock and date.
       We count a hit within 10% of the actual close. Average absolute error uses that close as the denominator.
       Deferred entries stay separate. Repeated forecasts can overlap.</p>
     {!graded && <p>No method has a verified outcome here yet. First due {scores.map(s=>s.due_first).sort()[0]}.</p>}
-    <div className="perf-table" role="region" aria-label="Base case accuracy" tabIndex={0}>
+    <div className="perf-table" role="region" aria-label="Valuation method accuracy" tabIndex={0}>
       <table><thead><tr>{['Profile','Method','Comparison','Entry','Estimates','Stocks','Graded','Hits','Avg. error','Model'].map(h=><th key={h}>{h}</th>)}</tr></thead>
         <tbody>{scores.map(s=><tr key={[s.profile,s.policy,s.vintage,s.method,s.paired,s.issued].join('|')}>
-          <td>{clean(s.profile)} · v{s.policy}</td><td>{s.method}</td><td>{s.paired?'Paired':'Single'}</td>
+          <td>{s.weighted?'NVDA':clean(s.profile)+' · v'+s.policy}</td><td>{s.method}</td><td>{s.weighted?'Three methods':s.paired?'Paired':'Single'}</td>
           <td>{s.issued?'Issued':'Deferred'}</td><td>{s.total}</td><td>{s.tickers}</td><td>{s.graded}</td>
           <td>{s.graded?ratio(s.hits,s.graded):'—'}</td><td>{pct(s.mae)}</td><td>{s.vintage}</td>
         </tr>)}</tbody>

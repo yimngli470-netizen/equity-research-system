@@ -14,6 +14,7 @@ interface Props {
 
 export default function DecisionPanel({ decision }: Props) {
   const view = decision.house_view;
+  const market = decision.price_target?.method?.market_model;
   return (
     <Card padding={24} className="decision-panel" style={{ marginBottom: 18 }}>
       <div
@@ -63,6 +64,10 @@ export default function DecisionPanel({ decision }: Props) {
           ? 'The recorded Buy has no matching, verified valuation supporting entry today. The original call remains in Track Record.'
           : view?.review === 'adjusted_eps'
           ? 'The judge used an adjusted EPS comparison that could not be verified against comparable issuer figures. The system will recheck issuer figures on the next full run. No manual update is required.'
+          : !view?.review && market?.version === 'nvda-operating-2' && decision.price_target?.method?.status === 'ready'
+          ? <>The House projects operating EPS of ${market.first_eps.toFixed(2)} in year one and ${market.cases.base.eps.toFixed(2)} in year two
+              {' '}({((market.cases.base.eps / market.first_eps - 1) * 100).toFixed(1)}% growth). At an unchanged {market.pe.toFixed(2)}× P/E,
+              the base case is <strong>${market.cases.base.primary.toFixed(2)}</strong>.</>
           : decision.reasoning.startsWith('Investment view') ? decision.reasoning : 'This saved decision used the earlier scoring and risk rules.'}
       </p>
       {decision.price_target && <PriceTargetBlock pt={decision.price_target} signal={decision.final_signal} />}
@@ -78,12 +83,14 @@ function ScenarioLegsTable({
   probabilities,
   basis,
   alphabet,
+  nvidia,
   operatingCheck,
 }: {
   scenarios: NonNullable<NonNullable<Decision['price_target']>['scenarios']>;
   probabilities: Record<string, number | string>;
   basis: PtBasis;
   alphabet?: boolean;
+  nvidia?: boolean;
   operatingCheck?: boolean;
 }) {
   const cols = SCENARIO_ORDER.filter((s) => scenarios[s]);
@@ -92,11 +99,11 @@ function ScenarioLegsTable({
   const dcfOf = (s: string) => (op ? scenarios[s]?.dcf_operating : scenarios[s]?.dcf);
   const segment = !op && cols.every(s => scenarios[s].check_price != null);
   const multOf = (s: string) => (op ? scenarios[s]?.multiple_operating : segment ? scenarios[s]?.check_price : scenarios[s]?.multiple);
-  const comparison = operatingCheck ? 'Operating P/E check' : alphabet ? 'EV/EBITDA check' : segment ? 'Forward EV/EBITDA check' : 'Multiple value';
+  const comparison = nvidia ? 'EV/gross profit check' : operatingCheck ? 'Operating P/E check' : alphabet ? 'EV/EBITDA check' : segment ? 'Forward EV/EBITDA check' : 'Multiple value';
   const cashLabel = segment ? 'DCF sensitivity' : 'DCF at target date';
   const blendOf = (s: string) => (op ? scenarios[s]?.blended_operating : scenarios[s]?.blended);
   const hasMultiple = !op && cols.some((s) => multOf(s) != null);
-  const fmt = (v: number | null | undefined) => (v != null ? `$${v.toFixed(0)}` : '—');
+  const fmt = (v: number | null | undefined) => (v != null ? `$${v.toFixed(nvidia ? 2 : 0)}` : '—');
   const cell: React.CSSProperties = {
     padding: '2px 10px 2px 0',
     fontFamily: 'var(--font-mono)',
@@ -136,13 +143,17 @@ function ScenarioLegsTable({
         </tr>
         </>}
         <tr>
-          <th scope="row" style={{ ...label, fontWeight: 400, color: 'var(--color-ink-2)' }}>{alphabet ? 'Operating cash target' : segment ? 'Segment sales target' : 'Scenario target'}</th>
+          <th scope="row" style={{ ...label, fontWeight: 400, color: 'var(--color-ink-2)' }}>{nvidia ? 'Operating P/E target' : alphabet ? 'Operating cash target' : segment ? 'Segment sales target' : 'Scenario target'}</th>
           {cols.map((s) => (
             <td key={s} style={{ ...cell, fontWeight: 600, color: 'var(--color-ink)' }}>
               {fmt(blendOf(s))}
             </td>
           ))}
         </tr>
+        {nvidia && <tr>
+          <th scope="row" style={label}>Applied operating P/E</th>
+          {cols.map(s => <td key={s} style={cell}>{scenarios[s].multiple_pe?.toFixed(2) ?? '—'}{scenarios[s].multiple_pe != null && '×'}</td>)}
+        </tr>}
         {!op && <tr>
         <th scope="row" style={label}>Implied forward GAAP P/E</th>
         {cols.map(s => <td key={s} style={cell}>{scenarios[s].implied_forward_pe?.toFixed(1) ?? '—'}{scenarios[s].implied_forward_pe != null && '×'}</td>)}
@@ -160,13 +171,14 @@ function ScenarioLegsTable({
               )}
             </div>
             <div className="scenario-comparison-target">
-              <span>Scenario target</span>
+              <span>{nvidia ? 'Operating P/E target' : 'Scenario target'}</span>
               <strong>{fmt(blendOf(s))}</strong>
-              {!op && scenarios[s].implied_forward_pe != null && <small style={{display:'block'}}>Forward P/E {scenarios[s].implied_forward_pe.toFixed(1)}×</small>}
+              {!op && scenarios[s].implied_forward_pe != null && <small style={{display:'block'}}>{nvidia ? 'Implied GAAP P/E' : 'Forward P/E'} {scenarios[s].implied_forward_pe.toFixed(1)}×</small>}
             </div>
           </div>
           {hasMultiple && (
             <dl className="scenario-comparison-legs">
+              {nvidia && scenarios[s].multiple_pe != null && <div><dt>Applied operating P/E</dt><dd>{scenarios[s].multiple_pe.toFixed(2)}×</dd></div>}
               <div><dt>{cashLabel}</dt><dd>{fmt(dcfOf(s))}</dd></div>
               <div><dt>{comparison}</dt><dd>{fmt(multOf(s))}</dd></div>
             </dl>
@@ -211,6 +223,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
   const plan = pt.method?.cash_plan;
   const guide = plan?.guidance.capex_margin;
   const google = pt.method.market_model?.version === 'googl-operating-1' ? pt.method.market_model : undefined;
+  const nvda = pt.method.market_model?.version === 'nvda-operating-2' ? pt.method.market_model : undefined;
   const check = pt.method.operating_check;
   const base = google?.cases.base;
   const first = plan?.first_quarters.base;
@@ -221,7 +234,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
   }).format(value);
   const sensitivity = stress && pt.probabilities?.source !== 'financial reconciliation required' &&
     <details className="valuation-cases">
-      <summary>Cash and discount sensitivity · ${stress.low.toFixed(2)}–${stress.high.toFixed(2)}</summary>
+      <summary>{nvda ? 'Base DCF sensitivity' : 'Cash and discount sensitivity'} · ${stress.low.toFixed(2)}–${stress.high.toFixed(2)}</summary>
       {guide && <p><a href={guide.source} target="_blank" rel="noreferrer">FY{guide.year} capex guidance</a>
         {' '}≈ {dollars(guide.annual)} less {dollars(guide.ytd)} of filed gross purchases leaves {dollars(guide.remaining)} for the rest of the fiscal year.
         {' '}This treats guidance as gross spending before sale proceeds and incentives.</p>}
@@ -246,7 +259,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
     Primary base ${conflict.reference.toFixed(2)} · Full scenario range ${conflict.low.toFixed(2)}–${conflict.high.toFixed(2)}<br/>
     {conflict.message}
   </p>;
-  const hasOperating = pt.modes?.operating?.price_target != null;
+  const hasOperating = !nvda && pt.modes?.operating?.price_target != null;
   const [selectedBasis, setBasis] = useState<PtBasis>('gaap');
   const basis = hasOperating ? selectedBasis : 'gaap';
   if (pt.price_target == null || pt.method?.status !== 'ready') return (
@@ -264,7 +277,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
       {pt.method?.status === 'review_required' && pt.scenarios && Object.keys(pt.scenarios).length > 0 &&
         pt.probabilities?.source !== 'financial reconciliation required' &&
         <details className="valuation-cases"><summary>Inspect unpublished scenarios</summary>
-          <ScenarioLegsTable scenarios={pt.scenarios} alphabet={!!google} operatingCheck={!!check} probabilities={{}} basis="gaap" />
+          <ScenarioLegsTable scenarios={pt.scenarios} alphabet={!!google} nvidia={!!nvda} operatingCheck={!!check} probabilities={{}} basis="gaap" />
         </details>}
       <span style={{ color: 'var(--color-ink-3)' }}>Last calculation {pt.as_of} · forecast {pt.forecast_as_of || 'unavailable'}</span>
     </div>
@@ -353,7 +366,9 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
         </p>}
         {check && basis === 'gaap' && <p>Only cash flows set the target. At a steady {check.pe.toFixed(2)}× operating P/E,
           base earnings of ${check.second_eps.base.toFixed(2)} per share would imply <b>${(check.pe * check.second_eps.base).toFixed(2)}</b>.</p>}
-        {pt.scenarios && <ScenarioLegsTable scenarios={pt.scenarios} alphabet={!!google} operatingCheck={!!check} probabilities={pt.probabilities} basis={basis} />}
+        {nvda && <p>The target weights three operating P/E prices. The EV/gross profit check tests market pricing.
+          Cash flows must also support the current price for entry.</p>}
+        {pt.scenarios && <ScenarioLegsTable scenarios={pt.scenarios} alphabet={!!google} nvidia={!!nvda} operatingCheck={!!check} probabilities={pt.probabilities} basis={basis} />}
         {hasOperating && (
           <p style={{ fontSize: 'var(--text-micro-plus, 10.5px)', color: 'var(--color-ink-3)', margin: '6px 0 0', fontStyle: 'italic' }}>
             {basis === 'operating'
@@ -373,6 +388,19 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
         {(pt.method.warnings || []).map((warning) => <p key={warning} style={{ fontSize: 'var(--text-caption, 11px)', color: 'var(--color-ink-2)' }}>{warning}</p>)}
         <details className="valuation-assumptions" style={{ fontSize: 'var(--text-caption, 11px)', lineHeight: 1.6, color: 'var(--color-ink-2)', marginTop: 8 }}>
           <summary style={{ cursor: 'pointer' }}>Why this model and these assumptions</summary>
+          {nvda && <>
+            <p><b>Operating P/E.</b> The ${nvda.spot.toFixed(2)} close divided by ${nvda.first_eps.toFixed(2)} of expected operating EPS for months 1–12
+              gives {nvda.pe.toFixed(2)}×. At that multiple, ${nvda.cases.base.eps.toFixed(2)} in months 13–24 gives ${nvda.cases.base.primary.toFixed(2)}.
+              Operating EPS includes stock compensation, excludes investment gains and assumes 17% tax. The implied GAAP P/E uses reported-basis earnings instead.</p>
+            <p>The model scales bear and bull P/E by operating EPS growth after month 24 relative to the base, bounded by the middle half of historical annual P/E changes.
+              Holding the multiple flat would give ${nvda.cases.bear.unchanged_pe_price.toFixed(2)} in the bear case and ${nvda.cases.bull.unchanged_pe_price.toFixed(2)} in the bull case.</p>
+            <p><b>EV/gross profit.</b> The base applies today’s {nvda.gross_multiple.toFixed(2)}× forward multiple to {dollars(nvda.cases.base.gross_profit * 1e6)} of gross profit in months 13–24.
+              We {nvda.cases.base.net_debt < 0 ? 'add net cash of' : 'subtract net debt of'} {dollars(Math.abs(nvda.cases.base.net_debt) * 1e6)} and divide by {(nvda.cases.base.shares / 1000).toFixed(2)}B funded shares.</p>
+            <p>The trailing multiple is {nvda.trailing_gross_multiple.toFixed(2)}× versus a median of {nvda.median_gross_multiple.toFixed(2)}× over the previous eight filings.
+              The bear case tests a drop to {nvda.cases.bear.gross_multiple.toFixed(2)}× forward. The bull case allows {nvda.cases.bull.gross_multiple.toFixed(2)}× forward,
+              recovering up to half any relative trailing discount. The lower and upper quartiles of annual multiple changes limit these moves.</p>
+            <p>Both prices depend on the same operating forecast. DCF separately tests the value of the cash shareholders receive.</p>
+          </>}
           {check && <p>The check divides the ${check.price.toFixed(2)} close by ${check.first_eps.toFixed(2)} of operating earnings per share
             over the next year, then applies that multiple to the following year in each scenario.
             Operating earnings exclude investment gains, include stock compensation and assume {(100*check.normalized_tax).toFixed(0)}% tax.
@@ -386,7 +414,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
             The bear and bull cases use historical one-year changes relative to those medians
             ({((pt.method.market_model.sales.factors.bear-1)*100).toFixed(0)}% and +{((pt.method.market_model.sales.factors.bull-1)*100).toFixed(0)}%).
             Forward EV/EBITDA checks the price using projected operating income and estimated depreciation.</p>
-            : !google && <p>{pt.method.policy?.rationale}. {pt.method.policy?.source}.</p>}
+            : !google && !nvda && <p>{pt.method.policy?.rationale}. {pt.method.policy?.source}.</p>}
           {basis === 'gaap' && pt.method.cycle_sensitivity && <p>
             All three DCFs use the same normalized annual earnings (${(pt.method.cycle_sensitivity.normalized_income_today / 1e9).toFixed(1)}B today).
             {' '}If each case instead holds its last forecast year's earnings through maturity, the DCF targets are{' '}

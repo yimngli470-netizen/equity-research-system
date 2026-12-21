@@ -8,7 +8,8 @@ def pricing_route(ticker, assignment):
     from . import alphabet_market, amazon_house, nvidia
 
     if nvidia.applies(ticker, assignment):
-        return dict(assignment, check=nvidia.CHECK, check_policy=nvidia.VERSION)
+        from . import nvidia_market as nv
+        return dict(assignment, primary=nv.PRIMARY, check=nv.CHECK, price_model=nv.MODEL, check_policy=nv.MODEL)
 
     if ticker == "GOOGL" and (assignment or {}).get("profile") == "reinvestment":
         return dict(assignment, price_model=alphabet_market.MODEL, primary=alphabet_market.PRIMARY,

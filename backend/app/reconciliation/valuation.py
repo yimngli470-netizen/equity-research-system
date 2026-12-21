@@ -252,7 +252,10 @@ def pricing(audit, value, judge):
             if (method.get("market_model") or packet.get("market_model")
                     or (method.get("assignment") or {}).get("price_model")):
                 from app.valuation_model.alphabet_market import MODEL as ALPHABET
-                if (method.get("assignment") or {}).get("price_model") == ALPHABET:
+                from app.valuation_model.nvidia_market import MODEL as NVIDIA
+                if (method.get("assignment") or {}).get("price_model") == NVIDIA:
+                    from .nvidia_market import prices
+                elif (method.get("assignment") or {}).get("price_model") == ALPHABET:
                     from .alphabet_market import prices
                 else:
                     from .amazon import prices

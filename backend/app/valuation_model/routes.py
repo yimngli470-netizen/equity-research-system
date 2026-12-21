@@ -87,11 +87,15 @@ def forecast_directions(ticker, route, period, at):
     """The prompt, cache and target must all refer to the very same dated instructions."""
     from . import nvidia
     if nvidia.applies(ticker, route):
-        return (directions(dict(route, check=nvidia.CHECK))
+        from .market import pricing_route
+        return (directions(pricing_route(ticker, route))
                 + " Keep stock compensation in costs. Assume no speculative future investment gains. "
                   "Explain the bridge from operating profit to recurring net income. Cash conversion "
-                  "uses operating profit after a normalized 17% tax. The price check assumes no change "
-                  "in the company's own forward multiple. No peer premium."
+                  "uses operating profit after a normalized 17% tax. Provide a complete 12-quarter "
+                  "gross_margin_path for each scenario. Explain the drivers of margins, expenses and "
+                  "growth after year two. Python uses forward operating P/E for the one-year price, "
+                  "forward EV/gross profit as a check and multi-stage DCF for ownership and entry. "
+                  "The base holds both forward multiples steady. No peer premium."
                 + nvidia.guidance(period, at))
     if ticker != "GOOGL" or (route or {}).get("profile") != "reinvestment":
         return directions(route)

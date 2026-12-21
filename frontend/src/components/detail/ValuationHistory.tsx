@@ -285,7 +285,7 @@ function Comparison({data}: {data: Report}) {
     {nvidia && <p>{forward
       ? 'The replay annualizes the latest quarter over 52 weeks. Unchanged multiples use the starting price, so they only appear for future targets. Other multiples use earlier filing dates.'
       : 'Historical multiples use earlier filing dates. The operating P/E excludes investment gains and applies a 17% tax rate.'}
-      {' '}The historical DCF uses a fixed margin path. The live House models growth, dilution and cash separately in each case.</p>}
+      {' '}The replay uses a fixed DCF margin path. Track Record follows the live forward operating P/E target, EV/gross profit check and DCF as outcomes arrive.</p>}
     {google && <p>Both House multiples measure the business before capital spending. The replay carries forward sales growth and margins.
       {pair.includes('operatingPE') && ' Operating P/E uses operating income after an assumed 21% tax.'}
       {pair.includes('cloudMix') && ' Cloud sales get 1.25× the weight of other sales.'}</p>}
