@@ -258,7 +258,7 @@ export interface PriceTargetInfo {
   // Per-scenario legs: the DCF value vs the multiple value (the spread = the expectations gap).
   // Operating cash-conversion variants present when an operating DCF was computed.
   scenarios?: Record<string, {
-    dcf: number | null; dcf_today?: number | null; multiple: number | null; blended: number | null;
+    dcf: number | null; dcf_today?: number | null; check_price?: number; multiple: number | null; blended: number | null;
     implied_forward_pe?: number | null; eps_at_horizon?: number | null; multiple_pe?: number | null; w_dcf?: number;
     revenue_growth?: number; operating_margin?: number;
     dcf_operating?: number | null; multiple_operating?: number | null; blended_operating?: number | null;
@@ -290,6 +290,11 @@ export interface PriceTargetInfo {
     street_as_of?: string;
     policy?: { maturity_year: number; rationale: string; source: string };
     reverse_dcf?: ReverseDcfTest;
+    market_model?: {
+      spot: number; quote_date: string; operating_cash_margin: number;
+      sales: {factors: {bear: number; bull: number}};
+      cases: Record<string, {primary: number; check: number; required_margins: Record<string, number>}>;
+    };
     cash_stress?: {
       retrospective?:boolean;
       low:number; high:number; crosses_price:boolean; blocked:number;

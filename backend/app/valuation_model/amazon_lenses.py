@@ -1,4 +1,4 @@
-"""Separate AMZN research sensitivities. No write path back into forecasts or decisions."""
+"""Shared Amazon operating bridge. History controls only affect the read-only sensitivity."""
 from datetime import date
 from statistics import median
 
@@ -76,7 +76,8 @@ def _case(name, projections, dcf, digest, r, price, scale, forward):
 
 def amazon_cases(panel, forecast, target, price, day, window):
     """Input dates remain visible. Suppress this exercise on a broken forecast/filing link."""
-    if not (panel and forecast and target and target.as_of == forecast.as_of and positive(price)
+    if not (panel and forecast and target and forecast.as_of <= target.as_of
+            and (target.as_of == forecast.as_of or getattr(target, "forecast_as_of", None) == forecast.as_of) and positive(price)
             and day and abs((day - forecast.as_of).days) <= 35):
         return None
     r = panel[-1]

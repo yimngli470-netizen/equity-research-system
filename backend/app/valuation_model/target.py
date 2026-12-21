@@ -30,6 +30,7 @@ from app.valuation_model.routes import CYCLE, SCALE_PROFILES, directions, route_
 from app.valuation_model.scale import scale_inputs
 from app.valuation_model.history import historical_anchor
 from app.assessments.differences import disagreement
+from .amazon_house import MODEL as AMAZON_MODEL, apply_prices, load_market, pricing_route
 
 logger = logging.getLogger(__name__)
 HORIZON_MONTHS = 12
@@ -39,6 +40,7 @@ NORMALIZED_TAX_RATE = .21
 def scenario_summary(scenarios: dict | None) -> dict:
     return {name: {
         "dcf": (s.get("dcf") or {}).get("price_at_horizon"),
+        **({"check_price": s["check_price"]} if "check_price" in s else {}),
         "dcf_today": (s.get("dcf") or {}).get("fair_value_per_share"),
         "implied_forward_pe": round(s["blended"] / s["eps_at_horizon"], 2)
         if number(s.get("blended")) is not None and (number(s.get("eps_at_horizon")) or 0) > 0 else None,
@@ -239,7 +241,9 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                            .order_by(Valuation.date.desc()).limit(1))).scalar_one_or_none()
     fins = list((await db.execute(select(Financial).where(Financial.ticker == ticker, Financial.period_end_date <= at)
                                  .order_by(Financial.period_end_date.desc()).limit(24))).scalars())
-    assignment = route_for(ticker)
+    instructions = route_for(ticker)
+    assignment = pricing_route(ticker, instructions)
+    amazon = (assignment or {}).get("price_model") == AMAZON_MODEL
     # Unassigned commodity businesses use the same margin on both sides too.
     # No company-specific assumptions are inserted into the forecast.
     profile = assignment["profile"] if assignment else (
@@ -316,12 +320,14 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         debt = next((r.total_debt for r in fins if r.total_debt is not None), 0)
         cap = px.close * shares
         prior_method = (f.input_fingerprint or {}).get("house_method")
-        if prior_method and prior_method != directions(assignment):
+        if prior_method and prior_method != directions(instructions):
             raise ValueError("Company valuation instructions changed. Refresh the forecast and review first.")
         raw = (f.assumptions or {}).get("scenarios") or {}
         validate_inputs(assignment, raw)
         inputs = {n: (raw.get(n) or {}).get("valuation_inputs") or {} for n in ("base", "bear", "bull")} if assignment else {}
         reinvest = profile == "reinvestment" and all("operating_cash_margin" in x for x in inputs.values())
+        if amazon and (not reinvest or horizon_months != 12):
+            raise ValueError("Amazon needs a 12-month horizon and three funded reinvestment cases.")
         if profile == "reinvestment" and not reinvest:
             method["warnings"].append("Incomplete three-case reinvestment budget. Historical cash conversion fallback.")
         method["explicit_reinvestment"] = reinvest
@@ -361,7 +367,9 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             raise ValueError("Cyclical valuation requires positive normalized earning power.")
         own = profile in ("subscription", "franchise", "reinvestment")
         sales = profile == "subscription"
-        if own or profile in CYCLE:
+        if amazon:
+            pe, anchor = None, {}
+        elif own or profile in CYCLE:
             anchor = await historical_anchor(db, ticker, fins, at, supplement=supplement, sales=sales, cycle=cyclical,
                 margin=ne.midcycle_net_margin if cyclical else e.operating_margin)
             pe = anchor["multiple"]
@@ -394,6 +402,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 basis=budget["basis"], quarters_filed=len(budget["history"]),
                 seasonal=list(budget["weights"]), guidance=budget["guidance"], first_quarters={})
             financing = await financing_inputs(db, f, fins[0], at)
+            if amazon and not financing:
+                raise ValueError("Amazon pricing requires a verified financing bridge for this quarter.")
             if financing:
                 method["financing"] = dict(
                     policy=financing["policy"], observed=financing["terms"]["observed"],
@@ -409,7 +419,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         if anchor.get("aggregation"):
             method["peer_aggregation"] = anchor["aggregation"]
             method["multiple_basis"] += " using the weighted basket earnings yield"
-        if pe is None:
+        if pe is None and not amazon:
             method["warnings"].append(anchor.get("reason") or "Insufficient through-cycle multiple history. DCF only.")
         cycle_paths = profile in CYCLE and len(inputs) == 3 and all("sustainable_net_margin" in x for x in inputs.values())
         if profile in CYCLE and not cycle_paths:
@@ -558,8 +568,11 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         if funding_notes:
             method["warnings"].append("Cash-limited buybacks increase ending shares versus the requested path ("
                 + ", ".join(funding_notes) + "). EPS and both valuation legs include this additional dilution.")
+        if amazon:
+            market = await load_market(db, f, scenarios, px.close, px.date, at, fins[0].period_end_date)
+            apply_prices(method, scenarios, market)
         complete = all(s["multiple_value"] is not None for s in scenarios.values())
-        prefer_multiple = (cyclical and profile != "equipment") or profile == "earnings"
+        prefer_multiple = amazon or (cyclical and profile != "equipment") or profile == "earnings"
         use_multiple = prefer_multiple and complete
         if use_multiple:
             selected = (assignment or {}).get("primary", "Mid-cycle P/E")
@@ -591,7 +604,15 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         method["w_dcf"] = scenarios["base"]["w_dcf"]
         base_dcf = scenarios["base"]["dcf"]["price_at_horizon"]
         base_multiple = scenarios["base"]["multiple_value"]
-        if disagreement(base_dcf, base_multiple, px.close):
+        if amazon:
+            check = scenarios["base"]["check_price"]
+            if disagreement(check, base_multiple, px.close):
+                prices = [s[k] for s in scenarios.values() for k in ("multiple_value", "check_price")]
+                message = (f"Segment sales ${base_multiple:,.2f} vs forward EV/EBITDA ${check:,.2f}. "
+                           "Check AWS mix and incremental operating margins before entering.")
+                method["disagreement"] = dict(message=message, low=min(prices), high=max(prices),
+                                              reference=base_multiple, challenger=check)
+        elif disagreement(base_dcf, base_multiple, px.close):
             prices = [value for s in scenarios.values() for value in
                       (s["multiple_value"], s["dcf"]["price_at_horizon"]) if value is not None]
             driver = (assignment or {}).get("driver", "Check growth duration, capital spending and the multiple.")

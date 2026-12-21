@@ -86,7 +86,10 @@ function ScenarioLegsTable({
   if (cols.length === 0) return null;
   const op = basis === 'operating';
   const dcfOf = (s: string) => (op ? scenarios[s]?.dcf_operating : scenarios[s]?.dcf);
-  const multOf = (s: string) => (op ? scenarios[s]?.multiple_operating : scenarios[s]?.multiple);
+  const segment = !op && cols.every(s => scenarios[s].check_price != null);
+  const multOf = (s: string) => (op ? scenarios[s]?.multiple_operating : segment ? scenarios[s]?.check_price : scenarios[s]?.multiple);
+  const comparison = segment ? 'Forward EV/EBITDA check' : 'Multiple value';
+  const cashLabel = segment ? 'DCF sensitivity' : 'DCF at target date';
   const blendOf = (s: string) => (op ? scenarios[s]?.blended_operating : scenarios[s]?.blended);
   const hasMultiple = !op && cols.some((s) => multOf(s) != null);
   const fmt = (v: number | null | undefined) => (v != null ? `$${v.toFixed(0)}` : '—');
@@ -116,20 +119,20 @@ function ScenarioLegsTable({
       <tbody>
         {hasMultiple && <>
         <tr>
-          <th scope="row" style={{ ...label, fontWeight: 400 }}>DCF at target date</th>
+          <th scope="row" style={{ ...label, fontWeight: 400 }}>{cashLabel}</th>
           {cols.map((s) => (
             <td key={s} style={cell}>{fmt(dcfOf(s))}</td>
           ))}
         </tr>
         <tr>
-          <th scope="row" style={{ ...label, fontWeight: 400 }}>Multiple value</th>
+          <th scope="row" style={{ ...label, fontWeight: 400 }}>{comparison}</th>
           {cols.map((s) => (
             <td key={s} style={cell}>{fmt(multOf(s))}</td>
           ))}
         </tr>
         </>}
         <tr>
-          <th scope="row" style={{ ...label, fontWeight: 400, color: 'var(--color-ink-2)' }}>Scenario target</th>
+          <th scope="row" style={{ ...label, fontWeight: 400, color: 'var(--color-ink-2)' }}>{segment ? 'Segment sales target' : 'Scenario target'}</th>
           {cols.map((s) => (
             <td key={s} style={{ ...cell, fontWeight: 600, color: 'var(--color-ink)' }}>
               {fmt(blendOf(s))}
@@ -155,13 +158,13 @@ function ScenarioLegsTable({
             <div className="scenario-comparison-target">
               <span>Scenario target</span>
               <strong>{fmt(blendOf(s))}</strong>
-              {!op && scenarios[s].implied_forward_pe != null && <small>Forward P/E {scenarios[s].implied_forward_pe.toFixed(1)}×</small>}
+              {!op && scenarios[s].implied_forward_pe != null && <small style={{display:'block'}}>Forward P/E {scenarios[s].implied_forward_pe.toFixed(1)}×</small>}
             </div>
           </div>
           {hasMultiple && (
             <dl className="scenario-comparison-legs">
-              <div><dt>DCF at target date</dt><dd>{fmt(dcfOf(s))}</dd></div>
-              <div><dt>Multiple value</dt><dd>{fmt(multOf(s))}</dd></div>
+              <div><dt>{cashLabel}</dt><dd>{fmt(dcfOf(s))}</dd></div>
+              <div><dt>{comparison}</dt><dd>{fmt(multOf(s))}</dd></div>
             </dl>
           )}
         </section>
@@ -279,7 +282,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
             color: 'var(--color-ink-3)',
           }}
         >
-          {basis === 'operating' || pt.pricing_test ? 'DCF value' : conflict ? 'Reference only' : 'Target'} · {pt.method.target_date || `${pt.horizon_months}mo`}
+          {basis === 'operating' || pt.pricing_test ? 'DCF value' : conflict ? 'Reference only' : pt.method.market_model ? '12-month market target' : 'Target'} · {pt.method.target_date || `${pt.horizon_months}mo`}
         </span>
         <span
           style={{
@@ -294,7 +297,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
                 : 'var(--color-ink)',
           }}
         >
-          ${shownPt.toFixed(0)}
+          ${shownPt.toFixed(pt.method.market_model ? 2 : 0)}
         </span>
         <span style={{ fontSize: 'var(--text-caption, 11px)', color: 'var(--color-ink-3)' }}>
           {shownUpside != null && (
@@ -309,7 +312,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
           Reference ${pt.price_at?.toFixed(2) ?? '—'} · {pt.method.price_date}
         </span>
         <span style={{ fontSize: 'var(--text-caption, 11px)', color: 'var(--color-ink-3)' }}>
-          Present DCF ${(m?.fair_value ?? pt.fair_value)?.toFixed(0) ?? '—'} · {pt.as_of}
+          {pt.method.market_model ? 'Cash value today (DCF)' : 'Present DCF'} ${(m?.fair_value ?? pt.fair_value)?.toFixed(0) ?? '—'} · {pt.as_of}
         </span>
         {hasOperating && <BasisToggle basis={basis} onChange={setBasis} />}
       </div>
@@ -327,10 +330,15 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
           }}
         >
           P({probTxt}) · {pt.probabilities.source === 'judge' ? 'Judge weights' : 'Provisional weights'} · {basis === 'operating' ? 'DCF sensitivity' : pt.method?.selected ?? (pt.method?.w_dcf != null ? `Base method: ${(pt.method.w_dcf * 100).toFixed(0)}% DCF / ${(100 - pt.method.w_dcf * 100).toFixed(0)}% multiples` : '')}
-          {basis === 'gaap' && pt.method?.multiple_basis ? ` · ${pt.method.multiple_basis}` : ''}
+          {basis === 'gaap' && !pt.method.market_model && pt.method?.multiple_basis ? ` · ${pt.method.multiple_basis}` : ''}
           {typeof pt.wacc?.cost_of_equity === 'number' ? ` · Cost of equity ${(pt.wacc.cost_of_equity * 100).toFixed(1)}%` : ''}
           {typeof pt.wacc?.beta === 'number' ? ` (β ${(pt.wacc.beta as number).toFixed(2)})` : ''}
         </p>
+        {pt.method.market_model && <p>
+          At ${pt.method.market_model.spot.toFixed(2)}, a 12% annual return requires cash available to shareholders
+          to reach <b>{(100*pt.method.market_model.cases.base.required_margins['12']).toFixed(1)}% of sales</b> by year seven in the base case.
+          Current operating cash flow is {(100*pt.method.market_model.operating_cash_margin).toFixed(1)}% of sales before capital spending.
+        </p>}
         {pt.scenarios && <ScenarioLegsTable scenarios={pt.scenarios} probabilities={pt.probabilities} basis={basis} />}
         {hasOperating && (
           <p style={{ fontSize: 'var(--text-micro-plus, 10.5px)', color: 'var(--color-ink-3)', margin: '6px 0 0', fontStyle: 'italic' }}>
@@ -341,7 +349,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
         )}
         <p style={{ fontSize: 'var(--text-caption, 11px)', color: 'var(--color-ink-3)', margin: '8px 0' }}>
           Forecast {pt.forecast_as_of}
-          {basis === 'gaap' && Object.values(pt.scenarios || {}).some((s) => s.multiple != null) && <> · {pt.method.explicit_reinvestment && 'P/E uses trailing earnings at target · '}Implied forward EPS window {pt.method.earnings_start} to {pt.method.earnings_end}</>}
+          {basis === 'gaap' && Object.values(pt.scenarios || {}).some((s) => s.multiple != null) && <> · {!pt.method.market_model && pt.method.explicit_reinvestment && 'P/E uses trailing earnings at target · '}Implied forward EPS window {pt.method.earnings_start} to {pt.method.earnings_end}</>}
         </p>
         {shownUpside != null && shownUpside < -.2 && ['BUY', 'STRONG_BUY'].includes(signal) && (
           <p style={{ fontSize: 'var(--text-small, 12px)', color: 'var(--color-warn-fg)', margin: '8px 0' }}>
@@ -351,7 +359,11 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
         {(pt.method.warnings || []).map((warning) => <p key={warning} style={{ fontSize: 'var(--text-caption, 11px)', color: 'var(--color-ink-2)' }}>{warning}</p>)}
         <details className="valuation-assumptions" style={{ fontSize: 'var(--text-caption, 11px)', lineHeight: 1.6, color: 'var(--color-ink-2)', marginTop: 8 }}>
           <summary style={{ cursor: 'pointer' }}>Why this model and these assumptions</summary>
-          <p>{pt.method.policy?.rationale}. {pt.method.policy?.source}.</p>
+          {pt.method.market_model ? <p>Only segment sales set the scenario prices. The base uses median multiples from eight filing dates.
+            The bear and bull cases use historical one-year changes relative to those medians
+            ({((pt.method.market_model.sales.factors.bear-1)*100).toFixed(0)}% and +{((pt.method.market_model.sales.factors.bull-1)*100).toFixed(0)}%).
+            Forward EV/EBITDA checks the price using projected operating income and estimated depreciation.</p>
+            : <p>{pt.method.policy?.rationale}. {pt.method.policy?.source}.</p>}
           {basis === 'gaap' && pt.method.cycle_sensitivity && <p>
             All three DCFs use the same normalized annual earnings (${(pt.method.cycle_sensitivity.normalized_income_today / 1e9).toFixed(1)}B today).
             {' '}If each case instead holds its last forecast year's earnings through maturity, the DCF targets are{' '}
@@ -366,7 +378,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
               <strong style={{ textTransform: 'capitalize' }}>{name}</strong>
               {scenario.revenue_growth != null && <> · revenue growth {(scenario.revenue_growth * 100).toFixed(1)}%</>}
               {scenario.operating_margin != null && <> · operating margin {(scenario.operating_margin * 100).toFixed(1)}%</>}
-              {basis === 'gaap' && scenario.w_dcf != null && <> · DCF weight {(scenario.w_dcf * 100).toFixed(0)}%</>}
+              {basis === 'gaap' && !pt.method.market_model && scenario.w_dcf != null && <> · DCF weight {(scenario.w_dcf * 100).toFixed(0)}%</>}
             </p>;
           })}
           <p>{pt.method.comparable_anchor?.source}. {pt.method.comparable_anchor?.reason}</p>
@@ -376,7 +388,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
             Stock compensation: {(pt.method.share_funding.stock_comp_ratio * 100).toFixed(1)}% of revenue · {pt.method.share_funding.source} · {pt.method.share_funding.start} to {pt.method.share_funding.end}.
             {' '}Buybacks needed to reach the modeled share count reduce distributable cash flow, priced at a constant ${pt.method.share_funding.reference_price.toFixed(2)} per share. {pt.method.share_funding.assumption}
           </p>}
-          <p>{pt.method.period_note} Growth-duration and multiple adjustments are declared assumptions, not calibrated forecasts. The DCF assumes zero net borrowing and uses {pt.method.explicit_reinvestment ? 'projected operating cash and capex budgets' : 'historical cash conversion'}.</p>
+          <p>{pt.method.period_note} Growth-duration and multiple adjustments are declared assumptions, not calibrated forecasts. {pt.method.market_model ? 'The cash model includes debt service and uses' : 'The DCF assumes zero net borrowing and uses'} {pt.method.explicit_reinvestment ? 'projected operating cash and capex budgets' : 'historical cash conversion'}.</p>
         </details>
       </div>
     </div>

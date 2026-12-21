@@ -89,6 +89,7 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
   const gap = pt?.method?.disagreement;
   const pricing = ready ? pt?.pricing_test : undefined;
   const hurdle = pt?.method?.reverse_dcf;
+  const market = pt?.method?.market_model;
   const epsChecked = pt && 'eps_evidence_recheck' in pt && pt.eps_evidence_recheck && view?.review==='method_disagreement';
   const reason = test?.historical ? pt?.notice?.reason
     : epsChecked ? 'Adjusted earnings rechecked against the filing. The valuation methods still disagree.'
@@ -114,7 +115,7 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
     {reason && <div className="brief-why"><b>Key issue</b> <span>{reason}</span></div>}
     <StockComparison key={ticker+'-'+decision?.date+'-'+decision?.created_at+'-'+pt?.price_target} ticker={ticker}/>
     {!ready && <DatedResearchCheck key={ticker} ticker={ticker}/>}
-    {(gap?.check || hurdle || pricing) && <details className="brief-method">
+    {(gap?.check || hurdle || pricing || market) && <details className="brief-method">
       <summary>{gap ? 'Why the valuations differ' : pricing ? 'What would move the share price?' : 'What the price requires'}</summary>
       {gap && <p>{gap.message}</p>}
       {pricing && pt?.market_outlook && !view?.review && decision?.date === pt.market_outlook.as_of ? <MarketOutlook data={pt.market_outlook}/> : pricing && pt?.price_at != null && <>
@@ -125,6 +126,12 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
           This tests one assumption. No probability is assigned.</p>
       </>}
       {pricing?.peer && <p><b>Peer check.</b> {pricing.peer.largest} supplies {(100*pricing.peer.yield_share).toFixed(0)}% of the weighted earnings yield across {pricing.peer.count} peers. The comparison also uses house earnings forecasts.</p>}
+      {market && <>
+        <p>The base case prices segment sales at <b>{usd.format(market.cases.base.primary)}</b> per share.
+          Forward EV/EBITDA gives {usd.format(market.cases.base.check)}. Only segment prices enter the weighted target.</p>
+        <p>At {usd.format(market.spot)}, a 12% annual return would require {(100*market.cases.base.required_margins['12']).toFixed(1)}% of sales
+          available to owners by year seven. The latest operating cash margin was {(100*market.operating_cash_margin).toFixed(1)}% before capital spending.</p>
+      </>}
       {hurdle && <ReverseDcf test={hurdle}/>}
       {gap?.check?.explanation.map(line => <p key={line}>{line}</p>)}
       {gap && <Link to={'/track-record?ticker='+encodeURIComponent(ticker)+'#disagreements'}>Compare the dated reports →</Link>}

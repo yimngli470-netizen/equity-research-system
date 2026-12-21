@@ -67,7 +67,7 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                            operating_margin=s["operating_margin"], revenue_growth=s["revenue_growth"],
                            valuation_method=applied, dcf_weight=weight,
                            applied_earnings_multiple=s.get("multiple_pe") if weight < 1 else None,
-                           earnings_multiple_basis=method.get("multiple_basis") if weight < 1 else None,
+                           earnings_multiple_basis=method.get("multiple_basis") if weight < 1 and not method.get("market_model") else None,
                            dcf_cost_of_equity=dcf.get("discount_rate"),
                            dcf_earnings_to_cash=dcf.get("fcf_conversion"),
                            dcf_conversion_window=method.get("cash_conversion") if dcf else None,
@@ -80,7 +80,7 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
         if s.get("cash_budget") and dcf.get("cash_flows"):
             cases[name]["cash_phases"] = cash_phases(s, dcf, method["target_date"])
     gap = explain_gap(method, scenarios, price_at)
-    hurdle = reverse_dcf((scenarios or {}).get("base"), method.get("valuation_date"), price_at)
+    hurdle = None if method.get("market_model") else reverse_dcf((scenarios or {}).get("base"), method.get("valuation_date"), price_at)
     anchor = method.get("comparable_anchor") or {}
     peers = {}
     if anchor.get("aggregation"):
@@ -89,6 +89,7 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                                      "price", "weight", "pe", "revenue_growth", "operating_margin")}
                                    for p in anchor["constituents"]], key=lambda p: p["ticker"])}
     return dict(**{k: method[k] for k in ("cash_plan", "financing", "earnings_reference") if method.get(k)},
+                **({"market_model": method["market_model"]} if method.get("market_model") else {}),
                 **({"reverse_dcf": hurdle} if hurdle else {}),
                 **({"peer_basket": peers} if peers else {}),
                 **({"treasury": method["treasury"]} if method.get("treasury") else {}),

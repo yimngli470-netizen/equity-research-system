@@ -193,3 +193,30 @@ async def test_portfolio_queue_and_unavailable_dashboard_are_read_only(db, clien
     monkeypatch.setattr(api, "study_board", absent)
     assert (await client.get("/api/track-record/strategies")).status_code == 409
     assert await db.scalar(select(func.count()).select_from(ResearchEvidence)) == 0
+
+def test_same_day_eps_resolution_only_updates_current_hold():
+    from app.assessments.briefing import matching_hold
+    from app.decision.presentation import EPS_DEFERRAL
+    from app.assessments.briefing import dated_view
+
+    now = datetime(2026, 12, 20, 19)
+    packet = {"forecast_id": 42}
+    report = SimpleNamespace(event_at=now, verdict="HOLD", status="published", body=dict(
+        report_markdown=EPS_DEFERRAL, judge_leaning="neutral", valuation_day=str(now.date()),
+        status="ready", probabilities={"base":.5}, targets=[{"date":"2027-12-20","usd":120}]))
+    judge = dict(adjusted_eps_review_required=True, reviewed_scenarios=packet)
+    decision = SimpleNamespace(created_at=now + timedelta(seconds=30), date=now.date(), final_signal="HOLD",
+                               judge_leaning="neutral", reasoning="Investment view (1–3 years). Wait for results.")
+    target = dict(as_of=str(now.date()), method=dict(status="ready", scenario_packet=packet, target_date="2027-12-20"),
+                  probabilities={"base":.5}, price_target=120)
+    assert matching_hold(report, judge, decision, target)["label"] == "Hold"
+    assert dated_view(report)["label"] == "Needs review"
+    for changed in [dict(target, price_target=125), dict(target, as_of="2026-12-21"),
+                    dict(target, method=dict(target["method"], scenario_packet={"forecast_id":43})),
+                    dict(target, method=dict(target["method"], disagreement={"reference":120})), None]:
+        assert not matching_hold(report, judge, decision, changed)
+    decision.final_signal = "BUY"
+    assert not matching_hold(report, judge, decision, target)
+    decision.final_signal = "HOLD"
+    decision.created_at = now
+    assert not matching_hold(report, judge, decision, target)

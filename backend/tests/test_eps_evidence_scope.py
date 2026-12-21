@@ -127,3 +127,30 @@ def test_recheck_preserves_history_and_other_reasons_to_wait():
     assert not saved["adjusted_eps_table_matches"]
     disputed = {"method": {"disagreement": {"dcf": 50, "multiple": 160}}}
     assert investment_view("BUY", [], live, "high", disputed)[2] == METHOD_DEFERRAL
+
+def test_adjusted_eps_denial_followed_by_gaap_pair_is_context_only():
+    claim = ("No issuer adjusted EPS exists, so GAAP diluted EPS of $1.89 versus $1.95 (-3%) "
+             "is the only common-definition comparison")
+    facts = IssuerEps()
+    saved = dict(adjusted_eps_review_required=True, unsupported_adjusted_eps_claims=[claim],
+                 leaning="neutral", investment_action={"entry":"wait"})
+    marker = {"adjusted_eps":facts.marker()}
+    checked = recheck_saved_judge(saved, marker, facts)
+    assert checked["adjusted_eps_context"] == [claim]
+    assert not checked["adjusted_eps_review_required"] and not checked["adjusted_eps_table_matches"]
+    assert investment_view("BUY", [], checked, "moderate", None)[0] == "HOLD"
+    assert saved["adjusted_eps_review_required"]
+    assert recheck_saved_judge(saved, {"adjusted_eps":"different"}, facts) is saved
+    assert not unsupported_claims(["No company-defined non-GAAP EPS was provided, GAAP EPS was $1.10 vs. $1.00 (+10%)."], [], facts)
+    for other in [
+        claim + ", but adjusted EPS rose 12%",
+        claim + " and comparable growth was 3%",
+        claim.replace("GAAP diluted", "non-GAAP diluted"),
+        claim.replace("GAAP diluted", "adjusted diluted"),
+        claim.replace("versus", "versus adjusted EPS of"),
+        "Adjusted EPS rose 5%, although " + claim,
+        "No issuer adjusted EPS exists, so growth is 12%",
+    ]:
+        assert unsupported_claims([other], [], facts) == [other]
+    mixed = dict(saved, unsupported_adjusted_eps_claims=[claim, "Adjusted EPS grew 18%"])
+    assert recheck_saved_judge(mixed, marker, facts) is mixed

@@ -28,7 +28,18 @@ class JudgeAgent(BaseAgent):
         packet = prepared[2] if prepared and prepared[:2] == (db, ticker) else await self._scenario_packet(db, ticker)
         self._prepared_packet = None
         self._review_input = packet
-        return (await build_judge_context(db, ticker) + "\n\nUNWEIGHTED HOUSE SCENARIOS FOR REVIEW\n"
+        context = await build_judge_context(db, ticker)
+        if packet.get("market_model"):
+            context += """
+Review the segment-sales 12-month prices and implied P/Es as conditional market outcomes.
+Check the forward EV/EBITDA proxy, mix, shared pricing risks, debt, and the downside repricing stress.
+Weigh the three segment scenarios only if defensible. The stress percentiles are not weights.
+Separately assess the 1–3 year ownership thesis and entry. Use required_margins at the quoted
+price to evaluate the cash economics, including 12% as a sensitivity. Compare to cash before
+and after capex. The equity DCF is a cash sensitivity, never an alternative market forecast.
+A plausible re-rating alone cannot justify buying. State what evidence would change your view.
+"""
+        return (context + "\n\nUNWEIGHTED HOUSE SCENARIOS FOR REVIEW\n"
                 + json.dumps(packet, allow_nan=False))
 
     async def _scenario_packet(self, db, ticker):

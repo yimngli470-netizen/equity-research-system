@@ -96,7 +96,8 @@ class ValuationAgent(BaseAgent):
         f = await _latest_forecast(db, ticker)
         from app.models.forecast import Forecast
         stock = await db.get(Stock, ticker)
-        assignment = route_for(ticker)
+        from app.valuation_model.amazon_house import pricing_route
+        assignment = pricing_route(ticker, route_for(ticker))
         profile = (assignment or {}).get("profile")
         extra = {}
         supplement = evidence_marker(ticker)

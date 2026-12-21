@@ -88,8 +88,9 @@ def price_target_payload(pt, *, today=None, latest_financial_end=None):
         method.pop("disagreement", None)
         method.pop("cash_stress", None)
         method.pop("reverse_dcf", None)
+        method.pop("market_model", None)
     else:
-        test = reverse_dcf((pt.scenarios or {}).get("base"), pt.as_of, pt.price_at)
+        test = None if method.get("market_model") else reverse_dcf((pt.scenarios or {}).get("base"), pt.as_of, pt.price_at)
         if test:
             method["reverse_dcf"] = test
         if not method.get("cash_stress"):

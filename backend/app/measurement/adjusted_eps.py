@@ -53,6 +53,15 @@ _NO_ISSUER_COMPARISON = re.compile(
     r"(?:is|was)\s+(?:supplied|provided|reported|disclosed)\b\s*[,–—]?\s*"
     r"(?:(?:so|and|therefore)\s+)?adjusted growth (?:is|was|remains) "
     r"(?:formally\s+)?(?:unknown|unavailable|unverified)\b", re.I)
+# A denial can precede an expressly labeled GAAP pair. Consume the *whole*
+# clause so a second comparison, qualifier or change in basis cannot slip by.
+_GAAP_PAIR_AFTER_DENIAL = re.compile(
+    rf"no\s+(?:(?:company|issuer)(?:[- ]defined)?\s+)?(?:adjusted|non[- ]?GAAP)\s+(?:diluted\s+)?EPS\s+"
+    rf"(?:exists|(?:is|was)\s+(?:supplied|provided|reported|disclosed))\s*[,–—]\s*"
+    rf"(?:(?:so|therefore)\s+)?GAAP\s+(?:diluted\s+)?EPS\s+(?:(?:of|was|is)\s+)?"
+    rf"(?:{_NUMBER.pattern})\s+(?:versus|vs\.?|compared (?:with|to))\s+(?:{_NUMBER.pattern})"
+    rf"(?:\s*\(\s*[+−-]?\d+(?:\.\d+)?%\s*\))?"
+    r"(?:\s+is the only (?:common[- ]definition |like[- ]for[- ]like |comparable )?comparison)?[.]?", re.I)
 _YEAR_LABEL = re.compile(r"\bFY\s*(?:19|20)\d{2}\b", re.I)
 _COLUMNS = re.compile(r"(?<!non-)\bGAAP\s+Non[- ]GAAP\b", re.I)
 _RANGE = r"\s*(?:to|[-–—])\s*"
@@ -312,6 +321,10 @@ def unsupported_claims(lines, quotes, facts, *, table_matches=None, context_only
                 continue
             # A separate, explicitly GAAP-only pair does not assert adjusted growth.
             # Retain the whole clause as context. Do not mark the GAAP pair verified here.
+            if _GAAP_PAIR_AFTER_DENIAL.fullmatch(clause.strip()):
+                if context_only is not None:
+                    context_only.append(clause.strip())
+                continue
             boundary = re.search(r"\band (?:all )?EPS comparisons (?:here )?are GAAP diluted\b", clause, re.I)
             if boundary and re.fullmatch(
                     r"(?:[A-Za-z.' -]+ )?(?:publishes|reports|provides) no adjusted EPS,\s*"

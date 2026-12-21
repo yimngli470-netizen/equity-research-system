@@ -60,7 +60,7 @@ function Summary({ report, expanded, onToggle }: { report: Report; expanded: boo
     aria-controls={expanded ? 'assessment-reader' : undefined} onClick={onToggle}>
     <span className="assessment-author"><Mark author={report.author}/><strong>{nameOf(report)}</strong></span>
     <span className="assessment-call">
-      <span className="assessment-horizon">{annual ? '12-month valuation' : '3-year outlook'}</span>
+      <span className="assessment-horizon">{report.author === 'house' && report.house_view?.review ? 'As issued' : annual ? '12-month valuation' : '3-year outlook'}</span>
       <Rating value={rating}/>
     </span>
     <span className="assessment-value">

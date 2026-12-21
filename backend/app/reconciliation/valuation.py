@@ -216,7 +216,13 @@ def pricing(audit, value, judge):
             if (any(method.get(k) != packet.get(k) for k in ("assignment", "selected"))
                     or displayed.get("disagreement") != packet.get("disagreement")):
                 audit.add("block", "method_review", "The assigned method or disagreement changed after review.")
-            if disagreement(base["dcf"], base.get("multiple"), value.get("price_at")) != bool(method.get("disagreement")):
+            compared = base["dcf"]
+            if (method.get("market_model") or packet.get("market_model")
+                    or (method.get("assignment") or {}).get("price_model")):
+                from .amazon import prices
+                prices(audit, value, cases, packet)
+                compared = base["check_price"]
+            if disagreement(compared, base.get("multiple"), value.get("price_at")) != bool(method.get("disagreement")):
                 audit.add("block", "method_spread", "The base-case method disagreement was not reproduced.")
             if len({c["w_dcf"] for c in cases.values()}) != 1:
                 audit.add("block", "method_switch", "All scenarios must use the same primary method.")

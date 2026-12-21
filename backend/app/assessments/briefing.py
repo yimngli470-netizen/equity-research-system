@@ -142,6 +142,27 @@ def metric_rows(rows):
     return items
 
 
+def matching_hold(report, judge, decision, target):
+    """A later EPS recheck can confirm a Hold on identical terms, never authorize entry."""
+    body = report.body
+    method = (target or {}).get("method") or {}
+    packet = judge.get("reviewed_scenarios")
+    if (not decision or decision.created_at <= report.event_at
+            or decision.final_signal != "HOLD" or report.verdict != "HOLD"
+            or decision.judge_leaning != body.get("judge_leaning")
+            or str(decision.date) != body.get("valuation_day") or str(decision.date) != (target or {}).get("as_of")
+            or not packet or packet != method.get("scenario_packet")
+            or not judge.get("adjusted_eps_review_required") or method.get("disagreement")
+            or method.get("status") != "ready" or body.get("status") != "ready"
+            or body.get("probabilities") != target.get("probabilities")
+            or body.get("targets") != [{"date": method.get("target_date"), "usd": target.get("price_target")}]
+            or not numeric(target.get("price_target"))):
+        return
+    view = house_view(decision.final_signal, decision.judge_leaning, decision.reasoning)
+    if view and not view["review"] and view["entry"] == "Wait":
+        return view
+
+
 def dated_view(report):
     if not report or report.status != "published":
         return None
@@ -271,6 +292,11 @@ async def briefing(db, ticker=None):
                                 day, await latest_price_target(db, t))
         body = h.body if h and h.status == "published" else {}
         judge = (judges.get(h.evidence_id) or {}) if h else {}
+        if view and view["review"] == "adjusted_eps" and body.get("status") == "ready":
+            from app.models.decision import StockDecision
+            current = await db.scalar(select(StockDecision).where(
+                StockDecision.ticker == t, StockDecision.date == day))
+            view = matching_hold(h, judge, current, await latest_price_target(db, t)) or view
         previous = history[1] if len(history) > 1 else None
         previous_view = dated_view(reports[previous.id].get("house")) if previous else None
         change = compare_views(previous_view, view)

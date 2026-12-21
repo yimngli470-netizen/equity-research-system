@@ -125,6 +125,16 @@ def entry_support(target):
             or any(f["level"] == "block" for f in checks.get("findings", []))
             or abs(price / quote - 1 - upside) > .000051 + .0051 / quote):
         return None
+    if method.get("market_model"):
+        # A market re-rating can support a forecast even when the funded cash
+        # economics do not support committing new capital at the current quote.
+        measures = checks.get("measures") or {}
+        cash_value = measures.get("fair_value")
+        if (measures.get("market_cases") != 3 or not numeric(cash_value)
+                or cash_value != target.get("fair_value")):
+            return None
+        if cash_value <= quote:
+            return False
     return price > quote and upside > 0
 
 
@@ -158,6 +168,9 @@ def investment_view(raw, flags, judge, confidence, target):
     if critical:
         signal = _cap_signal(signal, "HOLD")
         reason = critical[0].message if critical[0].rule != "ai_overvalued" else "The valuation model indicates a material premium to fair value"
+        if critical[0].rule == "ai_overvalued" and ((target or {}).get("method") or {}).get("market_model"):
+            reason = ("The valuation analyst questions whether cash after reinvestment supports today's price. "
+                      "The 12-month target estimates what investors may pay for sales")
         reasons.append(reason.rstrip(".") + ".")
     # A single economic risk can fire several checks. Count each category only once.
     major = {f.category for f in fundamental if f.level == "major"} - {f.category for f in critical}
@@ -200,7 +213,11 @@ def investment_view(raw, flags, judge, confidence, target):
             return "HOLD", "low", VALUATION_DEFERRAL
         if not support:
             signal = "HOLD"
-            reasons.append("The reviewed target offers no positive price return at this quote. Wait before adding.")
+            if target.get("upside", 0) > 0 and target["method"].get("market_model"):
+                reasons.append("The market target suggests upside, but projected cash after reinvestment "
+                               "does not cover the current price at the modeled cost of equity. Wait before adding.")
+            else:
+                reasons.append("The reviewed target offers no positive price return at this quote. Wait before adding.")
     return signal, confidence, "Investment view (1–3 years). " + " ".join(reasons)
 
 

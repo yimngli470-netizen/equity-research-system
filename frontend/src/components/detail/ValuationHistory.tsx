@@ -52,7 +52,7 @@ function AmazonCases({info}: {info: Amazon}) {
         {info.cases.map(c => <button key={c.name} aria-pressed={r === c} onClick={() => setName(c.name)}>{c.name}</button>)}
       </div>
     </div>
-    <p>Trailing sales of {bn(info.currentSales)} generated {bn(info.currentOperating)} in operating income and {bn(info.currentCash)} in free cash flow. The scenario uses the saved business forecast plus the assumptions below. These are conditional prices, separate from the House decision.</p>
+    <p>Trailing sales of {bn(info.currentSales)} generated {bn(info.currentOperating)} in operating income and {bn(info.currentCash)} in free cash flow. This comparison holds the selected historical multiples constant. The House uses eight filing dates and also stresses multiples in its bear and bull cases. Changing these controls only affects this chart.</p>
     <div className="vh-cases">
       <div>
         <h4>Segment sales · year 1</h4><strong>{usd(r.parts)}</strong> <span>{pct(r.parts/info.spot-1,true)}</span>
@@ -208,23 +208,6 @@ function Comparison({data}: {data: Report}) {
     {data.amazon && <AmazonCases info={data.amazon}/>}
     {data.ticker==='AMZN' && !data.amazon && <p>Amazon’s separate scenario comparison needs a matching reviewed filing, funding schedule, forecast and recent price.</p>}
     <Returns points={points} model={a} label={labels[0]}/>
-    <details className="vh-more"><summary>See every observation and its outcome</summary>
-      <div className="vh-scroll"><table>
-        <thead><tr><th>First close</th><th>Price</th><th>{labels[0]}</th><th>{labels[1]}</th><th>12 mo</th><th>24 mo</th><th>36 mo</th></tr></thead>
-        <tbody>{points.map((p,i) => <tr key={p.date}><td>{p.date}<small>{p.url ? <a href={p.url} target="_blank" rel="noreferrer">Filed {p.filed}</a> : 'Filed '+p.filed}</small></td>
-          <td>{usd(p.price)}</td><td>{usd(rows[i].a)}</td><td>{usd(rows[i].b)}</td>
-          {p.outcomes.map((v,j) => <td key={j}>{usd(v)}<small>{p.dates[j]}</small></td>)}
-        </tr>)}</tbody>
-      </table></div>
-    </details>
-    <details className="vh-more"><summary>How the comparison works</summary>
-      <p>Split-adjusted USD closes through {data.latest}. The first four or more post-filing observations train the multiples. Comparisons start in 2017 or later. Each multiple uses at least four positive observations from the selected earlier window. Fixed uses the first seven filing dates, then starts scoring. Each anniversary uses the first available close within six days. Dividends are excluded.</p>
-      <p>Enterprise multiples add net debt to market value at calibration and deduct it once when valuing equity. The one-year projection repeats trailing year-over-year sales growth at constant margins, mix, shares and debt. Missing share counts and non-positive denominators can leave gaps. Sales growth beyond 100% is excluded from forward multiples. Book value and financial-sector earnings stay level.</p>
-      {!data.financial && <p>DCF assumes a 9% discount rate, 25% tax and $1 reinvestment for every $2 of new sales. Sales growth fades from the trailing rate to 3% in year ten. Operating margin moves to the selected level. One-year enterprise value accrues at 9% less first-year free cash flow. These are fixed sensitivities.</p>}
-      {data.amazonThrough && <p>Original Amazon filings through {data.amazonThrough} include current marketable securities. Segment sales apply relative weights of 8 to AWS, 4 to advertising plus other and 1.8 to remaining revenue, scaled to the historical median. EBITDA adds reported depreciation and amortization, including content and lease amounts. The forward proxy repeats sales growth once before applying the multiple and twice for the year-ahead comparison. The first four 2015–16 calibration values come from archived market capitalizations.</p>}
-      {!!(data.missingShares || data.missingSales) && <p>Input gaps including the calibration period · {data.missingShares} dates with missing or inconsistent shares and {data.missingSales} with unusable sales. Only supported methods are scored.</p>}
-      <p>Local statements may include later revisions or changes in share basis. Filing dates can follow earnings releases. These reconstructions do not enter the live track record. Close fit alone cannot establish fair value or trading skill.</p>
-    </details>
   </>;
 }
 
