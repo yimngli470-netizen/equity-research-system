@@ -306,6 +306,7 @@ def _valuation_context(clause):
 
 def unsupported_claims(lines, quotes, facts, *, table_matches=None, context_only=None):
     from app.measurement.eps_table import verified_comparison
+    lines = tuple(lines)
     unverified = []
     for line in lines:
         if not isinstance(line, str):
@@ -363,7 +364,7 @@ def unsupported_claims(lines, quotes, facts, *, table_matches=None, context_only
                     claim = " ".join([*periods, after.strip()])
             if not any(_quote_supports_claim(claim, q, facts) for q in quotes):
                 from .eps_periods import matched_passages, rounding_note
-                matched = verified_comparison(clause.strip(), facts)
+                matched = verified_comparison(clause.strip(), facts, related=lines)
                 passages = [matched] if matched else matched_passages(clause.strip(), facts)
                 if passages and table_matches is not None:
                     note = rounding_note(passages, facts)

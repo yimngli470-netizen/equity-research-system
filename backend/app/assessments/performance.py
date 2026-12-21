@@ -201,6 +201,34 @@ def row_for(run, p, author, facts, now, *, annual=False):
         original_revenue=first.get("revenue"), original_eps=first.get("eps"))
 
 
+async def _show_eps_rechecks(db, rows, groups, now):
+    """Attach evidence of a later same-day confirmation without regrading the issued call."""
+    from app.assessments.briefing import matching_hold
+    candidates = {}
+    for row in rows:
+        if (row.get("house_view") or {}).get("review") != "adjusted_eps" or not row.get("target"):
+            continue
+        report = groups[row["key"]][2]["house"]
+        candidates[report.id] = row, report
+    if not candidates:
+        return
+    query = (select(AssessmentReport.id, ResearchEvidence.payload["judge"], StockDecision, PriceTarget)
+             .select_from(AssessmentReport)
+             .join(ResearchEvidence, ResearchEvidence.id == AssessmentReport.evidence_id)
+             .join(AssessmentRun, AssessmentRun.id == AssessmentReport.run_id)
+             .join(StockDecision, (StockDecision.ticker == AssessmentRun.ticker)
+                   & (StockDecision.date == AssessmentRun.as_of))
+             .join(PriceTarget, (PriceTarget.ticker == StockDecision.ticker)
+                   & (PriceTarget.as_of == StockDecision.date))
+             .where(AssessmentReport.id.in_(list(candidates)), StockDecision.created_at <= now))
+    for key, judge, decision, pt in await db.execute(query):
+        row, report = candidates[key]
+        target = dict(as_of=str(pt.as_of), price_target=pt.price_target,
+                      probabilities=pt.probabilities, method=pt.method)
+        if matching_hold(report, judge or {}, decision, target):
+            row["eps_hold_confirmed"] = True
+
+
 async def performance(db, months=3, scope="all", ticker="", vintage="all", *, annual=False):
     now = datetime.now(timezone.utc)
     local = now.astimezone(NY)
@@ -259,6 +287,7 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all", *, an
             if needs_review:
                 row["distribution_review"] = True
             rows.append(row)
+    await _show_eps_rechecks(db, rows, groups, now)
     if vintage == "all" and not annual:
         old = await db.execute(select(StockDecision, PriceTarget).outerjoin(PriceTarget,
             (StockDecision.ticker == PriceTarget.ticker) & (StockDecision.date == PriceTarget.as_of))

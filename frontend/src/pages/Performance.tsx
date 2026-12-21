@@ -23,6 +23,7 @@ type Score = {
 type Quarter = {day:string; filed:string; revenue?:number; eps?:number; operating?: number};
 type Call = {
   house_view?:HouseView;
+  eps_hold_confirmed?:boolean;
   method_estimates?:{method:string; price:number; error:number|null; hit:boolean|null}[];
   differences?:string[];
   outlook_12m?:{date:string; target_usd:number|null; stance:string; driver:string};
@@ -100,7 +101,9 @@ function Explanation({r}:{r:Call}) {
     <div><strong>{r.model || desks[r.author]}</strong> · {new Date(r.issued).toLocaleString('en-US',{timeZone:'America/New_York'})} ET · {r.legacy?'Daily archive':r.key} · {r.attempts} recorded {r.attempts===1?'attempt':'attempts'}</div>
     {r.status==='published' && <>
       {r.house_view && <p><b>Ownership thesis</b> · {r.house_view.ownership || 'Unavailable'}{r.deferred && ' (provisional)'} · <b>New entry</b> · {r.house_view.entry}</p>}
-      {r.deferred && <p><b>Needs review</b> · {r.house_view?.review === 'method_disagreement' ? 'Competing methods disagree. The reference price is conditional.' : r.house_view?.review === 'valuation' ? 'Entry requires an approved house valuation.' : r.house_view?.review === 'financial_reconciliation' ? 'The financial calculation could not be reproduced.' : 'The adjusted EPS comparison lacked verified issuer evidence.'} The system recorded Hold as a precaution. Only the separate opinion score excludes these deferrals.</p>}
+      {r.eps_hold_confirmed
+        ? <p><b>EPS verified · Hold, wait to enter</b> · The same-day recheck confirmed the original target and weights. Scoring keeps the initial deferral.</p>
+        : r.deferred && <p><b>Needs review</b> · {r.house_view?.review === 'method_disagreement' ? 'Competing methods disagree. The reference price is conditional.' : r.house_view?.review === 'valuation' ? 'Entry requires an approved house valuation.' : r.house_view?.review === 'financial_reconciliation' ? 'The financial calculation could not be reproduced.' : 'The adjusted EPS comparison lacked verified issuer evidence.'} The system recorded Hold as a precaution. Only the separate opinion score excludes these deferrals.</p>}
       <div className="perf-review">
         <div><h4>Rating check</h4>
           <p>{r.entry?price(r.entry_price)+' on '+r.entry:'Awaiting entry'} {r.mark?' → '+price(r.mark_price)+' on '+r.mark:''}</p>
@@ -245,8 +248,8 @@ function Fundamentals(){
           <td><button aria-expanded={open===k} onClick={()=>show(k===open?'':k)}>{open===k?'−':'+'} {r.day}</button></td>
           <td><Link to={'/stock/'+r.ticker}>{r.ticker}</Link></td>
           <td>{r.legacy?'House · archive':r.author==='house'?'House':r.model?.replace('gpt-','').replace('-astra',' Astra').replace('claude-opus-','Opus ') || desks[r.author]}</td>
-          <td title={r.tension?"Check the rating against the target move":undefined} className={r.tension?'perf-red perf-label':'perf-label'}>{r.deferred ? <strong className="perf-pending">Needs review</strong> : clean(r.rating)}{r.basis_changed?' · Check revenue':''}{r.tension?' ⚑':''}
-            {r.house_view && <small className="perf-view">{r.deferred?'Entry deferred':'Thesis '+(r.house_view.ownership?.toLowerCase() || 'unavailable')+' · Entry '+r.house_view.entry.toLowerCase()}</small>}
+          <td title={r.tension?"Check the rating against the target move":undefined} className={r.tension?'perf-red perf-label':'perf-label'}>{r.eps_hold_confirmed ? 'Hold · EPS verified' : r.deferred ? <strong className="perf-pending">Needs review</strong> : clean(r.rating)}{r.basis_changed?' · Check revenue':''}{r.tension?' ⚑':''}
+            {r.house_view && <small className="perf-view">{r.eps_hold_confirmed ? 'Deferred at issue · Now wait' : r.deferred?'Entry deferred':'Thesis '+(r.house_view.ownership?.toLowerCase() || 'unavailable')+' · Entry '+r.house_view.entry.toLowerCase()}</small>}
             {!!r.differences?.length && <small className="perf-view perf-pending">Views differ</small>}
           </td>
           <td>{price(r.target)}</td><td>{r.target_day || '—'}</td>

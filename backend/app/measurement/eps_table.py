@@ -4,6 +4,7 @@ Only fully labelled quarterly layouts are recognized. A random combination
 of amounts in an exhibit is never evidence. Return the matched excerpt so the
 review remains inspectable even if the judge did not quote the table verbatim.
 """
+from datetime import date, datetime
 from decimal import Decimal
 import re
 
@@ -254,11 +255,74 @@ def _currency_pair(claim, facts):
     return row[0]
 
 
-def verified_comparison(claim, facts):
+_CHANGE = re.compile(
+    rf"\b{_LABEL}\s+(?:grew|rose|increased)\s+(?:(?:only|just)\s+)?"
+    rf"(?:to\s+{_MONEY}\s+from\s+{_MONEY}|(?:by\s+)?{_RATE})", re.I)
+
+
+def _change_in_context(text):
+    """Isolate one undated actual change next to a separate revenue or expense metric."""
+    m = _CHANGE.search(text)
+    if not m or len(re.findall(r"\bEPS\b|earnings per share", text, re.I)) != 1:
+        return
+    prefix, tail = text[:m.start()].strip(), text[m.end():].strip().rstrip(".")
+    # A forecast/period in a separate gross-margin discussion cannot supply
+    # the period for EPS. Refuse ambiguous periods, directions or exclusions.
+    if prefix and not re.search(
+            r"\bgross margin\b[^,;]{0,50}\d+(?:\.\d+)?\s*(?:bp[s]?|%)\s*,\s*(?:and)?$", prefix, re.I):
+        return
+    if tail and not re.match(
+            r"(?:on\s+\d+(?:\.\d+)?%\s+(?:subscription\s+)?revenue growth(?:,|$)|"
+            r"because interest expense\b)", tail, re.I):
+        return
+    if re.search(r"\b(?:basic|sequential\w*|qoq|q/q|annual\w*|ytd|exclud\w*|restated|"
+                 r"constant.currency|instead|actually|correction)\b", tail, re.I):
+        return
+    if m[1] and not re.search(r"\bdiluted EPS\b", m[0], re.I):
+        return
+    return m
+
+
+def _quarterly_change(claim, facts, related):
+    """A derived percentage must agree with a separately stated, verified diluted pair."""
+    change = _change_in_context(claim)
+    if not change or not facts.url or not facts.filed:
+        return
+    tables = {m[0]: m for ex in facts.excerpts for m in _Q_AND_YTD.finditer(ex)}
+    if len(tables) != 1:
+        return
+    row = next(iter(tables.values()))
+    try:
+        end = datetime.strptime(row[1]+row[2], "%B %d, %Y").date()
+        if not 0 <= (date.fromisoformat(str(facts.filed))-end).days <= 120:
+            return
+    except ValueError:
+        return
+    now, old = Decimal(row[4]), Decimal(row[5])
+    if int(row[2]) != int(row[3])+1 or not now > old > 0:
+        return
+
+    def agrees(pair):
+        return pair and pair[1] and (Decimal(pair[1]), Decimal(pair[2])) == (now, old)
+
+    if change[1]:
+        return row[0] if agrees(change) else None
+    if not any(agrees(_change_in_context(s)) for s in related if isinstance(s, str)):
+        return
+    if len(change[3]) > 12:
+        return
+    rate = Decimal(change[3])
+    if rate > 0 and ((now/old - 1)*100).quantize(rate) == rate:
+        return row[0]
+
+
+def verified_comparison(claim, facts, *, related=()):
     """Narrow fallback for explicit year-over-year diluted EPS growth in USD."""
     quarterly = _currency_pair(claim, facts) or _quarterly_yoy(claim, facts) or _quarterly_claim(claim, facts)
     if quarterly:
         return quarterly
+    if change := _quarterly_change(claim, facts, related):
+        return change
     reported = _reported_change(claim, facts)
     if reported:
         return reported
