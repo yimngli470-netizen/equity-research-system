@@ -30,7 +30,7 @@ from app.valuation_model.routes import CYCLE, SCALE_PROFILES, forecast_direction
 from app.valuation_model.scale import scale_inputs
 from app.valuation_model.history import historical_anchor
 from app.assessments.differences import disagreement
-from . import amazon_house, alphabet_market, alphabet_cash
+from . import amazon_house, alphabet_market, alphabet_cash, nvidia
 from .market import pricing_route
 
 logger = logging.getLogger(__name__)
@@ -244,6 +244,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                                  .order_by(Financial.period_end_date.desc()).limit(24))).scalars())
     instructions = route_for(ticker)
     assignment = pricing_route(ticker, instructions)
+    operating_check = nvidia.applies(ticker, assignment)
     pricing = {amazon_house.MODEL: amazon_house, alphabet_market.MODEL: alphabet_market}.get(
         (assignment or {}).get("price_model"))
     # Unassigned commodity businesses use the same margin on both sides too.
@@ -337,6 +338,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             method["warnings"].append("Incomplete three-case reinvestment budget. Historical cash conversion fallback.")
         method["explicit_reinvestment"] = reinvest
         conv, conv_meta = cash_conversion(fins)
+        if operating_check:
+            conv, conv_meta = nvidia.conversion(fins, at)
         opconv, op_meta = cash_conversion(fins, operating=True)
         method.update(fcf_conversion=conv, cash_conversion=conv_meta, operating_cash_conversion=op_meta)
         if reinvest:
@@ -372,7 +375,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             raise ValueError("Cyclical valuation requires positive normalized earning power.")
         own = profile in ("subscription", "franchise", "reinvestment")
         sales = profile == "subscription"
-        if pricing:
+        if pricing or operating_check:
             pe, anchor = None, {}
         elif own or profile in CYCLE:
             anchor = await historical_anchor(db, ticker, fins, at, supplement=supplement, sales=sales, cycle=cyclical,
@@ -426,7 +429,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         if anchor.get("aggregation"):
             method["peer_aggregation"] = anchor["aggregation"]
             method["multiple_basis"] += " using the weighted basket earnings yield"
-        if pe is None and not pricing:
+        if pe is None and not pricing and not operating_check:
             method["warnings"].append(anchor.get("reason") or "Insufficient through-cycle multiple history. DCF only.")
         cycle_paths = profile in CYCLE and len(inputs) == 3 and all("sustainable_net_margin" in x for x in inputs.values())
         if profile in CYCLE and not cycle_paths:
@@ -533,7 +536,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 from app.valuation_model.stress import conversion_history, stress_cash
                 stress = stress_cash(quarters, case_conv, discount.cost_of_equity, sp, at, target_date,
                                      shares, px.close, sbc_ratio, income_anchor, reserves["limit"] if reserves else 0.,
-                                     dcf, conversion_history(fins), sales_path=scale, financing=financing,
+                                     dcf, conversion_history(fins, operating_tax=nvidia.TAX if operating_check else None),
+                                     sales_path=scale, financing=financing,
                                      prefund=pricing is alphabet_market)
                 method["cash_stress"] = stress
                 if stress["crosses_price"]:
@@ -589,6 +593,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 limit = alphabet_cash.liquidity()["limit"]/1e9
                 method["warnings"].append(f"Peak cash need including the purchase buffer is ${peak/1000:.1f}B of a modeled "
                                           f"${limit:.1f}B limit. This assumes access to government bonds.")
+        if operating_check:
+            nvidia.apply_check(method, scenarios, px.close, at, target_date)
         complete = all(s["multiple_value"] is not None for s in scenarios.values())
         prefer_multiple = pricing is not None or (cyclical and profile != "equipment") or profile == "earnings"
         use_multiple = prefer_multiple and complete
@@ -638,7 +644,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             prices = [value for s in scenarios.values() for value in
                       (s["multiple_value"], s["dcf"]["price_at_horizon"]) if value is not None]
             driver = (assignment or {}).get("driver", "Check growth duration, capital spending and the multiple.")
-            message = (f"Base DCF ${base_dcf:,.2f} vs {'P/S' if sales else 'P/E'} ${base_multiple:,.2f}. "
+            label = nvidia.CHECK if operating_check else ("P/S" if sales else "P/E")
+            message = (f"Base DCF ${base_dcf:,.2f} vs {label} ${base_multiple:,.2f}. "
                        f"Entry deferred. {driver}")
             method["disagreement"] = dict(message=message, low=min(prices), high=max(prices),
                 reference=scenarios["base"]["blended"], dcf=base_dcf, multiple=base_multiple)

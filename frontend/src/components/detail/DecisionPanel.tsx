@@ -78,11 +78,13 @@ function ScenarioLegsTable({
   probabilities,
   basis,
   alphabet,
+  operatingCheck,
 }: {
   scenarios: NonNullable<NonNullable<Decision['price_target']>['scenarios']>;
   probabilities: Record<string, number | string>;
   basis: PtBasis;
   alphabet?: boolean;
+  operatingCheck?: boolean;
 }) {
   const cols = SCENARIO_ORDER.filter((s) => scenarios[s]);
   if (cols.length === 0) return null;
@@ -90,7 +92,7 @@ function ScenarioLegsTable({
   const dcfOf = (s: string) => (op ? scenarios[s]?.dcf_operating : scenarios[s]?.dcf);
   const segment = !op && cols.every(s => scenarios[s].check_price != null);
   const multOf = (s: string) => (op ? scenarios[s]?.multiple_operating : segment ? scenarios[s]?.check_price : scenarios[s]?.multiple);
-  const comparison = alphabet ? 'EV/EBITDA check' : segment ? 'Forward EV/EBITDA check' : 'Multiple value';
+  const comparison = operatingCheck ? 'Operating P/E check' : alphabet ? 'EV/EBITDA check' : segment ? 'Forward EV/EBITDA check' : 'Multiple value';
   const cashLabel = segment ? 'DCF sensitivity' : 'DCF at target date';
   const blendOf = (s: string) => (op ? scenarios[s]?.blended_operating : scenarios[s]?.blended);
   const hasMultiple = !op && cols.some((s) => multOf(s) != null);
@@ -209,6 +211,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
   const plan = pt.method?.cash_plan;
   const guide = plan?.guidance.capex_margin;
   const google = pt.method.market_model?.version === 'googl-operating-1' ? pt.method.market_model : undefined;
+  const check = pt.method.operating_check;
   const base = google?.cases.base;
   const first = plan?.first_quarters.base;
   const policy = pt.method?.financing?.policy;
@@ -261,7 +264,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
       {pt.method?.status === 'review_required' && pt.scenarios && Object.keys(pt.scenarios).length > 0 &&
         pt.probabilities?.source !== 'financial reconciliation required' &&
         <details className="valuation-cases"><summary>Inspect unpublished scenarios</summary>
-          <ScenarioLegsTable scenarios={pt.scenarios} alphabet={!!google} probabilities={{}} basis="gaap" />
+          <ScenarioLegsTable scenarios={pt.scenarios} alphabet={!!google} operatingCheck={!!check} probabilities={{}} basis="gaap" />
         </details>}
       <span style={{ color: 'var(--color-ink-3)' }}>Last calculation {pt.as_of} · forecast {pt.forecast_as_of || 'unavailable'}</span>
     </div>
@@ -348,7 +351,9 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
           to reach <b>{(100*pt.method.market_model.cases.base.required_margins['12']).toFixed(1)}% of sales</b> by year seven in the base case.
           Current operating cash flow is {(100*pt.method.market_model.operating_cash_margin).toFixed(1)}% of sales before capital spending.
         </p>}
-        {pt.scenarios && <ScenarioLegsTable scenarios={pt.scenarios} alphabet={!!google} probabilities={pt.probabilities} basis={basis} />}
+        {check && basis === 'gaap' && <p>Only cash flows set the target. At a steady {check.pe.toFixed(2)}× operating P/E,
+          base earnings of ${check.second_eps.base.toFixed(2)} per share would imply <b>${(check.pe * check.second_eps.base).toFixed(2)}</b>.</p>}
+        {pt.scenarios && <ScenarioLegsTable scenarios={pt.scenarios} alphabet={!!google} operatingCheck={!!check} probabilities={pt.probabilities} basis={basis} />}
         {hasOperating && (
           <p style={{ fontSize: 'var(--text-micro-plus, 10.5px)', color: 'var(--color-ink-3)', margin: '6px 0 0', fontStyle: 'italic' }}>
             {basis === 'operating'
@@ -368,6 +373,10 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
         {(pt.method.warnings || []).map((warning) => <p key={warning} style={{ fontSize: 'var(--text-caption, 11px)', color: 'var(--color-ink-2)' }}>{warning}</p>)}
         <details className="valuation-assumptions" style={{ fontSize: 'var(--text-caption, 11px)', lineHeight: 1.6, color: 'var(--color-ink-2)', marginTop: 8 }}>
           <summary style={{ cursor: 'pointer' }}>Why this model and these assumptions</summary>
+          {check && <p>The check divides the ${check.price.toFixed(2)} close by ${check.first_eps.toFixed(2)} of operating earnings per share
+            over the next year, then applies that multiple to the following year in each scenario.
+            Operating earnings exclude investment gains, include stock compensation and assume {(100*check.normalized_tax).toFixed(0)}% tax.
+            The implied GAAP P/E divides each DCF target by its projected GAAP earnings. Both methods depend on the same growth assumptions.</p>}
           {google && base && <p>The eight most recent post-filing closes set the base multiple. The bear and bull cases apply historical
             repricing of {((google.cash.factors.bear-1)*100).toFixed(0)}% and +{((google.cash.factors.bull-1)*100).toFixed(0)}%.
             The check uses {google.earnings.median.toFixed(1)}× operating income plus estimated depreciation and adjusts for net debt and preferred stock.
@@ -395,7 +404,8 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
               {basis === 'gaap' && !pt.method.market_model && scenario.w_dcf != null && <> · DCF weight {(scenario.w_dcf * 100).toFixed(0)}%</>}
             </p>;
           })}
-          <p>{pt.method.comparable_anchor?.source}. {pt.method.comparable_anchor?.reason}</p>
+          {(pt.method.comparable_anchor?.source || pt.method.comparable_anchor?.reason) &&
+            <p>{pt.method.comparable_anchor.source} {pt.method.comparable_anchor.reason}</p>}
           {Boolean(pt.method.comparable_anchor?.constituents?.length) && <p>Peers: {pt.method.comparable_anchor?.constituents?.map((c) => `${c.ticker} ${c.pe.toFixed(1)}× (weight ${c.weight.toFixed(2)})`).join(' · ')}</p>}
           <p>Cash conversion: {pt.method.cash_conversion?.observed_conversion?.toFixed(2) ?? '—'}× · {pt.method.cash_conversion?.source} · {pt.method.cash_conversion?.start} to {pt.method.cash_conversion?.end}.</p>
           {pt.method.share_funding && <p>

@@ -102,6 +102,9 @@ const API_BASE = '/api';
 // generous — its job is only to ensure a dropped/stuck connection eventually REJECTS instead of
 // hanging forever (the failure mode that silently stalled the old client-side Run All).
 const REQUEST_TIMEOUT_MS = 15 * 60 * 1000;
+// The full House chain runs sequentially. Its final judge may still be working
+// after 15 minutes. Keep the request alive so scoring and publication can run.
+const ANALYSIS_TIMEOUT_MS = 60 * 60 * 1000;
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -273,6 +276,10 @@ export interface PriceTargetInfo {
     target_date?: string;
     selected?: string;
     assignment?: {primary:string; check:string; driver:string; profile:string};
+    operating_check?: {
+      version:string; normalized_tax:number; price:number; pe:number; first_eps:number;
+      second_eps:Record<string,number>; basis:string;
+    };
     disagreement?: {message:string; low:number; high:number; reference:number; check?:{explanation:string[]}};
     explicit_reinvestment?:boolean;
     cash_plan?: {
@@ -611,6 +618,7 @@ export const api = {
     ) =>
       request<AnalysisRunResult>('/analysis/run', {
         method: 'POST',
+        signal: AbortSignal.timeout(ANALYSIS_TIMEOUT_MS),
         body: JSON.stringify({
           ticker,
           force: options.force ?? false,

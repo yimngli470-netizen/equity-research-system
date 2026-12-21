@@ -107,6 +107,8 @@ class ValuationAgent(BaseAgent):
             extra["multiples_policy"] = "cycle-matched-v2" if (
                 not assignment and stock and stock.archetype == "cyclical-commodity"
             ) else "earnings_yield_v1"
+        if (assignment or {}).get("check_policy"):
+            extra["multiples_policy"] = assignment["check_policy"]
         peers = (await db.execute(select(Forecast.ticker, Forecast.as_of, Forecast.projections)
             .join(Stock, Stock.ticker == Forecast.ticker)
             .where(Stock.industry == stock.industry if stock else False)

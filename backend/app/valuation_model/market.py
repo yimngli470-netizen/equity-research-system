@@ -5,7 +5,10 @@ from .model_replay import positive
 
 
 def pricing_route(ticker, assignment):
-    from . import alphabet_market, amazon_house
+    from . import alphabet_market, amazon_house, nvidia
+
+    if nvidia.applies(ticker, assignment):
+        return dict(assignment, check=nvidia.CHECK, check_policy=nvidia.VERSION)
 
     if ticker == "GOOGL" and (assignment or {}).get("profile") == "reinvestment":
         return dict(assignment, price_model=alphabet_market.MODEL, primary=alphabet_market.PRIMARY,

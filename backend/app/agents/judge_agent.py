@@ -29,7 +29,21 @@ class JudgeAgent(BaseAgent):
         self._prepared_packet = None
         self._review_input = packet
         context = await build_judge_context(db, ticker)
-        if ticker == "GOOGL" and packet.get("market_model"):
+        if ticker == "NVDA" and packet.get("operating_check"):
+            from datetime import date
+            from app.valuation_model.nvidia import guidance
+            context += """
+Review all three funded DCF targets, cash conversion, maturity assumptions and implied GAAP
+P/Es. Only the DCF prices receive probabilities. The operating_check holds today's forward
+operating multiple on base earnings constant across all scenarios. It isolates the impact
+of realized operating growth, shares the forecast with DCF, and cannot validate intrinsic
+value or prove a discount. No peer premium applies. Review stock compensation, the absence
+of repeated equity gains and the risks to margins and collections. Challenge unsupported
+inputs. State the required top-level leaning even if entry is deferred.
+"""
+            context += guidance((packet.get("cases", {}).get("base", {}).get("dcf_conversion_window") or {}).get("end"),
+                                date.today())
+        elif ticker == "GOOGL" and packet.get("market_model"):
             market = packet["market_model"]
             spending = {name: round(case["fy2027_capex"]/1000, 2) for name, case in market["cases"].items()}
             context += f"""

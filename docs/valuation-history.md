@@ -59,3 +59,38 @@ A later filing, conflicting guidance or stale inputs require a refreshed source 
 The GOOGL forecast, cache and target use the same dated instructions. The October outlook applies to the September 2026 filing through February 15, 2027 at most. An explicit House capex estimate in nominal US dollars for calendar 2027 scales the seasonal spending in forecast quarters 2–5 only. The January–December total is a model assumption. The issuer gave direction only. The quarterly cash path is reconciled again before publication.
 
 An archived House Hold can stand even if the judge refuses probabilities. The company brief can show an unweighted range from the corresponding reviewed and reconciled market scenarios. This requires the same forecast, share prices, cases and no other blocking finding. The range is excluded from the target, scoring and entry decisions. An actual share distribution still prevents price comparisons. A reference to commercial distribution in a different passage from a security conversion is insufficient.
+
+## NVIDIA
+
+### How to read the two figures
+
+On the structural-growth route the **multi-stage equity DCF** sets the 12-month House target. The **constant forward operating P/E** checks the price under a particular market assumption. The two methods answer different questions. [Credit Suisse used a forward earnings multiple in 2023](https://pages.cetera.com/rs/211-FLX-077/images/CS_US%20TopPicks_FEB%202023.pdf#page=53). [Phillip Securities in November 2026](https://www.poems.com.sg/stock-research/NVDA/) showed how a change in the cost of capital could lower its price target despite stronger expected revenue. No broker target, analyst rating or commentary feeds the calculations.
+
+The December 17 report took a two-company forward earnings multiple of 26.36×, applied an additional growth and profitability premium and obtained 30.78×. On projected earnings of $22.82 that produced $702.29 against a $171.56 base DCF. That comparison required a large rerating. The new sensitivity isolates earnings growth at the issuer's own starting multiple.
+
+- Each quarter's operating earnings per share use operating income times 0.83, divided by funded diluted shares. The 17% normalized tax rate cancels from the price ratio. The operating measure retains stock compensation and excludes gains on securities. It differs from reported GAAP EPS and company-adjusted EPS.
+- Divide the dated close by the **base** operating EPS forecast over months 1–12. Multiply that one P/E by each case's operating EPS over months 13–24. Prorate partial quarters. Using a separate starting multiple for every scenario would cancel out some of the economic differences being tested.
+- DCF uses aggregate operating cash flow less purchases of equipment and intangibles over the last eight filed quarters, divided by after-tax operating profit. Apply this cash conversion to recurring modeled net income during the explicit period. This is a cash proxy. Company-reported FCF also deducts certain principal payments. Model buyback costs and dilution, the sales path after year three, mature net margin and growth funded from retained earnings. The figure at the 12-month horizon excludes intervening distributions.
+- Only the DCF receives the judge's scenario weights. The check shares the operating forecast and cannot independently establish fair value. An invalid check prevents publication. The existing 35% ratio test or a material split across the reference price still flags disagreement. The judge can challenge the scenarios or defer entry. Old peer-based decisions retain their original inputs.
+
+The [October 2026 quarterly filing](https://www.sec.gov/Archives/edgar/data/1045810/000104581026000101/nvda-20261025.htm) reports $25.474B of equity gains over nine months, $390B of multiyear supply commitments and weaknesses in controls. The [November earnings release](https://investor.nvidia.com/news/press-release-details/2026/NVIDIA-Announces-Financial-Results-for-Third-Quarter-Fiscal-2027/) and [call, page 7](https://s201.q4cdn.com/141608511/files/content_files/NVDA-3Q27-Earnings-Transcript.pdf#page=7) separate the extra week in fiscal Q4 from management's conditional FY2028 outlook. These instructions apply only to this filing from December 9 through February 15, 2027. The forecast fingerprint changes when the dated guidance expires.
+
+### Historical comparison
+
+The [NVIDIA filing series](../backend/app/valuation_model/nvidia_filings.csv) contains 44 observations from January 2016 through October 2026, each linked to the original 10-Q or 10-K. All amounts and shares are in millions. Compute trailing amounts from the preceding annual statement plus current YTD minus the comparative YTD in the same filing. Q4 flows are annual less nine months. Diluted share counts use the quarter's weighted average, split-adjusted by 40 before the 2021 split and by 10 until the 2024 split. Q4 shares use a day-weighted estimate from annual and nine-month averages. Net debt deducts cash and marketable securities, excluding separately identified public equity from FY2026 year-end. The January 2016 filing predates the local price series. Add a verified row for each later filing before extending this historical panel.
+
+The first available close strictly after each filing sets the observation date. Use the latest quarter scaled to 52 weeks as the next annual run rate. Price at unchanged operating P/E or P/S scales the starting price by the ratio of that run rate to the trailing year, with shares fixed. Same-day values for these two checks would be circular and are omitted. Rolling multiple models instead use earlier observations and apply the run-rate **sales** growth factor once. DCF reconstructions use that starting sales growth, 30%, 40% or 50% mature operating margin and the common ten-year assumptions above. The historical archive lacks the original forward forecasts. These tests measure simple proxies. Only prospective Track Record entries can measure the live strategy.
+
+Eight prior filings, first forecast May 2018, prices through December 18, 2026. Errors use the observed 12-month close as denominator. The four 2026 forecasts have no settled outcome.
+
+| Price reconstruction | Mean absolute error, 31 observations | Median absolute error | Mean absolute error, 12 starts since 2023 |
+| --- | ---: | ---: | ---: |
+| EV / gross profit | 41.6% | 47.8% | 35.7% |
+| Rolling P/S | 42.7% | 47.6% | 40.7% |
+| Unchanged P/S | 43.8% | 44.6% | 30.6% |
+| Unchanged operating P/E | 46.8% | 34.8% | 25.6% |
+| Rolling GAAP P/E | 50.6% | 54.4% | 39.0% |
+| Mechanical DCF, 40% mature margin | 67.0% | 70.3% | 64.2% |
+| Unchanged share price | 45.8% | 43.4% | 41.2% |
+
+EV/gross profit had the lowest mean error across the full period, but its median miss was large. The operating P/E check beat an unchanged price on 11 of 12 recent starts and only 7 of 19 earlier starts. The 2023 split is descriptive and the one-year periods overlap. Neither the economic DCF nor the operating P/E check has established a reliable trading advantage.

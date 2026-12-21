@@ -38,9 +38,13 @@ METHODS = {
 }
 MARGINS = {"dcf10": .10, "dcf15": .15, "dcf20": .20}
 ALPHABET_MARGINS = {"dcf25": .25, "dcf30": .30, "dcf35": .35}
+NVIDIA_MARGINS = {"nvDcf30": .30, "nvDcf40": .40, "nvDcf50": .50}
 LABELS = {key: v[0] for key, v in METHODS.items()} | {
     key: f"DCF · {margin:.0%} mature margin" for key, margin in (MARGINS | ALPHABET_MARGINS).items()
-} | {"flat": "Price only"}
+} | {
+    key: f"Run-rate DCF · {margin:.0%} mature margin" for key, margin in NVIDIA_MARGINS.items()
+} | {"nvRunPE": "Unchanged operating P/E · run rate", "nvRunSales": "Unchanged P/S · run rate",
+     "flat": "Price only"}
 
 
 def valid(x):
@@ -147,6 +151,44 @@ def ordinary_panel(ticker, rows, quotes):
     return result
 
 
+def nvidia_panel(quotes):
+    """Original NVIDIA filings, in millions of USD and split-adjusted diluted shares."""
+    from .nvidia import TAX
+
+    result = []
+    previous = date(2015, 10, 25)  # Quarter preceding the first 10-K in the series.
+    with Path(__file__).with_name("nvidia_filings.csv").open() as src:
+        for record in csv.DictReader(src):
+            filed = date.fromisoformat(record.pop("filed"))
+            if not quotes.days or filed >= quotes.days[-1]:
+                break
+            period = date.fromisoformat(record.pop("period"))
+            url = record.pop("url")
+            days = (period - previous).days
+            # A missing close must never lengthen the following fiscal quarter.
+            previous = period
+            d = quotes.at(filed + timedelta(days=1))
+            if not d:
+                continue
+            r = {k: float(v) if v else None for k, v in record.items()}
+            if (days not in (91, 98) or not period < filed < d
+                    or not url.startswith("https://www.sec.gov/Archives/edgar/data/1045810/")
+                    or not all(valid(x) for x in r.values())
+                    or not 21000 < r["shares"] < 28000
+                    or not 0 < r["oi"] <= r["gross"] <= r["sales"]
+                    or not 0 < r["q_oi"] <= r["q_sales"] <= r["sales"] or r["capex"] < 0
+                    or (result and d <= result[-1]["date"])):
+                raise ValueError("Inconsistent NVIDIA filing history")
+            # Apply the identical normalized tax rate to both periods. It cancels
+            # in the constant-multiple forecast and excludes equity portfolio gains.
+            run_sales = r["q_sales"] * 364 / days
+            result.append(dict(**r, date=d, period=period, filed=filed, url=url, price=quotes.close[d],
+                               fcf=r["cfo"] - r["capex"], operating=r["oi"] * (1 - TAX),
+                               quarter_days=days, run_operating=r["q_oi"] * (1 - TAX) * 364 / days,
+                               run_sales=run_sales, run_growth=run_sales / r["sales"] - 1))
+    return result
+
+
 def alphabet_panel(quotes):
     """GOOGL post-filing closes with all classes in Class A equivalent split units."""
     result = []
@@ -233,6 +275,15 @@ def estimates(r, sample, financial=False):
     out = {}
     if not positive(r["shares"]):
         return out
+    nvidia = "run_growth" in r
+    trend = r.get("run_growth") if nvidia else r.get("yoy")
+    if nvidia and not financial and positive(r["price"]):
+        # These two hypotheses use the starting close. A same-day estimate
+        # would be circular. Hold shares and the observed multiple constant.
+        for key, field in (("nvRunPE", "operating"), ("nvRunSales", "sales")):
+            forward = r.get("run_" + field)
+            if positive(forward) and positive(r.get(field)):
+                out[key] = [None, r["price"] * forward / r[field]]
     for key, (_, metric, enterprise) in METHODS.items():
         if financial and key not in ("book", "earnings"):
             continue
@@ -243,17 +294,19 @@ def estimates(r, sample, financial=False):
         if not mult:
             continue
         fit = mult * r[metric]
-        growth = r.get("yoy")
+        growth = trend
         # Book is a balance, so hold constant. Do not project financial earnings from sales.
         if key == "book" or financial:
             growth = 0
         out[key] = [(fit - net) / r["shares"],
                     (fit * (1+growth) - net) / r["shares"] if valid(growth) and -1 < growth <= 1 else None]
     if (not financial and positive(r["sales"]) and valid(r["netdebt"]) and valid(r["oi"])
-            and valid(r["yoy"]) and -.5 <= r["yoy"] <= 1 and abs(r["oi"]) <= r["sales"]):
+            and valid(trend) and -.5 <= trend <= 1 and abs(r["oi"]) <= r["sales"]):
         margins = (MARGINS | ALPHABET_MARGINS) if "operating" in r else MARGINS
+        if nvidia:
+            margins = NVIDIA_MARGINS
         for key, margin in margins.items():
-            out[key] = value_dcf(r, margin)
+            out[key] = value_dcf(r, margin, growth=trend)
     return {k: [v if positive(v) else None for v in pair] for k, pair in out.items() if any(map(positive, pair))}
 
 
@@ -302,7 +355,10 @@ def report(stock, rows, prices, window=8, forecast=None, target=None):
     quotes = Quotes(prices)
     ticker = stock.ticker
     latest = quotes.days[-1] if quotes.days else None
-    panel = ordinary_panel(ticker, sorted(rows, key=lambda r: r.period_end_date), quotes)
+    # NVDA's quarter run rates and liquid assets require the dated issuer
+    # supplement. Never extend them with an incompatible local denominator.
+    panel = (nvidia_panel(quotes) if ticker == "NVDA" else
+             ordinary_panel(ticker, sorted(rows, key=lambda r: r.period_end_date), quotes))
     special = None
     amazon_through = None
     if ticker == "GOOGL" and latest:

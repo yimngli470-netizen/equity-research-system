@@ -90,6 +90,7 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                                    for p in anchor["constituents"]], key=lambda p: p["ticker"])}
     return dict(**{k: method[k] for k in ("cash_plan", "financing", "earnings_reference") if method.get(k)},
                 **({"market_model": method["market_model"]} if method.get("market_model") else {}),
+                **({"operating_check": method["operating_check"]} if method.get("operating_check") else {}),
                 **({"reverse_dcf": hurdle} if hurdle else {}),
                 **({"peer_basket": peers} if peers else {}),
                 **({"treasury": method["treasury"]} if method.get("treasury") else {}),

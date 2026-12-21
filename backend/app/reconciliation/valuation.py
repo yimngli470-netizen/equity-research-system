@@ -211,6 +211,16 @@ def pricing(audit, value, judge):
         return
     try:
         peer_check(audit, method, cases, packet)
+        if method.get("operating_check") or packet.get("operating_check"):
+            evidence = method["operating_check"]
+            if (evidence != packet["operating_check"] or evidence["version"] != method["assignment"]["check_policy"]
+                    or evidence["price"] != value["price_at"]):
+                raise ValueError("Operating P/E assumptions changed after review")
+            for name, case in cases.items():
+                if case["w_dcf"] != 1 or case["multiple_pe"] != evidence["pe"]:
+                    raise ValueError("Inconsistent operating multiple or DCF weight")
+                audit.compare("operating_pe", name+" price", case["multiple"],
+                              evidence["price"] * evidence["second_eps"][name] / evidence["first_eps"], .00501)
         for name, case in cases.items():
             w = case["w_dcf"]
             if not numeric(w) or not 0 <= w <= 1:

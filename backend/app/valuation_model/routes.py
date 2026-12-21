@@ -85,6 +85,14 @@ def directions(route):
 
 def forecast_directions(ticker, route, period, at):
     """The prompt, cache and target must all refer to the very same dated instructions."""
+    from . import nvidia
+    if nvidia.applies(ticker, route):
+        return (directions(dict(route, check=nvidia.CHECK))
+                + " Keep stock compensation in costs. Assume no speculative future investment gains. "
+                  "Explain the bridge from operating profit to recurring net income. Cash conversion "
+                  "uses operating profit after a normalized 17% tax. The price check assumes no change "
+                  "in the company's own forward multiple. No peer premium."
+                + nvidia.guidance(period, at))
     if ticker != "GOOGL" or (route or {}).get("profile") != "reinvestment":
         return directions(route)
     from datetime import date

@@ -211,12 +211,13 @@ function Returns({points, model, label}: {points: Point[]; model: string; label:
 
 
 function Comparison({data}: {data: Report}) {
-  const keys = Object.keys(data.labels);
   const google = data.ticker === 'GOOGL';
-  const [first,setFirst] = useState(google ? 'ocf' : keys[0]);
-  const [second,setSecond] = useState(google ? 'ebitda' : keys[1]);
+  const nvidia = data.ticker === 'NVDA';
+  const [forward,setForward] = useState(google || nvidia);
+  const keys = Object.keys(data.labels).filter(k => forward || !['nvRunPE','nvRunSales'].includes(k));
+  const [first,setFirst] = useState(nvidia ? 'nvRunPE' : google ? 'ocf' : keys[0]);
+  const [second,setSecond] = useState(nvidia ? 'gross' : google ? 'ebitda' : keys[1]);
   const [year,setYear] = useState('all');
-  const [forward,setForward] = useState(google);
   const a = keys.includes(first) ? first : keys[0];
   const b = keys.includes(second) && second !== a ? second : keys.find(k => k !== a)!;
   const displayDate = (p: Point) => forward ? p.targetDate : p.date;
@@ -281,6 +282,10 @@ function Comparison({data}: {data: Report}) {
       </div>)}</div>
       <p>Scored on {count} of {points.length} dates with both estimates and an observed close. Lower absolute percentage error is better. Price only uses {forward?'the starting price.':'the preceding filing close.'}</p>
     </> : <p>{pending ? 'These targets are still pending and do not count toward the scores.' : 'No matched outcomes in this view. Try another model or year.'}</p>}
+    {nvidia && <p>{forward
+      ? 'The replay annualizes the latest quarter over 52 weeks. Unchanged multiples use the starting price, so they only appear for future targets. Other multiples use earlier filing dates.'
+      : 'Historical multiples use earlier filing dates. The operating P/E excludes investment gains and applies a 17% tax rate.'}
+      {' '}The historical DCF uses a fixed margin path. The live House models growth, dilution and cash separately in each case.</p>}
     {google && <p>Both House multiples measure the business before capital spending. The replay carries forward sales growth and margins.
       {pair.includes('operatingPE') && ' Operating P/E uses operating income after an assumed 21% tax.'}
       {pair.includes('cloudMix') && ' Cloud sales get 1.25× the weight of other sales.'}</p>}

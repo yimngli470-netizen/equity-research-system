@@ -92,6 +92,9 @@ async def before_target(db, ticker, forecast_id, values, judge, at):
                     or (method.get("reserve_tests") or {}).get(name) != reserve):
                 audit.add("block", "reserve_source", "The draw is missing a matching filed cash balance.")
             audit.compare("reserve_cash", name + " cash", reserve.get("cash"), source.get("cash_and_equivalents"), .01)
+    if ticker == "NVDA" and values["scenarios"] and (method.get("assignment") or {}).get("profile") == "structural":
+        from .nvidia import check
+        check(audit, rows, values, at)
     if values["scenarios"] and (method.get("market_model") or (method.get("assignment") or {}).get("price_model")):
         if ticker == "GOOGL":
             from .alphabet_market import inputs

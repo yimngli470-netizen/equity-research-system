@@ -5,7 +5,7 @@ from .equity import equity_dcf
 from .funding import funded_share_path
 
 
-def conversion_history(rows):
+def conversion_history(rows, *, operating_tax=None):
     out = []
     for label, block in (("recent", rows[:4]), ("prior", rows[4:8])):
         if len(block) != 4 or any(number(r.free_cash_flow) is None or number(r.net_income) is None for r in block):
@@ -13,6 +13,8 @@ def conversion_history(rows):
         if not consecutive(block):
             continue
         income, cash = sum(r.net_income for r in block), sum(r.free_cash_flow for r in block)
+        if operating_tax is not None:
+            income = sum(r.operating_income for r in block) * (1-operating_tax)
         out.append(dict(window=label, end=str(block[0].period_end_date), income=income,
                         free_cash_flow=cash, conversion=cash/income if income > 0 else None))
     return out
