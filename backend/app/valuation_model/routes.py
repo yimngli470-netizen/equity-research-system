@@ -83,6 +83,30 @@ def directions(route):
             " Omit unsupported estimates instead of guessing. Python calculates all prices.")
 
 
+def forecast_directions(ticker, route, period, at):
+    """The prompt, cache and target must all refer to the very same dated instructions."""
+    if ticker != "GOOGL" or (route or {}).get("profile") != "reinvestment":
+        return directions(route)
+    from datetime import date
+    from .alphabet_cash import PERIOD, FILED, guidance
+    from .market import pricing_route
+
+    text = directions(pricing_route(ticker, route))
+    if str(period) != PERIOD or not date.fromisoformat(FILED) <= at <= date(2027, 2, 15):
+        return text
+    info = guidance()
+    return (text + " Both market multiples are before capital expenditure. After-capex cash funds "
+            "the share path and a separate equity DCF. Do not infer a probability from a multiple. "
+            f"Alphabet's {info['date']} earnings call ({info['source']}) maintained FY2026 capex "
+            "of $195–205B and expected a significant FY2027 increase without a dollar figure. "
+            "The midpoint less filed YTD purchases gives $68.047B for Q4 2026. This dated evidence "
+            "covers capex only. Do not assign it an EPS guidance ID. In EACH valuation_inputs, include "
+            "fy2027_capex_usd, your independent estimate of calendar 2027 spending in whole US dollars, "
+            "and explain it in basis. Reconcile any departure from that direction. This number is your "
+            "assumption, never numeric issuer guidance. It sets the spending total for forecast quarters "
+            "2–5. Still supply the three rolling margin assumptions for seasonal allocation and later years.")
+
+
 def validate_inputs(route, assumptions):
     """No hidden clamping of malformed forecasts. Omission is an explicit fallback."""
     if not route or route["profile"] in ("bank", "fund", "reit", "utility"):

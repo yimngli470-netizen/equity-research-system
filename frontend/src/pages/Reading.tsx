@@ -16,6 +16,7 @@ type Brief = {
   thesis?: string; driver?: string; next_test?: string; next_event?: string; period?: string;
   view?: {label: string; ownership?: string; entry: string; review?: string};
   metrics: [string,string][]; risks: Risk[]; target: number|null; target_day?: string; reference_only: boolean;
+  conditional?: {low: number; base: number; high: number; check: number; dcf: number; spending: number; conflict: boolean};
   implied?: {required: number; modeled: number; years: number; price: number; date: string};
   independent: {author: string; verdict: string; near: number|null; price: number|null; due?: string; driver?: string; blocked: boolean}[];
   disputes: {title: string; driver?: string; test?: string}[];
@@ -121,7 +122,8 @@ export function CompanyBrief({ticker}:{ticker:string}) {
   const r = data?.rows.find(x=>x.ticker===ticker);
   if (!r) return <p className="rd-empty" role="status">{data===undefined?'Loading the decision brief…':'Summary unavailable. Open the dated reports below.'}</p>;
   const v = r.view;
-  const blocked = r.reference_only;
+  const band = r.conditional;
+  const blocked = r.reference_only && !band;
   const hurdle = r.implied;
   const watch = r.risks.find(x=>x.kind!=='monitor');
   const test = r.next_test || r.risks[0]?.text;
@@ -131,9 +133,11 @@ export function CompanyBrief({ticker}:{ticker:string}) {
     <div className="rd-context"><strong><i/>{levels[r.level]}</strong><span>House review · {r.day||'unavailable'}</span>
       <Link to="/portfolio">{r.held ? (r.weight==null?'In portfolio':pct(r.weight)+' estimated weight'):'Portfolio'} ↗</Link></div>
     <div className="rd-verdict">
-      <div><span>Ownership · 1–3 years</span><b>{v?.ownership||'Unrated'}</b><small>{blocked?'Provisional':'House thesis'}</small></div>
-      <div><span>New entry</span><b>{blocked?'Deferred':v?.entry||'Unrated'}</b><small>{blocked?'Evidence under review':v?.label||'No rating'}</small></div>
-      <div><span>12-month {blocked?'reference':'house target'}</span><b>{price(r.target)}</b><small>{r.target_day?'Due '+r.target_day:'Valuation unavailable'}</small></div>
+      <div><span>Ownership · 1–3 years</span><b>{v?.ownership||'Unrated'}</b><small>{blocked?'Provisional':band?'House · '+v?.label:'House thesis'}</small></div>
+      <div><span>New entry</span><b>{blocked?'Deferred':v?.entry||'Unrated'}</b><small>{blocked?'Evidence under review':band?'Target withheld':v?.label||'No rating'}</small></div>
+      {band ? <div><span>12-month scenarios</span><b>${Math.round(band.low)}–${Math.round(band.high)}</b>
+        <small>Unweighted range</small></div> :
+        <div><span>12-month {blocked?'reference':'house target'}</span><b>{price(r.target)}</b><small>{r.target_day?'Due '+r.target_day:'Valuation unavailable'}</small></div>}
       <div><span>Next check</span><b>{r.next_event?.match(/\d{4}-\d\d-\d\d/)?.[0]|| (r.issue?'Data review':'Next filing')}</b><small>{r.period?'Financials to '+r.period:'Check source dates'}</small></div>
     </div>
     {r.issue && <div className="rd-notice"><b>Data check</b> {r.issue}</div>}

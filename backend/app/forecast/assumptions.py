@@ -119,10 +119,10 @@ async def build_assumptions_context(db: AsyncSession, ticker: str, drivers: Driv
     from app.measurement.adjusted_eps import latest_issuer_eps
     eps = await latest_issuer_eps(db, ticker)
     sections = [format_drivers_for_llm(drivers), eps.context()]
-    from app.valuation_model.routes import directions, route_for
+    from app.valuation_model.routes import forecast_directions, route_for
     route = route_for(ticker)
     if route:
-        sections.append(directions(route))
+        sections.append(forecast_directions(ticker, route, drivers.latest.end, date.today()))
     if route and route["profile"] == "reinvestment":
         from app.models.financial import Financial
         rows = (await db.scalars(select(Financial).where(Financial.ticker == ticker)

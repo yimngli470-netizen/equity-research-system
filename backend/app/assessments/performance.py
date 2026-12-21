@@ -48,10 +48,18 @@ def distribution_review(reports):
         if report.status != "published":
             continue
         text = report.body.get("report_markdown") or ""
-        if (re.search(r"\bclass [a-z]\s+(?:common )?shares?\b", text, re.I)
-                and re.search(r"\b(?:distribution|share dividend|dividend of one share)\b", text, re.I)
-                and re.search(r"\b(?:for (?:each|every)|per listed share|one.for.one|per share held today)\b", text, re.I)):
-            return True
+        # Require a local entitlement to securities. A share class, a conversion
+        # ratio for another investment and a distribution agreement can coexist.
+        normalized = re.sub(r"\s+", " ", text.translate(str.maketrans("", "", "*_\x60")))
+        event = (r"\b(?:share dividend|dividend of (?:one|a|\d+) (?:class [a-z] )?shares?|"
+                 r"distribution (?:of |in )?(?=[^.!?]{0,50}\b(?:class [a-z]|shares?|stock)\b)|"
+                 r"(?:stock|share|one.for.one|class [a-z]) distribution)\b")
+        for notice in re.finditer(event, normalized, re.I):
+            context = normalized[max(0, notice.start()-200):notice.end()+210]
+            if (re.search(r"\bclass [a-z] (?:common )?(?:shares?|stock)\b", context, re.I)
+                    and re.search(r"\b(?:for (?:each|every)|per listed share|one.for.one|1.for.1|"
+                                  r"per (?:existing |original )?share held(?: today)?)\b", context, re.I)):
+                return True
         if (re.search(r"\bspin[- ]?off\b|\bpost[- ]?spin\b", text, re.I)
                 and re.search(r"\b(?:combined value per (?:current|original) share|distribution date|"
                               r"shares? for (?:each|every)|one[- ]for[- ]one distribution)\b", text, re.I)):

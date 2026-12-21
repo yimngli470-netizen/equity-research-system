@@ -32,7 +32,7 @@ async def _fingerprint(db: AsyncSession, ticker: str) -> dict:
     from app.agents import fingerprints as fp
     stock = await db.get(Stock, ticker)
     from app.measurement.adjusted_eps import latest_issuer_eps
-    from app.valuation_model.routes import directions, route_for
+    from app.valuation_model.routes import forecast_directions, route_for
     markers = {
         "adjusted_eps": (await latest_issuer_eps(db, ticker)).marker(),
         "archetype": stock.archetype if stock else None,
@@ -48,7 +48,7 @@ async def _fingerprint(db: AsyncSession, ticker: str) -> dict:
     supplement = await filed_quarter(db, ticker)
     if supplement:
         markers["filed_quarter"] = supplement
-    instruction = directions(route_for(ticker))
+    instruction = forecast_directions(ticker, route_for(ticker), markers['financials'], date.today())
     if instruction:
         markers["house_method"] = instruction
     guidance = await guidance_marker(db, ticker)

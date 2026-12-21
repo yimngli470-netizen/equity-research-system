@@ -339,7 +339,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
           {typeof pt.wacc?.beta === 'number' ? ` (β ${(pt.wacc.beta as number).toFixed(2)})` : ''}
         </p>
         {google && base && <p>The base case prices {dollars(base.operating_cash*1e6)} of operating cash at {google.cash.median.toFixed(1)}×.
-          After {dollars(base.capex*1e6)} of capital spending, {base.operating_cash < base.capex ? 'the shortfall is' : 'cash left is'} <b>{dollars(Math.abs(base.operating_cash-base.capex)*1e6)}</b>.
+          After {dollars(base.capex*1e6)} of capital spending, {base.operating_cash < base.capex ? 'the shortfall is' : 'cash left is'} <b>{dollars(Math.abs(base.operating_cash-base.capex)*1e6)}</b>.{' '}
           {google.capital_conflict
             ? <>Entry is on hold. The model assumes {dollars(base.fy2027_capex*1e6)} of 2027 capex, below management’s expectation of growth from roughly $200B.</>
             : 'The DCF still constrains entry.'}</p>}

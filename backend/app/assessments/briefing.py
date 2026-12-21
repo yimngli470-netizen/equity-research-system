@@ -170,6 +170,43 @@ def dated_view(report):
     return house_view(report.verdict, b.get("judge_leaning"), b.get("report_markdown"))
 
 
+def challenged_prices(body, judge, view):
+    """Expose conditional market cases only. Never create a target, rating or new eligibility."""
+    from app.valuation_model.alphabet_market import MODEL
+    packet = judge.get("reviewed_scenarios") or {}
+    market = packet.get("market_model") or {}
+    audit = body.get("reconciliation") or {}
+    if (body.get("status") != "review_required" or body.get("targets") or body.get("method_disagreement")
+            or not view or view.get("review") or view.get("label") != "Hold" or view.get("entry") != "Wait"
+            or (judge.get("scenario_review") or {}).get("status") != "challenged"
+            or not str(next(iter(body.get("issues") or []), "")).startswith("Judge challenged the scenario range.")
+            or (body.get("assignment") or {}).get("price_model") != MODEL or market.get("version") != MODEL
+            or not body.get("forecast_id") or packet.get("forecast_id") != body["forecast_id"]
+            or not numeric(body.get("price_at")) or body["price_at"] != market.get("spot")
+            or not body.get("price_date") or body["price_date"] != market.get("quote_date")
+            or (audit.get("measures") or {}).get("market_cases") != 3
+            or any(f.get("level") != "existing" or f.get("code") != "withheld"
+                   for f in audit.get("findings", []))):
+        return None
+    cases = market.get("cases") or {}
+    saved = body.get("scenarios") or {}
+    values = []
+    for name in ("bear", "base", "bull"):
+        row, leg = cases.get(name) or {}, saved.get(name) or {}
+        price = row.get("primary")
+        if (not numeric(price) or price <= 0 or leg.get("blended") != price
+                or not numeric(row.get("check")) or row["check"] <= 0 or leg.get("check_price") != row["check"]
+                or not numeric(row.get("fy2027_capex")) or row["fy2027_capex"] <= 0
+                or not numeric(leg.get("dcf")) or leg["dcf"] <= 0):
+            return None
+        values.append(price)
+    if values != sorted(values):
+        return None
+    return dict(low=values[0], base=values[1], high=values[2], check=cases["base"]["check"],
+                dcf=saved["base"]["dcf"], spending=cases["base"]["fy2027_capex"]/1000,
+                conflict=market.get("capital_conflict") is True)
+
+
 def compare_views(old, view):
     if not old or not view:
         return None
@@ -319,6 +356,16 @@ async def briefing(db, ticker=None):
             issue = "A distribution affects the price comparison. Check the share basis."
         if not issue and day and (now.date() - day).days > 35:
             issue = "House research is over 35 days old."
+        conditional = challenged_prices(body, judge, view) if t == "GOOGL" and not issue else None
+        if conditional:
+            checks.insert(0, dict(title="Cash after capital spending",
+                driver=(f"The base operating cash estimate implies ${conditional['base']:.2f} per share. "
+                        f"EV/EBITDA implies ${conditional['check']:.2f}. Both precede capex. "
+                        f"The 12-month DCF after investment is ${conditional['dcf']:.2f}."),
+                test=(f"The model assumes ${conditional['spending']:.1f}B of 2027 capex. Alphabet expects significant "
+                      "growth from roughly $200B. Check the next spending outlook and cash left after capex."
+                      if conditional["conflict"] else
+                      "Check cash after capital spending against the next issuer outlook.")))
         code = (view or {}).get("review")
         pending = not view or not view.get("ownership") or bool(code) or body.get("status") != "ready"
         if not issue and pending and not gap and not checks and not (risk and risk["kind"] != "monitor"):
@@ -354,6 +401,10 @@ async def briefing(db, ticker=None):
         target = next(iter(body.get("targets") or []), {})
         reasons = judge.get("decisive_factors") or []
         thesis = concise(judge.get("verdict_summary") or (reasons[0] if reasons else None), 235)
+        if conditional and conditional["conflict"]:
+            thesis = ("The business can grow while cash available to shareholders shrinks. The judge withheld "
+                      "a price target because both market estimates leave out capital spending and the base "
+                      "case assumes it falls next year.")
         if issue and "cash" in issue.lower():
             thesis = None  # The preserved text can repeat the superseded figure.
         results.append(dict(ticker=t, name=labels.get(t), weight=weight, held=t in held, level=level, title=title,
@@ -363,7 +414,7 @@ async def briefing(db, ticker=None):
             next_test=test or concise(checkpoint, 220), next_event=None if test else concise(due, 75),
             independent=delta_summary(reports[key], distribution),
             target=target.get("usd") if body.get("status") == "ready" else None,
-            target_day=target.get("date"), reference_only=bool(pending or issue),
+            target_day=target.get("date"), reference_only=bool(pending or issue), conditional=conditional,
             driver=concise((body.get("assignment") or {}).get("driver"), 180)))
     # Within a tier, give a twofold increase in estimated exposure enough weight
     # to outrank a lower-exposure item one urgency step up.

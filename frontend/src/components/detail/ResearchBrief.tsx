@@ -128,10 +128,10 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
       {pricing?.peer && <p><b>Peer check.</b> {pricing.peer.largest} supplies {(100*pricing.peer.yield_share).toFixed(0)}% of the weighted earnings yield across {pricing.peer.count} peers. The comparison also uses house earnings forecasts.</p>}
       {market?.version === 'googl-operating-1' && <>
         <p>The base case is <b>{usd.format(market.cases.base.primary)}</b> at {market.cash.median.toFixed(1)}× operating cash flow.
-          EV/EBITDA gives {usd.format(market.cases.base.check)}. Only operating cash flow sets the market target.</p>
-        <p>Capital spending consumed {((1-market.filed_fcf/(market.filed_sales*market.operating_cash_margin))*100).toFixed(0)}% of the last four quarters’ operating cash.
+          EV/EBITDA gives {usd.format(market.cases.base.check)}. {ready ? 'Only the operating cash prices receive weights.' : 'These scenarios have no published target.'}</p>
+        <p>Capital spending consumed {((1-market.filed_fcf/(market.filed_sales*market.operating_cash_margin))*100).toFixed(0)}% of the last four quarters’ operating cash.{' '}
           {market.capital_conflict
-            ? 'The base case assumes spending falls in 2027. Alphabet expects a significant increase, so the target cannot support a new purchase.'
+            ? 'The base case assumes spending falls in 2027. Alphabet expects a significant increase, so these prices cannot support a new purchase.'
             : 'Both multiples can overstate the value to shareholders if spending stays high.'}</p>
       </>}
       {market?.version === 'amzn-segments-1' && <>

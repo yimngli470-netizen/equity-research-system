@@ -54,6 +54,24 @@ def test_spinoff_package_cannot_be_scored_against_only_the_parent():
     assert not distribution_review({"opus": report})
 
 
+def test_distribution_must_be_a_share_entitlement():
+    from app.assessments.performance import distribution_review
+    report = SimpleNamespace(status="published", body={})
+    for phrase in (
+        "Per Class A share. An investment converts one-for-one into Class A. Search distribution agreements.",
+        "A Class C share, a probability distribution and one-for-one conversion.",
+    ):
+        report.body["report_markdown"] = phrase
+        assert not distribution_review({"astra": report})
+    for phrase in (
+        "Distribution of one **Class C share** for each existing share.",
+        "A dividend of one share of new, non-voting Class C common stock for each outstanding Class A share.",
+        "One-for-one distribution of Class C shares.",
+    ):
+        report.body["report_markdown"] = phrase
+        assert distribution_review({"opus": report})
+
+
 def test_same_window_required_for_matched_rates():
     rows = [dict(key="a", author=a, correct=True, legacy=False, entry=1, mark=2, status="published",
                  ticker="X", excess=.12) for a in ("house","opus","astra")]

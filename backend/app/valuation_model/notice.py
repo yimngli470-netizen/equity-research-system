@@ -104,6 +104,11 @@ def valuation_notice(method, judge=None, *, current_route=None):
         explanation = issue.removeprefix("Judge challenged the scenario range.").strip()
         trigger = ((judge or {}).get("investment_action") or {}).get("review_trigger") or method.get("review_trigger")
         reason = _challenge_reason(method, explanation)
+        market = method.get("market_model") or {}
+        if (market.get("version") == "googl-operating-1" and market.get("capital_conflict")
+                and reviewed_liquidity(method.get("scenario_packet") or {})):
+            reason = ("Both market multiples exclude capital spending. The base case projects a decline in 2027 "
+                      "while Alphabet expects a significant increase. The judge withheld probabilities.")
         evidence = _next_evidence(trigger)
         extra = ("Review trigger from this report\n" + trigger.strip()
                  if isinstance(trigger, str) and trigger.strip() and trigger.strip() != evidence else "")

@@ -26,7 +26,7 @@ from app.valuation_model.equity import TailFundingGap, equity_dcf
 from app.valuation_model.funding import funded_share_path
 from app.valuation_model.wacc import build_wacc
 from app.valuation_model.review import scenario_packet, check_review
-from app.valuation_model.routes import CYCLE, SCALE_PROFILES, directions, route_for, validate_inputs, duration
+from app.valuation_model.routes import CYCLE, SCALE_PROFILES, forecast_directions, route_for, validate_inputs, duration
 from app.valuation_model.scale import scale_inputs
 from app.valuation_model.history import historical_anchor
 from app.assessments.differences import disagreement
@@ -322,12 +322,15 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         debt = next((r.total_debt for r in fins if r.total_debt is not None), 0)
         cap = px.close * shares
         prior_method = (f.input_fingerprint or {}).get("house_method")
-        if prior_method and prior_method != directions(instructions):
+        if prior_method and prior_method != forecast_directions(ticker, instructions, fins[0].period_end_date, at):
             raise ValueError("Company valuation instructions changed. Refresh the forecast and review first.")
         raw = (f.assumptions or {}).get("scenarios") or {}
         validate_inputs(assignment, raw)
         inputs = {n: (raw.get(n) or {}).get("valuation_inputs") or {} for n in ("base", "bear", "bull")} if assignment else {}
         reinvest = profile == "reinvestment" and all("operating_cash_margin" in x for x in inputs.values())
+        if (pricing is alphabet_market and str(fins[0].period_end_date) == alphabet_cash.PERIOD
+                and any("fy2027_capex_usd" not in terms for terms in inputs.values())):
+            raise ValueError("The forecast omitted a 2027 capex estimate. Check calendar spending in all three cases.")
         if pricing and (not reinvest or horizon_months != 12):
             raise ValueError(f"{ticker} needs a 12-month horizon and three funded reinvestment cases.")
         if profile == "reinvestment" and not reinvest:

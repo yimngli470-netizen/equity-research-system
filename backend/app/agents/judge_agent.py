@@ -30,7 +30,12 @@ class JudgeAgent(BaseAgent):
         self._review_input = packet
         context = await build_judge_context(db, ticker)
         if ticker == "GOOGL" and packet.get("market_model"):
-            context += """
+            market = packet["market_model"]
+            spending = {name: round(case["fy2027_capex"]/1000, 2) for name, case in market["cases"].items()}
+            context += f"""
+The actual FY2027 capex totals in USD billions by scenario are {spending}.
+The base multiple uses {len(market['anchors'])} filing closes. The {market['cash']['observations']}
+overlapping stress observations have a different purpose. Check calendar years separately from rolling years.
 Review the 12-month operating cash flow prices, their implied forward P/Es and the EV/EBITDA
 cross-check before assigning any weights. Treat both as conditional market prices. Both can
 overstate value when capital intensity rises. Check Search and Cloud margins, cash conversion,

@@ -123,6 +123,18 @@ def allocate(rows, terms, budget):
                 raise ValueError("Missing budget to allocate annual cash guidance.")
             for q in covered:
                 q[key] *= guide["remaining"]/total
+        if key == "capex_margin" and "fy2027_capex_usd" in terms:
+            from .alphabet_cash import guidance
+            annual = number(terms["fy2027_capex_usd"])
+            year = path[1:5]
+            if (guide != guidance() or annual is None or annual < 1e9 or not annual.is_integer() or
+                    [str(q["end_approx"])[:7] for q in year] != ["2027-03", "2027-06", "2027-09", "2027-12"]):
+                raise ValueError("Check Alphabet's fiscal 2027 capex amount, currency units and forecast periods.")
+            subtotal = sum(q["revenue"]*q[key] for q in year)
+            if subtotal <= 0:
+                raise ValueError("Missing FY2027 capital spending weights.")
+            for q in year:
+                q[key] *= annual / subtotal
         if any(not 0 <= q[key] <= 1 for q in path):
             raise ValueError("Reconciled cash margin is outside the supported range.")
     return path

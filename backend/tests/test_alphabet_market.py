@@ -141,3 +141,53 @@ def test_market_price_cannot_clear_a_cash_or_guidance_conflict():
     assert entry_support(target) is False
     target["method"]["disagreement"] = dict(reference=360., challenger=240.)
     assert entry_support(target) is None
+
+
+def test_issuer_spending_belongs_in_the_forecast_and_is_date_limited():
+    from app.valuation_model.routes import forecast_directions
+    from app.valuation_model.cash_budget import allocate
+    route = dict(profile="reinvestment", primary="Reinvestment DCF", check="Own trailing P/E", driver="test")
+    text = forecast_directions("GOOGL", route, PERIOD, AT)
+    assert text == forecast_directions("GOOGL", route, str(PERIOD), AT)
+    assert house.PRIMARY in text and house.CHECK in text and source.CALL in text
+    assert "significant FY2027 increase" in text and "fy2027_capex_usd" in text
+    assert "Own trailing P/E" not in text
+    for t, period, at in [("OTHER", PERIOD, AT), ("GOOGL", "2026-12-31", AT),
+                          ("GOOGL", PERIOD, date(2027, 2, 16))]:
+        assert source.CALL not in forecast_directions(t, route, period, at)
+    rows = [dict(revenue=130e9, end_approx=f"{2026+(i+3)//4}-{((i+3)%4+1)*3:02d}-30") for i in range(12)]
+    terms = dict(operating_cash_margin=[.37]*3, capex_margin=[.32]*3, fy2027_capex_usd=230e9)
+    budget = dict(next_quarter=4, guidance=dict(capex_margin=source.guidance()), weights={})
+    allocated = allocate(rows, terms, budget)
+    spending = [q["revenue"] * q["capex_margin"] for q in allocated]
+    assert spending[0] == pytest.approx(68.047e9)
+    assert sum(spending[1:5]) == pytest.approx(230e9)
+    assert spending[5:] == pytest.approx([.32*130e9]*7)
+    assert all(q["operating_cash_margin"] == pytest.approx(.37) for q in allocated)
+    assert not any("capex_margin" in q for q in rows)
+    for mistake in (230, True, None, 1e15):
+        with pytest.raises(ValueError):
+            allocate(rows, dict(terms, fy2027_capex_usd=mistake), budget)
+    with pytest.raises(ValueError):
+        allocate(rows, terms, dict(budget, guidance={}))
+
+
+def test_conditional_band_requires_an_actual_hold_and_the_matching_checked_cases():
+    from app.assessments.briefing import challenged_prices
+    cases = {n:dict(primary=x, check=x+1, fy2027_capex=190000) for n,x in zip(("bear","base","bull"), (200,300,400))}
+    market = dict(version=house.MODEL, cases=cases, spot=288, quote_date=str(DAY), capital_conflict=True)
+    judge = dict(scenario_review=dict(status="challenged"), reviewed_scenarios=dict(forecast_id=7, market_model=market))
+    view = dict(label="Hold", entry="Wait", review=None)
+    report = dict(status="review_required", targets=[], issues=["Judge challenged the scenario range. Test"],
+                  assignment=dict(price_model=house.MODEL), forecast_id=7, price_at=288, price_date=str(DAY),
+                  scenarios={n:dict(blended=c["primary"], check_price=c["check"], dcf=165) for n,c in cases.items()},
+                  reconciliation=dict(measures=dict(market_cases=3), findings=[dict(level="existing",code="withheld")]))
+    assert challenged_prices(report, judge, view) == dict(low=200, base=300, high=400, check=301,
+                                                           dcf=165, spending=190, conflict=True)
+    assert report["targets"] == []
+    for key, change in (("forecast_id", 8), ("price_at", 290), ("targets", [123]), ("status", "ready")):
+        assert challenged_prices(dict(report, **{key:change}), judge, view) is None
+    assert challenged_prices(report, judge, dict(view,review="valuation")) is None
+    assert challenged_prices(report, judge, dict(view,label="Buy")) is None
+    report["reconciliation"]["findings"].append(dict(level="block", code="bad_cash"))
+    assert challenged_prices(report, judge, view) is None
