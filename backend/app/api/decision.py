@@ -150,3 +150,31 @@ async def get_latest_decision(ticker: str, db: AsyncSession = Depends(get_db)):
         position_sizing=None if view and view["review"] else decision.position_sizing,
         price_target=target,
     )
+
+
+@router.get("/{ticker}/valuation-history")
+async def valuation_history(ticker: str, window: int = 8, db: AsyncSession = Depends(get_db)):
+    """Reconstruct model prices only when a reader opens the comparison."""
+    from app.models.financial import Financial
+    from app.models.forecast import Forecast
+    from app.models.price import DailyPrice
+    from app.models.price_target import PriceTarget
+    from app.models.stock import Stock
+    from app.valuation_model.model_replay import report
+
+    if window not in (0, 4, 8, 12):
+        raise HTTPException(422, "Use 4, 8, 12 or 0 for the initial seven observations.")
+    ticker = ticker.upper()
+    stock = await db.get(Stock, ticker)
+    if not stock:
+        raise HTTPException(404, "Unknown stock")
+    filings = (await db.scalars(select(Financial).where(Financial.ticker == ticker))).all()
+    prices = (await db.execute(select(DailyPrice.date, DailyPrice.close)
+                              .where(DailyPrice.ticker == ticker))).all()
+    forecast = target = None
+    if ticker == "AMZN":
+        forecast = await db.scalar(select(Forecast).where(Forecast.ticker == ticker)
+                                   .order_by(Forecast.as_of.desc(), Forecast.id.desc()).limit(1))
+        target = await db.scalar(select(PriceTarget).where(PriceTarget.ticker == ticker)
+                                 .order_by(PriceTarget.as_of.desc(), PriceTarget.id.desc()).limit(1))
+    return report(stock, filings, prices, window, forecast, target)

@@ -14,6 +14,7 @@ import type {
 import AgentLayoutToggle from '../components/detail/AgentLayoutToggle';
 import AgentReports, { type AgentLayout } from '../components/detail/AgentReports';
 import ResearchBrief, { ScenarioTest } from '../components/detail/ResearchBrief';
+import ValuationHistory from '../components/detail/ValuationHistory';
 import DecisionPanel from '../components/detail/DecisionPanel';
 import AssessmentHistory from '../components/detail/AssessmentHistory';
 import DetailHeader from '../components/detail/DetailHeader';
@@ -234,6 +235,9 @@ export default function StockDetail() {
           </div>
         </details>
       </ErrorBoundary>}
+      <ErrorBoundary label="Valuation history">
+        <ValuationHistory key={ticker + ':' + dataRefreshKey} ticker={ticker} />
+      </ErrorBoundary>
       <ErrorBoundary label="Model test">
         <ScenarioTest pt={decision?.price_target}/>
       </ErrorBoundary>

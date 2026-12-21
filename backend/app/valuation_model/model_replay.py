@@ -1,0 +1,305 @@
+"""Read-only filing replay. Nothing here is an issued price target or an order signal."""
+from __future__ import annotations
+
+import csv
+from bisect import bisect_left
+from datetime import date, timedelta
+from math import isfinite
+from pathlib import Path
+from statistics import median
+
+from app.fiscal_periods import consecutive
+
+
+# The stored share series mixes originally reported quarters with split-restated
+# comparative periods. Reviewed share units in millions, valid for 2015+ only.
+# Match the individual observation, never blindly multiply an entire pre-split era.
+# Bounds distinguish share classes of units, not market-cap thresholds.
+SHARE_UNITS = {
+    "AAPL": [(2000, 6500, 4)], "KLAC": [(90, 200, 10)], "AMZN": [(400, 600, 20)], "GOOGL": [(450, 900, 20)], "GOOG": [(450, 900, 20)],
+    "ANET": [(50, 100, 16), (200, 420, 4)], "APH": [(230, 390, 4), (460, 800, 2)],
+    "AVGO": [(180, 600, 10)], "FISV": [(320, 500, 2)], "FTNT": [(120, 210, 5)],
+    "ISRG": [(30, 50, 9), (90, 150, 3)], "LRCX": [(100, 230, 10)],
+    "MCHP": [(165, 310, 2)], "NOW": [(130, 270, 5)],
+    "NVDA": [(430, 800, 40), (2000, 3000, 10)],
+    "TSLA": [(110, 230, 15), (800, 1400, 3)], "TTD": [(33, 62, 10)],
+}
+# Positive, economically comparable denominators only.
+METHODS = {
+    "parts": ("Segment sales", "basket", True), "ebitda": ("EV / EBITDA proxy", "ebitda", True),
+    "forward": ("EV / forward EBITDA proxy", "forward", True),
+    "sales": ("Price / sales", "sales", False), "earnings": ("Price / earnings", "ni", False),
+    "book": ("Price / book", "book", False), "ocf": ("Price / operating cash flow", "cfo", False),
+    "fcf": ("Price / free cash flow", "fcf", False), "evSales": ("EV / sales", "sales", True),
+    "gross": ("EV / gross profit", "gross", True), "ebit": ("EV / operating income", "oi", True),
+}
+MARGINS = {"dcf10": .10, "dcf15": .15, "dcf20": .20}
+LABELS = {key: v[0] for key, v in METHODS.items()} | {
+    key: f"DCF · {margin:.0%} mature margin" for key, margin in MARGINS.items()
+} | {"flat": "Price only"}
+
+
+def valid(x):
+    return isinstance(x, (float, int)) and isfinite(x)
+
+
+def positive(x):
+    return valid(x) and x > 0
+
+
+def shares_in_millions(ticker, qty):
+    if not positive(qty) or qty < 1e6:
+        return None
+    qty /= 1e6
+    for low, high, split in SHARE_UNITS.get(ticker, []):
+        if low <= qty <= high:
+            return qty * split
+    return qty
+
+
+def anniversary(d, years):
+    return d.replace(year=d.year + years, day=28 if (d.month, d.day) == (2, 29) else d.day)
+
+
+class Quotes:
+    def __init__(self, prices):
+        self.close = {d: float(p) for d, p in prices if positive(p)}
+        self.days = sorted(self.close)
+
+    def at(self, start):
+        i = bisect_left(self.days, start)
+        if i < len(self.days) and (self.days[i] - start).days <= 6:
+            return self.days[i]
+        return None
+
+
+def total(rows, key):
+    vals = [getattr(q, key) for q in rows]
+    if all(map(valid, vals)):
+        return sum(vals) / 1e6
+    return None
+
+
+def usable_revenue(rows):
+    # Spliced annual and YTD concepts can leave a negative Q4 or even revenue
+    # below gross profit. Do not fit a sales multiple to the resulting tiny TTM.
+    return all(positive(q.revenue) and (not valid(q.gross_profit) or q.gross_profit <= q.revenue)
+               for q in rows)
+
+
+def suspect_units(rows):
+    # Issued shares can include treasury stock. Compare *raw*, same-quarter
+    # units before normalizing splits. Ignore rounded near-zero EPS and an
+    # isolated mismatch such as one restated quarter or preferred dividend.
+    ratios = []
+    for q in rows:
+        eps = getattr(q, "eps", None)
+        if (positive(q.shares_outstanding) and valid(q.net_income) and valid(eps)
+                and abs(eps) >= .10 and q.net_income * eps > 0):
+            ratios.append(q.net_income / eps / q.shares_outstanding)
+    return sum(x < .80 for x in ratios) >= 2 or sum(x > 1.25 for x in ratios) >= 2
+
+
+def ordinary_panel(ticker, rows, quotes):
+    """Quarterly local statements are in dollars. Panel values are USD millions."""
+    result = []
+    for i, q in enumerate(rows):
+        if i < 3 or q.period_end_date.year < 2015:
+            continue
+        recent = rows[i-3:i+1]
+        if not consecutive(recent[::-1]) or any(
+            not r.filed_date or not 0 < (r.filed_date - r.period_end_date).days <= 180
+            for r in recent
+        ):
+            continue
+        # A late prior filing cannot move an older period into the future sample.
+        if any(r.filed_date >= q.filed_date for r in recent[:-1]):
+            continue
+        d = quotes.at(q.filed_date + timedelta(days=1))
+        if not d or (result and d <= result[-1]["date"]):
+            continue
+        shares = shares_in_millions(ticker, q.shares_outstanding)
+        # An early TTD pre-listing observation has no comparable share unit.
+        if suspect_units(recent) or (shares and ticker == "TTD" and shares < 100):
+            shares = None
+        sales = total(recent, "revenue") if usable_revenue(recent) else None
+        debt = cash = None
+        if valid(q.total_debt) and valid(q.cash_and_equivalents):
+            debt, cash = q.total_debt, q.cash_and_equivalents
+        yoy = None
+        if i >= 7 and positive(sales) and consecutive(rows[i-7:i+1][::-1]):
+            past = rows[i-7:i-3]
+            prev = total(past, "revenue")
+            if (positive(prev) and usable_revenue(past) and all(
+                    r.filed_date and r.period_end_date < r.filed_date < q.filed_date for r in past)):
+                yoy = sales / prev - 1
+        result.append(dict(period=q.period_end_date, filed=q.filed_date, date=d,
+                           price=quotes.close[d], sales=sales, yoy=yoy, shares=shares,
+                           ni=total(recent, "net_income"), oi=total(recent, "operating_income"),
+                           gross=total(recent, "gross_profit") if sales else None, cfo=total(recent, "operating_cash_flow"),
+                           fcf=total(recent, "free_cash_flow"),
+                           netdebt=(debt-cash)/1e6 if debt is not None and min(debt, cash) >= 0 else None,
+                           book=q.total_equity/1e6 if valid(q.total_equity) else None))
+    return result
+
+
+def amazon_panel(quotes):
+    """Original accession-specific figures include marketable securities and reported D&A."""
+    result = []
+    with Path(__file__).with_name("amazon_filings.csv").open() as src:
+        for record in csv.DictReader(src):
+            period = date.fromisoformat(record.pop("period"))
+            filed = date.fromisoformat(record.pop("filed"))
+            url = record.pop("url")
+            r = {k: float(v) if v else None for k, v in record.items()}
+            d = quotes.at(filed + timedelta(days=1))
+            if r["anchor_cap"] and quotes.days and filed < quotes.days[-1]:
+                # These four earlier observations only initialize calibration.
+                d = filed + timedelta(days=3)  # Friday filings, Monday closes
+                if d > quotes.days[-1]:
+                    continue
+                price = r["anchor_cap"] / r["shares"]
+            elif d:
+                price = quotes.close[d]
+            else:
+                continue
+            r["forward"] = (r["oi"] + r["da"]) * (1+r["yoy"]) if valid(r["yoy"]) else None
+            residual = r["sales"] - r["aws"] - r["other"]
+            result.append(dict(**r, price=price, date=d, period=period, filed=filed, url=url,
+                               basket=8*r["aws"] + 4*r["other"] + 1.8*residual, ebitda=r["oi"]+r["da"]))
+    return result
+
+
+def value_dcf(r, margin, rate=.09, growth=None, capital=2.):
+    """10-year FCFF fade. Return values today and one year forward (ex year-one cash)."""
+    sales = r["sales"]
+    start = r["oi"] / sales
+    trend = r["yoy"] if growth is None else growth
+    value = 0.
+    for t in range(1, 11):
+        delta = sales * (trend + (.03 - trend) * (t - 1) / 9)
+        sales += delta
+        cash = sales * (start + (margin - start) * t / 10) * .75 - delta / capital
+        if t == 1:
+            first = cash
+        value += cash / (1 + rate)**t
+    value += sales * (1.03 * margin * .75 - .03/capital) / (rate - .03) / (1 + rate)**10
+    return [(v - r["netdebt"]) / r["shares"] for v in (value, value * (1+rate) - first)]
+
+
+def multiple(sample, key):
+    _, metric, enterprise = METHODS[key]
+    ratios = []
+    for row in sample:
+        net = row.get("netdebt") if enterprise else 0
+        if positive(row.get(metric)) and valid(net) and positive(row["shares"]):
+            ev = row["price"] * row["shares"] + net
+            if ev > 0:
+                ratios.append(ev / row[metric])
+    return median(ratios) if len(ratios) >= 4 else None
+
+
+def estimates(r, sample, financial=False):
+    out = {}
+    if not positive(r["shares"]):
+        return out
+    for key, (_, metric, enterprise) in METHODS.items():
+        if financial and key not in ("book", "earnings"):
+            continue
+        net = r.get("netdebt") if enterprise else 0
+        if not positive(r.get(metric)) or not valid(net):
+            continue
+        mult = multiple(sample, key)
+        if not mult:
+            continue
+        fit = mult * r[metric]
+        growth = r.get("yoy")
+        # Book is a balance, so hold constant. Do not project financial earnings from sales.
+        if key == "book" or financial:
+            growth = 0
+        out[key] = [(fit - net) / r["shares"],
+                    (fit * (1+growth) - net) / r["shares"] if valid(growth) and -1 < growth <= 1 else None]
+    if (not financial and positive(r["sales"]) and valid(r["netdebt"]) and valid(r["oi"])
+            and valid(r["yoy"]) and -.5 <= r["yoy"] <= 1 and abs(r["oi"]) <= r["sales"]):
+        for key, margin in MARGINS.items():
+            out[key] = value_dcf(r, margin)
+    return {k: [v if positive(v) else None for v in pair] for k, pair in out.items() if any(map(positive, pair))}
+
+
+def evaluate(panel, quotes, window, financial=False):
+    """Training excludes the priced quarter. Outcomes enter only after estimates are fixed."""
+    points = []
+    start = 0
+    # Do not carry a multiple through a share-unit break or major recapitalization.
+    last_shares = None
+    for i, r in enumerate(panel):
+        if positive(r["shares"]):
+            if last_shares and not .59 < r["shares"]/last_shares < 1.70:
+                start = i
+            last_shares = r["shares"]
+        if i < 4 or r["date"].year < 2017:
+            continue
+        if window:
+            prior = panel[max(start, i-window):i]
+        else:
+            if i < 7:
+                continue
+            prior = [] if start else panel[:7]
+        # Never pass future observations into the reconstruction, even for sparse data.
+        assert not prior or prior[-1]["date"] < r["date"]
+        models = estimates(r, prior, financial)
+        models["flat"] = [panel[i-1]["price"], r["price"]]
+        dates = [quotes.at(anniversary(r["date"], y)) for y in (1, 2, 3)]
+        points.append(dict(date=r["date"], filed=r["filed"], period=r["period"], url=r.get("url"),
+                           price=r["price"], models=models, dates=dates,
+                           outcomes=[quotes.close.get(d) for d in dates]))
+    return points
+
+
+def report(stock, rows, prices, window=8, forecast=None, target=None):
+    from .amazon_lenses import amazon_cases
+
+    if window not in (0, 4, 8, 12):
+        raise ValueError("Choose an available calibration window.")
+    quotes = Quotes(prices)
+    ticker = stock.ticker
+    latest = quotes.days[-1] if quotes.days else None
+    panel = ordinary_panel(ticker, sorted(rows, key=lambda r: r.period_end_date), quotes)
+    special = None
+    amazon_through = None
+    if ticker == "AMZN" and latest:
+        exact = amazon_panel(quotes)
+        if exact:
+            amazon_through = exact[-1]["period"]
+            # Later local filings can extend the series. Never splice an incomplete
+            # balance-sheet bridge into the original Amazon enterprise multiples.
+            later = [dict(r, netdebt=None) for r in panel if r["period"] > amazon_through]
+            panel = exact + later
+            if not later and all(q.period_end_date <= amazon_through for q in rows):
+                special = amazon_cases(exact, forecast, target, quotes.close[latest], latest, window)
+    financial = stock.archetype in ("financial", "bank", "reit") or stock.sector in (
+        "Financial Services", "Financials", "Real Estate")
+    points = evaluate(panel, quotes, window, financial)
+    labels = {key: title for key, title in LABELS.items() if any(key in p["models"] for p in points)}
+    # Keep a price-only view even if the stock is an ETF or too recently listed.
+    explanation = None
+    if not latest:
+        explanation = "No stored closing prices."
+    elif not rows and not panel:
+        explanation = "No company filings in the local history. A fund needs a holdings-based analysis."
+    elif not panel:
+        explanation = ("The statements have no reliable publication dates." if not any(q.filed_date for q in rows)
+                       else "Four consecutive filed quarters and a nearby post-filing price are required.")
+    elif not points or not (set(labels) - {"flat"}):
+        explanation = "Too few comparable filing dates or usable denominators for this window."
+    fallback = []
+    if explanation and latest:
+        month_end = {(d.year, d.month): d for d in quotes.days if d.year >= 2015}
+        fallback = [dict(date=d, price=quotes.close[d]) for d in month_end.values()]
+    missing_shares = sum(not positive(x["shares"]) for x in panel)
+    missing_sales = sum(not positive(x["sales"]) for x in panel)
+    return dict(ticker=ticker, window=window, latest=latest, labels=labels, points=points,
+                missingShares=missing_shares, missingSales=missing_sales,
+                first=quotes.days[0] if latest else None, fallback=fallback, reason=explanation,
+                amazon=special, amazonThrough=amazon_through, financial=financial,
+                lastStatement=max((x.period_end_date for x in rows), default=None))
