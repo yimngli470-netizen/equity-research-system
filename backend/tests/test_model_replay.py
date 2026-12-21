@@ -49,6 +49,34 @@ def test_market_gaps_and_leap_anniversaries():
     assert q.at(d) is None
 
 
+def test_target_date_stays_fixed_across_pending_weekend_and_missing_closes():
+    panel = synthetic(5)
+    panel[-1].update(date=date(2025, 10, 31), filed=date(2025, 10, 30))
+    target = date(2026, 10, 31)
+    monday = date(2026, 11, 2)
+    pending, settled, missing = [
+        evaluate(panel, Quotes(prices), 4)[0]
+        for prices in ([], [(monday, 279)], [(target + timedelta(days=7), 300)])
+    ]
+    assert pending["targetDate"] == settled["targetDate"] == missing["targetDate"] == target
+    assert pending["models"] == settled["models"] == missing["models"]
+    assert settled["dates"][0] == monday and settled["outcomes"][0] == 279
+    for point in (pending, missing):
+        assert point["dates"][0] is None and point["outcomes"][0] is None
+
+
+def test_chart_closes_do_not_create_extra_outcomes(monkeypatch):
+    panel = synthetic(6)
+    start = panel[4]["date"]
+    latest = panel[5]["date"] + timedelta(days=10)
+    monkeypatch.setattr("app.valuation_model.model_replay.ordinary_panel", lambda *_: panel)
+    prices = [(latest, 25), (start, 20), (start - timedelta(days=1), 18), (latest - timedelta(days=1), 0)]
+    r = report(Obj(ticker="Z", archetype=None, sector=None), [], prices, 4)
+    assert r["closes"] == [dict(date=start, price=20), dict(date=latest, price=25)]
+    assert r["latest"] == latest and len(r["points"]) == 2
+    assert all(p["outcomes"][0] is None for p in r["points"])
+
+
 def test_missing_metric_is_not_zero_or_a_fabricated_cash_flow():
     sample = synthetic(4)
     sample[1]["ni"] = -1
@@ -141,7 +169,7 @@ def test_price_only_history_keeps_latest_month_and_never_invents_filing():
     prices = [(date(2021, 12, 30), 20), (date(2021, 12, 31), 23)]
     r = report(Obj(ticker="Z", archetype=None, sector=None), [], prices)
     assert r["fallback"] == [dict(date=prices[-1][0], price=23)]
-    assert not r["points"] and r["reason"]
+    assert not r["points"] and not r["closes"] and r["reason"]
 
 
 async def test_read_only_endpoint(db, client):

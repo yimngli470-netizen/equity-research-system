@@ -1,11 +1,12 @@
 # Valuation history
 
-Open the **Valuation history** fold directly below House valuation on a stock page, or append `#valuation-history` to its URL. The browser fetches `GET /api/decision/{ticker}/valuation-history?window=8` on demand. The route has no network fetch, model call, trade or write path. Changing the calibration window recalculates the replay. Changing the year filters results by origin after calibration.
+Open the **Valuation history** fold directly below House valuation on a stock page, or append `#valuation-history` to its URL. The browser fetches `GET /api/decision/{ticker}/valuation-history?window=8` on demand. The route has no network fetch, model call, trade or write path. Changing the calibration window recalculates the replay. The year filter selects the displayed dates after calibration, including for the rebound comparison.
 
 ## Reading the scores
 
 - **Same day** compares an estimate using earlier multiples with the first available close strictly after a filing. The benchmark is the preceding filing observation.
-- **12 months ahead** compares a mechanical projection with the first available close on or after the anniversary. The benchmark is an unchanged price. Unobserved outcomes do not enter the score. Both models and the benchmark use the same intersection of observations. Error is the absolute difference divided by the observed price. Ties do not count as wins.
+- **12 months ahead** places each projection on the calendar anniversary of the starting close. The year filter selects that target year. Hover or tap to see the start and the actual observation, which may be up to six days later than the target if a close is unavailable. February 29 rolls to February 28. The daily price line stops at the last stored close in view. Today follows New York time.
+- Only matched estimates and observed closes enter the score. Daily prices between targets and pending targets contribute no extra observations. The 12-month benchmark holds the starting price unchanged. Error is the absolute difference divided by the observed price. Ties do not count as wins.
 - **Did a discount precede a rebound?** groups starting dates by whether the close was at most 80% of the first model’s same-day estimate. Each horizon reports the median change in split-adjusted price and its own count. Dividends are excluded. Overlapping intervals are dependent. A later recovery cannot repair a missed one-year forecast.
 - These are reconstructions. Current archives may include restatements, changes in classification, survivorship and incomplete histories. Use Track Record for forecasts that were actually recorded before the outcome.
 

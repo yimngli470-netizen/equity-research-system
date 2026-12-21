@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import csv
 from bisect import bisect_left
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from math import isfinite
 from pathlib import Path
 from statistics import median
+from zoneinfo import ZoneInfo
 
 from app.fiscal_periods import consecutive
 
@@ -285,9 +286,10 @@ def evaluate(panel, quotes, window, financial=False):
             if any(not positive(p.get("mix")) for p in prior):
                 models.pop("cloudMix", None)
         models["flat"] = [panel[i-1]["price"], r["price"]]
-        dates = [quotes.at(anniversary(r["date"], y)) for y in (1, 2, 3)]
+        targets = [anniversary(r["date"], y) for y in (1, 2, 3)]
+        dates = [quotes.at(target) for target in targets]
         points.append(dict(date=r["date"], filed=r["filed"], period=r["period"], url=r.get("url"),
-                           price=r["price"], models=models, dates=dates,
+                           price=r["price"], models=models, targetDate=targets[0], dates=dates,
                            outcomes=[quotes.close.get(d) for d in dates]))
     return points
 
@@ -336,9 +338,14 @@ def report(stock, rows, prices, window=8, forecast=None, target=None):
     if explanation and latest:
         month_end = {(d.year, d.month): d for d in quotes.days if d.year >= 2015}
         fallback = [dict(date=d, price=quotes.close[d]) for d in month_end.values()]
+    # Market context is separate from the matched outcomes used for scoring.
+    closes = [] if explanation else [
+        dict(date=d, price=quotes.close[d]) for d in quotes.days if d >= points[0]["date"]
+    ]
     missing_shares = sum(not positive(x["shares"]) for x in panel)
     missing_sales = sum(not positive(x["sales"]) for x in panel)
     return dict(ticker=ticker, window=window, latest=latest, labels=labels, points=points,
+                today=datetime.now(ZoneInfo("America/New_York")).date(), closes=closes,
                 missingShares=missing_shares, missingSales=missing_sales,
                 first=quotes.days[0] if latest else None, fallback=fallback, reason=explanation,
                 amazon=special, amazonThrough=amazon_through, financial=financial,

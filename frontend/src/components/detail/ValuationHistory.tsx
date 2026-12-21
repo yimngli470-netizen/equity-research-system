@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import {
+  CartesianGrid, Curve, Line, LineChart, ReferenceArea, ReferenceLine,
+  ResponsiveContainer, Tooltip, getNiceTickValues, useXAxisScale, useYAxisScale, XAxis, YAxis,
+} from 'recharts';
 import './ValuationHistory.css';
 
 type Amount = number | null;
+type Close = { date: string; price: number };
 type Point = {
   date: string; filed: string; period: string; price: number; url?: string;
-  dates: (string | null)[]; outcomes: Amount[];
+  targetDate: string; dates: (string | null)[]; outcomes: Amount[];
   models: Record<string, Amount[]>;
 };
 type Lens = {
@@ -22,7 +26,7 @@ type Amazon = {
 };
 type Report = {
   ticker: string; window: number; labels: Record<string, string>; latest: string; points: Point[];
-  fallback: { date: string; price: number }[]; reason?: string; financial: boolean;
+  today: string; closes: Close[]; fallback: Close[]; reason?: string; financial: boolean;
   missingSales: number; missingShares: number; amazon?: Amazon; amazonThrough?: string; lastStatement?: string;
 };
 const pct = (n: Amount, signed = false) => n === null ? '—' :
@@ -98,28 +102,89 @@ function AmazonCases({info}: {info: Amazon}) {
   </details>;
 }
 
-type ChartRow = { date: string; actual?: Amount; a?: Amount; b?: Amount; due?: string | null; price: number };
-function Plot({rows, names, forward}: {rows: ChartRow[]; names: string[]; forward: boolean}) {
-  return <div className="vh-chart" role="group" aria-label="Historical price comparison">
+type ChartRow = Close & { actual: Amount; a?: Amount; b?: Amount; origin?: string; observed?: string | null };
+const day = 86_400_000;
+const month = new Intl.DateTimeFormat('en-US', {month:'short', year:'numeric', timeZone:'UTC'});
+
+function targetAxis(data: Report, year: string) {
+  const all = year === 'all';
+  const first = data.points[0], last = data.points.at(-1)!;
+  const start = all ? (first.targetDate > data.latest ? first.date : first.targetDate) : year+'-01-01';
+  const end = all ? [last.targetDate, data.latest, data.today].sort().at(-1)! : year+'-12-31';
+  const closes = data.closes.filter(p => start <= p.date && p.date <= end);
+  const min = Date.parse(start), max = Date.parse(end);
+  const ticks = [min];
+  const long = max - min > 2 * 365 * day;
+  for (let y = Number(start.slice(0,4)); y <= Number(end.slice(0,4)); y++) {
+    for (let m = 0; m < 12; m += long ? 12 : 1) {
+      const t = Date.UTC(y,m,1);
+      if (t > min && t < max && month.format(t) !== month.format(max)) ticks.push(t);
+    }
+  }
+  if (month.format(min) !== month.format(max)) ticks.push(max);
+  const format = (t: number) => long && t !== min && t !== max
+    ? String(new Date(t).getUTCFullYear()) : month.format(t);
+  return {min, max, ticks, format, closes, today: Date.parse(data.today)};
+}
+
+// Draw daily prices on the same scales without making each trading day a
+// forecast, a tooltip stop or a bridge over gaps in either model's series.
+function MarketPrices({closes}: {closes: Close[]}) {
+  const x = useXAxisScale(), y = useYAxisScale();
+  if (!x || !y || !closes.length) return null;
+  const points = [];
+  let previous = 0;
+  for (const p of closes) {
+    const stamp = Date.parse(p.date);
+    if (previous && stamp-previous > 7*day) points.push({x:null, y:null});
+    points.push({x:x(stamp) ?? null, y:y(p.price) ?? null});
+    previous = stamp;
+  }
+  const last = points.at(-1)!;
+  return <g className="vh-market" pointerEvents="none">
+    <Curve points={points} fill="none" stroke="var(--color-ink)" strokeWidth={1.6}/>
+    {last.x != null && last.y != null && <circle cx={last.x} cy={last.y} r={3.3} fill="var(--color-ink)"/>}
+  </g>;
+}
+
+function Plot({rows, names, axis}: {rows: ChartRow[]; names: string[]; axis?: ReturnType<typeof targetAxis>}) {
+  const showToday = axis && axis.min <= axis.today && axis.today <= axis.max;
+  const marketHigh = axis?.closes.reduce((v,p) => Math.max(v,p.price),0) ?? 0;
+  const high = rows.reduce((v,p) => Math.max(v,p.a ?? 0,p.b ?? 0),marketHigh);
+  const yTicks = axis ? getNiceTickValues([0,high*1.03],6) : undefined;
+  const dots = axis ? {r:rows.length < 7 ? 3.5 : 2, strokeDasharray:'none'} : rows.length < 7;
+  const plotted = axis ? rows.map(r => ({...r, stamp:Date.parse(r.date)})) : rows;
+  return <div className="vh-chart" role="group" aria-label={axis ? '12-month estimates by target date and observed daily closes' : 'Historical price comparison'}>
     <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
-      <LineChart data={rows} margin={{top: 12, right: 34, bottom: 4, left: 0}}>
+      <LineChart data={plotted} margin={{top: showToday ? 26 : 12, right: 34, bottom: 4, left: 0}}>
         <CartesianGrid vertical={false} stroke="var(--color-rule)" strokeDasharray="3 4" />
-        <XAxis dataKey="date" minTickGap={28} interval="preserveStartEnd" tickLine={false} axisLine={false}
-          tickFormatter={(s: string) => s.slice(0,7)} stroke="var(--color-ink-2)" fontSize={11} />
-        <YAxis tickLine={false} axisLine={false} width={57} tickFormatter={(n: number) => '$'+n.toLocaleString('en-US',{maximumFractionDigits: 2})}
+        <XAxis dataKey={axis ? 'stamp' : 'date'} type={axis ? 'number' : 'category'}
+          domain={axis && [axis.min,axis.max]} ticks={axis?.ticks} minTickGap={25}
+          interval="preserveStartEnd" tickLine={false} axisLine={false}
+          tickFormatter={axis?.format ?? ((s: string) => s.slice(0,7))} stroke="var(--color-ink-2)" fontSize={11}/>
+        <YAxis tickLine={false} axisLine={false} width={54} tickFormatter={(n: number) => '$'+n.toLocaleString('en-US',{maximumFractionDigits: 2})}
+          ticks={yTicks} domain={yTicks && [0,yTicks.at(-1)!]}
           stroke="var(--color-ink-2)" fontSize={11}/>
-        <Tooltip cursor={{stroke:'var(--color-ink-3)'}} content={({ active, payload }) => {
+        {showToday && <ReferenceArea x1={axis.today} x2={axis.max} fill="var(--vh-a)" fillOpacity={0.055}/>}
+        {showToday && <ReferenceLine x={axis.today} stroke="var(--color-ink-2)" strokeDasharray="4 3"
+          label={{value:'Today', position:'top', fill:'var(--color-ink-2)', fontSize:11}}/>}
+        {axis && <MarketPrices closes={axis.closes}/>}
+        <Tooltip filterNull={false} cursor={{stroke:'var(--color-ink-3)'}} content={({ active, payload }) => {
           const p = payload?.[0]?.payload as ChartRow | undefined;
           if (!active || !p) return null;
           return <div className="vh-tip">
-            <b>{p.date} · {usd(p.price)}</b>
-            {forward && <div>{p.due ? 'Close on '+p.due : 'No 12-month close'} <b>{usd(p.actual)}</b></div>}
+            {axis ? <>
+              <b>Target · {p.date}</b>
+              <div>Start · {p.origin} <b>{usd(p.price)}</b></div>
+              {p.observed ? <div>Close · {p.observed} <b>{usd(p.actual)}</b></div>
+               : <div>{Date.parse(p.date)+6*day < axis.today ? 'No matching close' : 'Awaiting close'}</div>}
+            </> : <b>{p.date} · {usd(p.price)}</b>}
             {names.map((n,i) => <div key={n}>{n} <b>{usd(i ? p.b : p.a)}</b></div>)}
           </div>;
         }}/>
-        {names.length > 0 && <Line dataKey="a" name={names[0]} stroke="var(--vh-a)" strokeWidth={2} dot={rows.length < 7} isAnimationActive={false}/>}
-        {names.length > 1 && <Line dataKey="b" name={names[1]} stroke="var(--vh-b)" strokeDasharray="6 3" strokeWidth={2} dot={rows.length < 7} isAnimationActive={false}/>}
-        <Line dataKey="actual" name="Observed close" stroke="var(--color-ink)" strokeWidth={2.6} dot={{r:2}} isAnimationActive={false}/>
+        {names.length > 0 && <Line dataKey="a" name={names[0]} stroke="var(--vh-a)" strokeWidth={2} dot={dots} isAnimationActive={false}/>}
+        {names.length > 1 && <Line dataKey="b" name={names[1]} stroke="var(--vh-b)" strokeDasharray="6 3" strokeWidth={2} dot={dots} isAnimationActive={false}/>}
+        {!axis && <Line dataKey="actual" name="Observed close" stroke="var(--color-ink)" strokeWidth={2.6} dot={{r:2}} isAnimationActive={false}/>}
       </LineChart>
     </ResponsiveContainer>
   </div>;
@@ -154,13 +219,16 @@ function Comparison({data}: {data: Report}) {
   const [forward,setForward] = useState(google);
   const a = keys.includes(first) ? first : keys[0];
   const b = keys.includes(second) && second !== a ? second : keys.find(k => k !== a)!;
-  const years = [...new Set(data.points.map(p => p.date.slice(0,4)))];
+  const displayDate = (p: Point) => forward ? p.targetDate : p.date;
+  const years = [...new Set(data.points.map(p => displayDate(p).slice(0,4)))];
   const chosen = years.includes(year) ? year : 'all';
-  const points = data.points.filter(p => chosen === 'all' || p.date.startsWith(chosen));
+  const points = data.points.filter(p => chosen === 'all' || displayDate(p).startsWith(chosen));
+  const axis = forward ? targetAxis(data,chosen) : undefined;
+  const lastClose = axis?.closes.at(-1);
   const index = forward ? 1 : 0;
   const pair = [a,b];
-  const rows = points.map(p => ({date:p.date, actual:forward ? p.outcomes[0] : p.price,
-    price:p.price, due:p.dates[0], a:p.models[a]?.[index] ?? null, b:p.models[b]?.[index] ?? null}));
+  const rows = points.map(p => ({date:displayDate(p), actual:forward ? p.outcomes[0] : p.price,
+    price:p.price, origin:p.date, observed:p.dates[0], a:p.models[a]?.[index] ?? null, b:p.models[b]?.[index] ?? null}));
   const labels = pair.map(k => data.labels[k]);
   const scores = [...new Set([...pair,'flat'])].map(key => {
     const errors = points.flatMap((p,i) => {
@@ -175,18 +243,21 @@ function Comparison({data}: {data: Report}) {
     return {key, wins, ...errorStats(errors)};
   });
   const count = scores[0].n;
+  const pending = forward && points.every(p => p.targetDate > data.today);
   return <>
     <div className="vh-pair">
       <div className="vh-toggle" role="group" aria-label="Valuation horizon">
         <button onClick={() => setForward(false)} aria-pressed={!forward}>Same day</button>
         <button onClick={() => setForward(true)} aria-pressed={forward}>12 months ahead</button>
       </div>
-      <label>Filing year <select value={chosen} onChange={e => setYear(e.target.value)}>
+      <label>{forward ? 'Target year' : 'Filing year'} <select value={chosen} onChange={e => setYear(e.target.value)}>
         <option value="all">All years</option>{years.map(y => <option key={y}>{y}</option>)}
       </select></label>
     </div>
     <div className="vh-picker">
-      <span><i/>{forward?'Close 12 months later':'Observed close'}</span>
+      <span>{!forward ? <><i/>Observed close</> : lastClose
+        ? <><i/>Daily close · {usd(lastClose.price)} on {lastClose.date}</>
+        : pending ? 'Awaiting market prices' : 'No closes in this period'}</span>
       {pair.map((k,i) => <label key={i}><i className={i?'vh-b':'vh-a'}/>
         <select value={k} aria-label={i ? 'Comparison model' : 'Primary model'} onChange={e => {
           const next = e.target.value;
@@ -198,14 +269,18 @@ function Comparison({data}: {data: Report}) {
       </label>)}
     </div>
     {data.lastStatement && data.points.at(-1)!.period < data.lastStatement && <p>Latest usable quarter ends {data.points.at(-1)!.period}. A newer statement lacks matched inputs.</p>}
-    <Plot rows={rows} names={labels} forward={forward}/>
-    <p className="vh-caption">Dates mark the first available close after filing. {forward ? 'The dark line shows the close a year later. Missing outcomes stay unscored.' : 'Same-day fit measures how closely the model tracked the market.'} Hover or tap a point for prices.</p>
-    <div className="vh-metrics">{scores.map(({key,med,mean,wins}) => <div key={key}>
-      <span>{data.labels[key]}</span><strong>{pct(med)}</strong> <small>median error</small>
-      <small>Mean {pct(mean)}</small>
-      {key !== 'flat' && !!count && <small>Beat price only on {wins} of {count} dates</small>}
-    </div>)}</div>
-    <p>{count ? 'Scored on '+count+' of '+points.length+' dates with both estimates and an observed close. Lower absolute percentage error is better.' : 'No matched outcomes in this view. Try another model or filing year.'} Price only uses {forward?'the starting price.':'the preceding filing close.'}</p>
+    <Plot rows={rows} names={labels} axis={axis}/>
+    <p className="vh-caption">{forward
+      ? 'Each dot marks a 12-month target date. Hover or tap for the starting price and the first available close on or after that date.'
+      : 'Dates mark the first available close after filing. Hover or tap a point for prices.'}</p>
+    {count ? <>
+      <div className="vh-metrics">{scores.map(({key,med,mean,wins}) => <div key={key}>
+        <span>{data.labels[key]}</span><strong>{pct(med)}</strong> <small>median error</small>
+        <small>Mean {pct(mean)}</small>
+        {key !== 'flat' && <small>Beat price only on {wins} of {count} dates</small>}
+      </div>)}</div>
+      <p>Scored on {count} of {points.length} dates with both estimates and an observed close. Lower absolute percentage error is better. Price only uses {forward?'the starting price.':'the preceding filing close.'}</p>
+    </> : <p>{pending ? 'These targets are still pending and do not count toward the scores.' : 'No matched outcomes in this view. Try another model or year.'}</p>}
     {google && <p>Both House multiples measure the business before capital spending. The replay carries forward sales growth and margins.
       {pair.includes('operatingPE') && ' Operating P/E uses operating income after an assumed 21% tax.'}
       {pair.includes('cloudMix') && ' Cloud sales get 1.25× the weight of other sales.'}</p>}
@@ -264,7 +339,7 @@ export default function ValuationHistory({ticker}: {ticker: string}) {
       <div hidden={!ready || failed}>
         {data && (data.reason ? <>
           <p><strong>Price history only.</strong> {data.reason}</p>
-          {!!data.fallback.length && <><Plot rows={data.fallback.map(p => ({...p,actual:p.price}))} names={[]} forward={false}/>
+          {!!data.fallback.length && <><Plot rows={data.fallback.map(p => ({...p,actual:p.price}))} names={[]}/>
             <p>Last available price each month through {data.latest} · USD</p></>}
         </> : <Comparison data={data}/>)}
       </div>
