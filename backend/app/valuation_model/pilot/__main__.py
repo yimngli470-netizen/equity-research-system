@@ -1,0 +1,49 @@
+"""Explicit capture and offline replay for valuation research only."""
+import argparse
+import asyncio
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+
+from . import receipts
+from .study import run
+
+
+async def capture(directory, cutoff, supplement):
+    from app.database import async_session
+    from .capture import capture_baseline
+
+    if cutoff.utcoffset() is None or cutoff > datetime.now(timezone.utc):
+        raise ValueError("Specify a past cutoff with UTC offset")
+    async with async_session() as session, session.begin():
+        b = await capture_baseline(session, cutoff, flex_compensation=supplement)
+    return receipts.seal(directory, "baseline", b)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--directory", type=Path, required=True, help="Private folder outside Git")
+    subs = parser.add_subparsers(dest="command", required=True)
+    snap = subs.add_parser("capture", help="Read-only five-company inventory")
+    snap.add_argument("--cutoff", type=datetime.fromisoformat, required=True)
+    snap.add_argument("--flex-compensation", type=Path)
+    replay = subs.add_parser("now", help="Reproduce from a sealed local baseline")
+    replay.add_argument("baseline_id")
+    replay.add_argument("--register", action="store_true", help="Seal prospective operating tests")
+    replay.add_argument("--report", action="store_true", help="Write a private Markdown review")
+    args = parser.parse_args()
+    if args.command == "capture":
+        result = {"baseline": asyncio.run(capture(args.directory, args.cutoff, args.flex_compensation))}
+    else:
+        ids, b, study, comparison = run(args.directory, args.baseline_id, register=args.register)
+        result = dict(ids)
+        if args.report:
+            from .report import write_report
+            result["review"] = str(write_report(args.directory, ids, b, study, comparison))
+        for k, case in study["cases"].items():
+            result[k] = {j: str(round(case["value"][j]["per_share"], 2)) for j in ("today", "month_12")}
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()
