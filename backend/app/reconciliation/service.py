@@ -240,8 +240,9 @@ async def replay_run(db, run):
             prompt = request.get("prompt") or {}
             audit = analyst_check(body, report.verdict, prompt, report.event_at)
             verify_receipt(audit, report, request, payload.get("receipt") or {})
-            if request.get("run_id") != run.id or prompt.get("starting_facts") != facts:
-                audit.add("block", "starting_evidence", "Independent request differs from the registered starting packet.")
+            from app.assessments.research import matching_inputs
+            if not matching_inputs(run, request, facts):
+                audit.add("block", "starting_evidence", "Independent request differs from the registered research inputs.")
         result["reports"][author] = dict(status=report.status, id=report.id, attempt=report.attempt,
                 issued=report.event_at.isoformat(), model=report.model, verdict=report.verdict,
                 targets=body.get("targets"), evidence_id=report.evidence_id, **audit.snapshot())

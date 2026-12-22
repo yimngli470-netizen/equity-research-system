@@ -18,8 +18,7 @@ binary = shutil.which("codex")
 if not binary:
     raise SystemExit("Install and sign in to the host Codex CLI first.")
 worker = support / "astra_research_worker.py"
-sources = (ROOT / "backend/app/llm/astra_host.py", ROOT / "scripts/arena_astra.py",
-           ROOT / "scripts" / worker.name)
+sources = (ROOT / "backend/app/llm/astra_host.py", ROOT / "scripts" / worker.name)
 agents = Path.home() / "Library/LaunchAgents"
 agents.mkdir(parents=True, exist_ok=True)
 plist = agents / (LABEL + ".plist")

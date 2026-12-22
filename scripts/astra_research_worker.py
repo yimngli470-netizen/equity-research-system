@@ -4,31 +4,40 @@ import importlib.util
 import json
 
 import astra_host as host
-from arena_astra import inspect_web
 
 
 def check_search_context(events, audit):
     """An exec may start a search that finishes during wait. Reject unrelated wrappers."""
-    active, pending, completed = {}, set(), set()
+    active, seen, wrappers = {}, set(), []
+    linked, pending, completed = set(), set(), set()
+    in_turn = False
     audit["completed_search_events"] = sum(
         event.get("type") == "item.completed" and event.get("item", {}).get("type") == "web_search"
         for event in events)
-    finished_wrappers = 0
     for event in events:
         kind, item = event["type"], event.get("item", {})
+        if kind in ("turn.started", "turn.completed"):
+            in_turn = kind == "turn.started"
         ident = item.get("id")
         if item.get("type") == "tool_call":
-            if set(event) != {"type", "item"} or not isinstance(ident, str):
+            tool = item.get("tool")
+            if (not in_turn or set(event) != {"type", "item"} or set(item) != {"type", "id", "tool"}
+                    or not isinstance(ident, str) or not ident or tool not in ("exec", "wait")):
                 raise ValueError("Invalid research tool envelope")
-            if kind == "item.started":
-                active[ident] = bool(pending)
-            elif kind == "item.completed":
-                finished_wrappers += 1
-                if not active.pop(ident, False):
+            if kind == "item.started" and ident not in seen:
+                seen.add(ident)
+                active[ident] = tool
+                if pending:
+                    linked.add(ident)
+            elif kind == "item.completed" and active.pop(ident, None) == tool:
+                if ident not in linked:
                     # Retain counts only. No request, query, host code or analyst answer.
-                    audit.update(unassociated_wrapper_number=finished_wrappers,
+                    audit.update(unassociated_wrapper_number=len(wrappers) + 1,
                                  preceding_searches=len(completed))
                     raise ValueError("Research tool was not associated with a web search")
+                wrappers.append(dict(id=ident, tool=tool))
+            else:
+                raise ValueError("Unmatched tool event")
         elif item.get("type") == "web_search":
             if not isinstance(ident, str) or not ident or ident in completed:
                 raise ValueError("Missing or repeated web search ID")
@@ -37,10 +46,12 @@ def check_search_context(events, audit):
                 completed.add(ident)
             else:
                 pending.add(ident)
-            for wrapper in active:
-                active[wrapper] = True
+            linked.update(active)
     if pending:
         raise ValueError("Unfinished web search")
+    if active:
+        raise ValueError("Incomplete tool lifecycle")
+    return wrappers
 
 
 def inspect_research(raw, calls, path, key):
@@ -57,12 +68,16 @@ def inspect_research(raw, calls, path, key):
     audit = dict(job_id=key, events_sha256=hashlib.sha256(raw.encode()).hexdigest(),
                  status="rejected", envelope_events=len(envelopes),
                  tools=sorted({name if name in ("exec", "wait") else "other" for name in labels}))
-    wrappers, searches = [], []
+    searches = []
     try:
-        check_search_context(events, audit)
-        # The shared adapter checks exec/wait IDs and lifecycles, requires a
-        # completed search and delegates every other event to the strict host.
-        result = inspect_web(raw, searches, wrappers)
+        wrappers = check_search_context(events, audit)
+        # Only remove validated transport envelopes. The strict host must
+        # still accept the complete turn, including every underlying event.
+        inner = "\n".join(line for line, event in zip(raw.splitlines(), events)
+                          if event.get("item", {}).get("type") != "tool_call")
+        result = host.inspect_turn(inner, searches)
+        if not searches:
+            raise ValueError("No completed web research")
         audit.update(status="accepted", wrappers=wrappers, searches=len(searches))
     finally:
         host.publish(path / "web-events.json", audit)
@@ -71,7 +86,6 @@ def inspect_research(raw, calls, path, key):
 
 
 def run_job(root, key, binary):
-    # Keep inspect_turn strict on the original module used by inspect_web.
     # Each job gets a private copy so no validation state leaks across requests.
     spec = importlib.util.spec_from_file_location("_subscription_job", host.__file__)
     worker = importlib.util.module_from_spec(spec)

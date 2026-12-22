@@ -8,14 +8,16 @@ from urllib.parse import urlsplit
 from app.llm.astra_host import INDEPENDENT_MODEL
 from app.assessments.scenario_math import INSTRUCTION, SCENARIOS
 
+INPUT_POLICY = "public-ticker-v1"
 STANCES = ["Strong Buy", "Buy", "Hold", "Sell", "Strong Sell", "Insufficient evidence"]
-QUESTION = """Make your own long-term investment decision for this company's stock at today's valuation,
-with a three-year horizon. You decide which questions to ask, sources to investigate, valuation
+QUESTION = """Make your own investment decision for the US-listed ticker supplied with this assignment.
+Identify the security, issuer and listing independently. Use the correct approach for a fund or ADR.
+Investigate the latest public financial information and dated market price yourself. Use information
+available as of the specified date. Evaluate the investment at that price over three years. You decide which questions to ask, sources to investigate, valuation
 method to use and how to weigh the evidence. Use the live public web tools only for searching
 and reading public sources. Every tool call must contain a web lookup or await one in progress.
-Avoid standalone code, calculations or tool discovery calls. Python computes scenario means. Investigate
-current material facts and the reference price as needed. The supplied dated financials are a
-starting point. Verify reporting currency, listing share basis and any USD conversions. Distinguish facts from assumptions and form your own view. Explain the investment
+Avoid standalone code, calculations or tool discovery calls. Python computes scenario means.
+Verify reporting currency, listing share basis and any USD conversions. Distinguish facts from assumptions and form your own view. Explain the investment
 case, what the price implies, key uncertainties and what would change your mind. Cite the actual
 public sources you used. Identify any material data-access limits. Write a standalone report for an
 investor. In report_markdown include two short standalone lines. Start one with "Key assumption — "
@@ -50,23 +52,37 @@ SCHEMA = {"type": "object", "properties": OUTPUT_FIELDS,
           "required": list(OUTPUT_FIELDS), "additionalProperties": False}
 
 
-def make_request(run, author, facts, opus_model):
+def public_prompt(ticker, day):
+    """Only the security and dates vary. Keep this template versioned for historical replay."""
     from app.forecast.model import _add_months
-    if facts.get("coverage_mode") is not None:
-        raise ValueError("Independent research is disabled for this assessment")
-    day = run.as_of
-    horizon = _add_months(day, 36)
-    return {"kind": "independent-web-v1", "run_id": run.id, "author": author,
-            "model": INDEPENDENT_MODEL if author == "astra" else opus_model, "effort": "high",
-            "schema": SCHEMA, "prompt": {"assignment": QUESTION + " " + INSTRUCTION, "as_of": str(day),
-            "target_date": str(horizon), "outlook_date": str(_add_months(day, 12)), "starting_facts": facts,
+    return {"ticker": ticker, "assignment": QUESTION + " " + INSTRUCTION, "as_of": str(day),
+            "target_date": str(_add_months(day, 36)), "outlook_date": str(_add_months(day, 12)),
             "output": "Return one JSON object with stance, report_markdown, target_usd, sources (public URLs), "
                       "quote_usd and quote_date (USD reference used in your analysis and its YYYY-MM-DD date), "
                       "required_return_pct (your own annual hurdle in percentage points if used) and scenarios_36m. "
                       "Top-level stance and target_usd are for target_date (36 months). Include "
                       "outlook_12m as a nested object with stance, target_usd and driver (text) for outlook_date. "
                       "Use null for any inapplicable or unknown measurement. "
-                      "Allowed stances: " + ", ".join(STANCES) + "."}}
+                      "Allowed stances: " + ", ".join(STANCES) + "."}
+
+
+def make_request(run, author, opus_model):
+    if author not in ("astra", "opus"):
+        raise ValueError("Unknown independent analyst")
+    return {"kind": "independent-web-v1", "run_id": run.id, "author": author,
+            "model": INDEPENDENT_MODEL if author == "astra" else opus_model, "effort": "high",
+            "input_policy": INPUT_POLICY, "schema": SCHEMA, "prompt": public_prompt(run.ticker, run.as_of)}
+
+
+def matching_inputs(run, request, facts):
+    """Earlier reports used the full starting packet. Never upgrade their provenance."""
+    if request.get("run_id") != run.id:
+        return False
+    prompt = request.get("prompt") or {}
+    if "input_policy" not in request:
+        return (facts.get("independent_inputs") is None and prompt.get("starting_facts") == facts)
+    return (request["input_policy"] == INPUT_POLICY and request.get("schema") == SCHEMA
+            and prompt == public_prompt(run.ticker, run.as_of))
 
 
 def _following_report(before, after, stance):

@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from app.assessments.opus import inference_lock
 from app.assessments.history import record_report
-from app.assessments.research import decode_answer, make_request
+from app.assessments.research import INPUT_POLICY, decode_answer, make_request
 from app.config import settings
 from app.database import async_session
 from app.llm.astra_host import digest, load, now, publish
@@ -45,6 +45,8 @@ def frozen_request(directory, proposed):
     job = load(path)
     if (job["run_id"], job["author"]) != (proposed["run_id"], proposed["author"]):
         raise ValueError("Research receipt belongs to a different request")
+    if proposed.get("input_policy") == INPUT_POLICY and job != proposed:
+        raise ValueError("Stored request differs from the isolated assignment. No analyst dispatched.")
     return job
 
 
@@ -128,6 +130,8 @@ def report_from_response(job, result):
         return {**fields, "status": "failed", "verdict": None, "body": {"error": str(exc)[:700]}}
     body = {"report_markdown": answer["report_markdown"], "sources": answer["sources"],
             "web_tool_calls": len(response.get("web_calls", [])), "targets": []}
+    if job.get("input_policy") == INPUT_POLICY:
+        body["input_policy"] = INPUT_POLICY
     for field in ("quote_usd", "quote_date", "required_return_pct"):
         if field in answer:
             body[field] = answer[field]
@@ -164,12 +168,13 @@ async def process_next(author, limit=1):
     async with async_session() as db:
         recorded = select(AssessmentReport.id).where(
             AssessmentReport.run_id == AssessmentRun.id, AssessmentReport.author == author).exists()
-        rows = (await db.execute(select(AssessmentRun, ResearchEvidence.payload)
+        # Filter scope in SQL. No financials, quote or other evidence cross this boundary.
+        rows = (await db.execute(select(AssessmentRun.id, AssessmentRun.ticker, AssessmentRun.as_of)
             .join(ResearchEvidence, ResearchEvidence.id == AssessmentRun.evidence_id)
             .where(AssessmentRun.origin.in_(("company_pipeline", "batch_pipeline")), ~recorded,
                    ResearchEvidence.payload["coverage_mode"].astext.is_(None))
             .order_by(AssessmentRun.recorded_at, AssessmentRun.id).limit(limit))).all()
-        jobs = [make_request(run, author, facts, settings.opus_model) for run, facts in rows]
+        jobs = [make_request(run, author, settings.opus_model) for run in rows]
     return any(await asyncio.gather(*(collect_and_save(job) for job in jobs)))
 
 

@@ -28,7 +28,7 @@ from tests.test_valuation_model import seed_model
 def test_outlooks_are_distinct_and_replayable(author, tmp_path, monkeypatch):
     now = datetime(2028, 2, 29, 15, tzinfo=timezone.utc)
     run = SimpleNamespace(id="an-id", as_of=now.date(), ticker="TEST", event_at=now)
-    job = make_request(run, author, {}, "claude-opus-test")
+    job = make_request(run, author, "claude-opus-test")
     near = dict(driver="New capacity may take a year to fill.", stance="Sell", target_usd=80)
     answer = dict(stance="Buy", report_markdown="Investments take time.", target_usd=155,
                   sources=[], quote_usd=100, quote_date=str(now.date()), required_return_pct=10)

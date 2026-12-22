@@ -98,7 +98,7 @@ def distribution(basis="weighted"):
 def test_weighted_price_receipt_and_horizons(author, tmp_path, monkeypatch):
     now = datetime(2028, 2, 29, 15, tzinfo=timezone.utc)
     run = SimpleNamespace(id="test-id", as_of=now.date(), ticker="TEST", event_at=now)
-    job = make_request(run, author, {}, "test-model")
+    job = make_request(run, author, "test-model")
     assert "scenarios_36m" in job["schema"]["required"]
     answer = dict(stance="Hold", target_usd=None, scenarios_36m=distribution(),
                   report_markdown="I chose the weighted mean.", sources=[],

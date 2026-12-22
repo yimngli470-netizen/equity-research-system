@@ -18,7 +18,8 @@ def fake_research(seen, fail=None):
     def collect(job):
         author = job["author"]
         seen.append(job)
-        assert set(job["prompt"]["starting_facts"]) == {"format", "company", "financials", "prior_daily_close"}
+        assert job["input_policy"] == "public-ticker-v1"
+        assert set(job["prompt"]) == {"ticker", "assignment", "as_of", "target_date", "outlook_date", "output"}
         return {"status": "failed" if author == fail else "published",
                 "model": job["model"], "event_at": worker.datetime.now(worker.timezone.utc),
                 "verdict": None if author == fail else "Hold",

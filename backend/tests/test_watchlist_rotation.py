@@ -57,7 +57,8 @@ async def test_watchlist_dispatch_and_resume(tuesday, db, engine, monkeypatch):
 
     async def collect(job):
         assert job["kind"] == "independent-web-v1"
-        assert job["prompt"]["starting_facts"]["company"]["ticker"] == "AAA"
+        assert job["prompt"]["ticker"] == "AAA"
+        assert "starting_facts" not in job["prompt"]
         if job["author"] == "astra":
             assert job["model"] == "gpt-6.3-astra"
         await save(job["run_id"], job["author"])

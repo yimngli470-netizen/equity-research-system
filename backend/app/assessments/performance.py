@@ -176,7 +176,7 @@ def row_for(run, p, author, facts, now, *, annual=False):
     issues = list(body.get("issues") or [])
     issues.extend(f["detail"] for f in (body.get("reconciliation") or {}).get("findings", [])
                   if f["level"] in ("block", "review", "gap") and f["detail"] not in issues)
-    if author != "house" and not first:
+    if author != "house" and not first and not facts.get("independent_inputs") and not body.get("input_policy"):
         issues.append("The independent starting packet contained no quarterly statements. Check the analyst’s own sources.")
     view = (house_view(p.verdict, body.get("judge_leaning"), body.get("report_markdown"))
             if author == "house" and status == "published" else None)

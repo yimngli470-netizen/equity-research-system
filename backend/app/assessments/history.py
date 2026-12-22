@@ -90,6 +90,10 @@ async def begin_run(db, ticker: str, request_id: UUID, origin="company_pipeline"
     facts = await starting_evidence(db, stock, day)
     if house_only:
         facts["coverage_mode"] = HOUSE_ONLY
+    else:
+        # This snapshot is retained for House research and later comparisons only.
+        from app.assessments.research import INPUT_POLICY
+        facts["independent_inputs"] = INPUT_POLICY
     evidence = await save_evidence(db, facts)
     row = AssessmentRun(id=key, ticker=ticker, origin=origin, event_at=now, as_of=day, evidence_id=evidence.id)
     db.add(row)

@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,15 @@ class SubscriptionWorker(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.root = Path(d.name)
+
+    def test_standalone_install_without_project_modules(self):
+        # Mirror the files available to the macOS LaunchAgent in a clean directory.
+        for module in (host, worker):
+            shutil.copyfile(module.__file__, self.root / Path(module.__file__).name)
+        result = subprocess.run([sys.executable, "-B", str(self.root / "astra_research_worker.py"), "--help"],
+                                cwd=self.root, env={}, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("queue", result.stdout)
 
     def test_current_client_counts_only_completed_searches(self):
         for index, events in enumerate(((OPEN, START, END, CLOSE),
@@ -98,6 +108,11 @@ class SubscriptionWorker(unittest.TestCase):
             (OPEN, START, END, CLOSE, item("completed", "file_change", "bad")),
             (OPEN, START, END, item("started", "web_search", "unfinished"), CLOSE),
             (OPEN, CLOSE, END),
+            (OPEN, START, item("updated", "tool_call", "job", tool="exec"), END, CLOSE),
+            (OPEN, START, OPEN, END, CLOSE),
+            (OPEN, START, END, CLOSE, OPEN, item("completed", "web_search", "second"), CLOSE),
+            (item("started", "tool_call", "", tool="exec"), START, END,
+             item("completed", "tool_call", "", tool="exec")),
         ]
         for index, events in enumerate(invalid):
             with self.subTest(index=index):

@@ -34,7 +34,7 @@ def checks(facts, evidence, reports):
     if " ETF" in (company.get("name") or "").upper():
         notes.append("This is a pooled investment. Verify fund-specific coverage before applying a company model.")
     elif not financials:
-        notes.append("The independent starting packet contained no quarterly statements. Check each analyst’s external sources separately from house data.")
+        notes.append("The local financial snapshot contained no quarterly statements. Check each analyst’s external sources separately from house data.")
     elif not latest.get("source") or latest.get("revenue") is None:
         notes.append("The most recent financials lack provenance or revenue. Check reporting currency and units before comparing the target to the US quote.")
     elif latest.get("eps") is None:

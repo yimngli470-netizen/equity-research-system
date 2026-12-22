@@ -508,8 +508,26 @@ No part of this study sends orders.
 ## Record a review
 
 Full pipeline requests on an individual company or in a batch link the house conclusion,
-Opus and GPT-6.3 Astra to a run ID. The independent analysts start fresh and may use the
-public web. Full house runs skip the news agent. Editorial text and news scores are
+Opus and GPT-6.3 Astra to a run ID. New independent requests use `public-ticker-v1`.
+Each fresh session receives the US ticker, date, horizons, common question and
+answer format. Each analyst identifies the security, looks up the quote and selects
+its own public sources. The queue reads only run ID, date and ticker after filtering
+for eligible work. The model sees no internal run ID, saved prices, financial rows,
+issuer excerpts, portfolio weights, previous answers, House outputs or other analyst's work.
+
+The local snapshot remains available for House inputs and later scorekeeping.
+Earlier requests retain their exact starting packets. Retries preserve the recorded
+request. Replay checks each version against its own input contract. A mismatched
+stored request cannot silently replace a fresh assignment.
+
+The local worker checks the research session and allowed tools before accepting
+a response. A failed tool check means there is no verified report. It carries
+no investment opinion. After the call, the app records the analyst's own verdict
+and dated targets. Python computes a scenario mean only if the analyst chooses
+that basis for its target. Later financial checks can flag a discrepancy without
+voting on the recommendation.
+
+Full house runs skip the news agent. Editorial text and news scores are
 excluded from the debate, its cache keys and new scores. The sentiment field now
 measures industry indicators and cycle position. Earlier cached debate and valuation
 reports do not qualify for reuse under this policy. Standalone news requests remain
@@ -526,7 +544,7 @@ worker using `python3 scripts/install_astra_worker.py` when its queue is idle. M
 `ALPHABET_ASTRA_QUEUE` to the container path of that mount. The historical variable
 name also applies to company-wide research. Keep credentials and raw receipts local.
 
-The installer stages the host, web validator and LaunchAgent entry point together.
+The installer stages the host and its independent web validator without importing Arena code.
 Only independent research accepts the client's paired `exec` and `wait` events around
 web searches. A search can start in one call and finish in a later wait. Only
 completed searches count. The worker rejects unrelated tools and unfinished
@@ -873,8 +891,8 @@ It measures reports, not tokens.
 New `active_watchlist_016_v1` reservations use `watchlist_full_v1`.
 Each admitted ticker gets the standard House pipeline and independent
 subscription assessments from Opus and GPT-6.3 Astra, saved together under
-one stable batch run ID. Both independent workers receive the same starting
-evidence as for an explicit full run. Neither receives the other opinions.
+one stable batch run ID. The ticker-only assignment also applies to these
+independent watchlist requests.
 The House publication alone can authorize 016 actions. Earlier House-only
 reservations and reports keep their original scope and cannot trigger new
 independent work. The holdings rotation and Arena are separate.
