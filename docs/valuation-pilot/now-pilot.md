@@ -4,6 +4,29 @@
 
 This is an offline research tool. It has no API endpoints, background jobs, analyst calls, decision votes or database write path. Only the baseline step connects to PostgreSQL. The remaining steps read and write private files. AMZN, MU, TSLA and FLEX are included only in the baseline. The initial NOW adapter is scoped to the September 2026 filing and the outstanding December quarter. It refuses a later quarter pending a new evidence review.
 
+## Independent NOW forecast and analyst reconstruction
+
+This second, December 21, 2026 review is offline. The original `now` command still uses the House projection. The new `now-independent` command works with an empty private directory. From `backend`, run the following in the backend Python environment.
+
+```sh
+PILOT="$HOME/.local/share/equity-research/now-review"
+python -m app.valuation_model.pilot --directory "$PILOT" now-independent --report
+```
+
+To compare with the original material, use the directory containing the original sealed December 21 baseline. Replace `BASELINE_ID` with its digest. A new capture of later reports cannot substitute for the original.
+
+```sh
+python -m app.valuation_model.pilot --directory "$PILOT" now-independent --baseline BASELINE_ID --report
+```
+
+- [Operating model](../../backend/app/valuation_model/pilot/issuers/now_independent.py) builds the guided Q4 stub plus three calendar years from reported figures. Opening subscriptions less losses plus core, AI, new contract and incremental purchased revenue produce sales. Adjusted gross profit less adjusted costs, equity pay, purchased amortization and integration charges yields GAAP operating income. Working capital uses same-quarter balances. Each quarter must reconcile and fund all due obligations. Historical and forecast CFO have different tax and interest conventions, so the annual guide comparison remains diagnostic.
+- [Valuation](../../backend/app/valuation_model/pilot/now_fundamental.py) records operating cases, FY2030–36 transition, funded perpetual growth, dated debt service, three horizons and one-variable sensitivities. The scenario paths and mature economics are underwriting judgments informed by the [Q3 release](https://investor.servicenow.com/news/news-details/2026/ServiceNow-Reports-Third-Quarter-2026-Financial-Results/default.aspx), [10-Q](https://www.sec.gov/Archives/edgar/data/1373715/000137371526000096/now-20260930.htm) and dated market risk assumptions. The model has no House or analyst inputs. The researcher had seen prior assessments. This is a retrospective exercise and does not register another prospective test.
+- [Comparison](../../backend/app/valuation_model/pilot/now_comparison.py) seals the forecast first. A separate receipt references the original baseline and independent IDs. [Benchmark replay](../../backend/app/valuation_model/pilot/now_benchmark.py) reproduces the first pilot and revised assumptions on the old operating forecast. Compare the two September-ending paths before using calendar FY2029 with the analysts.
+- [Report reconstruction](../../backend/app/valuation_model/pilot/now_analysts.py) checks the two reviewed report digests and the saved weights. It extracts terms from the original private texts. Changes to a report require new review. Opus supplies cash per share as an input. The underlying total cash bridge is incomplete. Published prices, prices rebuilt from the displayed terms and their differences remain separate. The attribution steps are order-dependent.
+- Open the printed Markdown path. The independent and comparison JSON files contain the unrounded work. Keep all three private. The independent receipt is reproducible with or without the comparison. The original historical capture, earlier registrations, live database, recommendations and other tickers remain unchanged.
+
+Run `python -m pytest -q tests/test_pilot_now_*.py tests/test_valuation_pilot_*.py` with only the disposable database described below. The new automated tests use public financial history and synthetic reports. Exact reconstruction of the archived analyst texts is a separate private replay.
+
 ## Run and audit
 
 From `backend` with the backend environment installed and the intended database configured, use a new private directory outside all Git working trees. Keep it private because a baseline contains original report text, assumptions and internal research. An example for the December review follows.

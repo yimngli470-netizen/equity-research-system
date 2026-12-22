@@ -31,9 +31,18 @@ def main():
     replay.add_argument("baseline_id")
     replay.add_argument("--register", action="store_true", help="Seal prospective operating tests")
     replay.add_argument("--report", action="store_true", help="Write a private Markdown review")
+    standalone = subs.add_parser("now-independent", help="File-only NOW forecast and optional archived comparison")
+    standalone.add_argument("--baseline", help="Also replay the reviewed December analyst reports and benchmarks")
+    standalone.add_argument("--report", action="store_true", help="Write a private Markdown review")
     args = parser.parse_args()
     if args.command == "capture":
         result = {"baseline": asyncio.run(capture(args.directory, args.cutoff, args.flex_compensation))}
+    elif args.command == "now-independent":
+        from .now_comparison import run as independent
+        ids, study, _ = independent(args.directory, args.baseline, report=args.report)
+        result = dict(ids)
+        for k, case in study["cases"].items():
+            result[k] = {j: str(round(v["per_share"], 2)) for j, v in case["values"].items()}
     else:
         ids, b, study, comparison = run(args.directory, args.baseline_id, register=args.register)
         result = dict(ids)
