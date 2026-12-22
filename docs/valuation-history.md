@@ -137,3 +137,30 @@ Each CSV links to the original SEC filings. Amounts and diluted shares are in mi
 
 - [MSFT](../backend/app/valuation_model/microsoft_filings.csv) has 41 filings from September 2016 through September 2026. For September 2017 through March 2018 use the [published FY2017 recast](https://www.sec.gov/Archives/edgar/data/789019/000119312517247395/d410488dex991.htm). Net debt includes borrowings and finance leases less cash and short-term investments. Through June 2017 use minimum capital lease payments less interest.
 - [NOW](../backend/app/valuation_model/servicenow_filings.csv) has 44 filings from December 2015 through September 2026. The first predates available quotes. Multiply pre-split shares by five for the December 2025 split. For Q1–Q3 2018 sum four originally issued quarters to avoid mixing the old annual basis with recast prior periods. Deduct cash and marketable investments from short- and long-term debt. Both issuers exclude operating leases.
+
+## Fundamental base value at month 12
+
+The company brief compares the House market target with a separate enterprise value derived from operating cash flows. The House target weights bear, base and bull prices. To isolate pricing differences, the expanded comparison also expresses **both base cases** as enterprise value divided by the same months 13–24 net operating profit after tax (NOPAT), using the fundamental model’s shares and net debt. The multiple is an output of the calculation.
+
+The deterministic calculation runs before the binding price-target calculation reads a quote. It receives only dates, base sales and operating income from the existing forecast, the issuer’s filing series, book equity and fixed policy assumptions. The shared operating forecast can already reflect management guidance and consensus earnings or revenue. The multiple calculation excludes prices, buyback projections, projected shares, market weights, beta, judge probabilities and other targets. Preview calls for the valuation agent and judge omit the benchmark.
+
+### Assumptions in fundamental-1
+
+| Issuer | Normalized tax | Nominal USD discount rate | Explicit years after month 12 | Risk considered |
+| --- | ---: | ---: | ---: | --- |
+| MSFT | 20% | 9% | 9 | Recurring contracts, data center utilization |
+| NOW | 20% | 10% | 9 | Renewal rates, acquisition integration |
+| NVDA | 17% | 11% | 6 | Customer concentration and hardware cycles |
+| AMZN | 21% | 10% | 8 | Retail margins and cloud investment |
+| GOOGL | 21% | 9.5% | 8 | Search economics and computing returns |
+
+These are research assumptions. No optimization against share prices or historical accuracy went into choosing them. A discount rate one percentage point higher or lower reprices the same cash flows. That sensitivity covers one input and carries no probability.
+
+1. Match 21 consecutive quarter ends from the SEC filing series to EDGAR book equity by period and filing date. The latest quarter and each of the preceding eight quarters define overlapping three-year windows. Take the four earlier windows with trailing sales growth and operating margin closest to the second forecast year, using squared distance in percentage points. Require rising sales and rising positive invested capital (book equity plus net debt). Include the latest window in the median of incremental sales divided by incremental capital. Acquisitions, write-offs and capital distributions can distort book-based ratios.
+2. Prorate base operating flows across months 1–12 and 13–24. First-year free cash equals NOPAT less the increase in annual sales divided by that capital efficiency. Add a shortfall to net debt. Assume a surplus is distributed at year end and exclude it from the share price. Use the last filed diluted share count throughout. This simplified bridge omits financing costs, further dilution and repurchases. Stock compensation remains an operating expense.
+3. At month 12, discount cash flows beginning with months 13–24. Start the next growth rate at the lowest of second-year growth, median growth of the four historical matches and 25%. Fade growth to 3% and operating margin to the historical median. Each year deduct the investment needed for the next year’s sales growth. Linearly move the capital required per added sales dollar from the historical estimate to mature after-tax margin divided by the discount rate. This assumes mature investments earn their cost of capital. Compare the first modeled change in NOPAT per dollar invested with the most recent three-year observation.
+4. Capitalize the following year’s NOPAT times (1 − 3% / base discount rate) at the discount rate less 3%, and discount back to month 12. Add the present value of the explicit years. Subtract modeled net debt and divide by filed shares. Only now compare the result to the report quote.
+
+For background on the investment and growth relationship, see [Damodaran’s valuation notes](https://pages.stern.nyu.edu/~adamodar/pdfiles/eqnotes/valpacket1spr24.pdf#page=195). The policies and dates here are specific to this app.
+
+The benchmark has no vote in the House rating, entry test or paper strategies. New eligible publications save the estimate and the assumptions alongside the matching dated forecast. Track Record grades the benchmark separately against the 12-month outcome. Earlier reports can show a reconstruction from the saved forecast and current records matched to the original filing dates. Reconstructions never enter the scorecard. Incomplete inputs, blocked reviews and mismatched filings cannot supply a substitute target.

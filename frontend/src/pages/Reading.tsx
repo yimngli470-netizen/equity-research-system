@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import type { Decision } from '../api/client';
+import FundamentalDetails from '../components/detail/FundamentalDetails';
 import './reading.css';
 
 const levels = {
@@ -26,6 +28,7 @@ type Filter = Level | 'priority' | 'all';
 const fmt = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
 const price = (x?:number|null) => x == null ? '—' : fmt.format(x);
 const pct = (x:number|null) => x == null ? '—' : (100*x).toFixed(1)+'%';
+const gapPct = (x:number) => (x > 0 ? '+' : '') + pct(x);
 const day = (v?:string) => v ? new Date(v+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}) : '—';
 const link = (t:string) => '/stock/'+encodeURIComponent(t);
 
@@ -117,13 +120,20 @@ function RiskWatch({risk}:{risk:Risk}) {
   </section>;
 }
 
-export function CompanyBrief({ticker}:{ticker:string}) {
+export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decision|null}) {
   const data = useBriefs(ticker);
   const r = data?.rows.find(x=>x.ticker===ticker);
   if (!r) return <p className="rd-empty" role="status">{data===undefined?'Loading the decision brief…':'Summary unavailable. Open the dated reports below.'}</p>;
   const v = r.view;
   const band = r.conditional;
   const blocked = r.reference_only && !band;
+  // The briefing refreshes independently. Never pair different report dates or targets.
+  const pt = decision?.ticker === ticker && decision.date === r.day ? decision.price_target : null;
+  const check = pt?.as_of === r.day && pt?.method?.status === 'ready' && !blocked && !band &&
+    pt.price_target != null && pt.price_target === r.target && pt.method.target_date === r.target_day
+    ? pt.fundamental_value : null;
+  const fundamental = check?.status === 'ready' && check.as_of === r.day &&
+    check.target_date === r.target_day && check.period === r.period ? check : null;
   const hurdle = r.implied;
   const watch = r.risks.find(x=>x.kind!=='monitor');
   const test = r.next_test || r.risks[0]?.text;
@@ -132,14 +142,21 @@ export function CompanyBrief({ticker}:{ticker:string}) {
   return <section className={'reading rd-company rd-'+r.level} aria-label="Decision brief">
     <div className="rd-context"><strong><i/>{levels[r.level]}</strong><span>House review · {r.day||'unavailable'}</span>
       <Link to="/portfolio">{r.held ? (r.weight==null?'In portfolio':pct(r.weight)+' estimated weight'):'Portfolio'} ↗</Link></div>
-    <div className="rd-verdict">
+    <div className={fundamental ? 'rd-verdict rd-paired' : 'rd-verdict'}>
       <div><span>Ownership · 1–3 years</span><b>{v?.ownership||'Unrated'}</b><small>{blocked?'Provisional':band?'House · '+v?.label:'House thesis'}</small></div>
       <div><span>New entry</span><b>{blocked?'Deferred':v?.entry||'Unrated'}</b><small>{blocked?'Evidence under review':band?'Target withheld':v?.label||'No rating'}</small></div>
-      {band ? <div><span>12-month scenarios</span><b>${Math.round(band.low)}–${Math.round(band.high)}</b>
+      {fundamental ? <>
+        <div><span>12m fundamental value</span><b>{price(fundamental.value)}</b>
+          <small>Base case · {gapPct(fundamental.upside)}</small></div>
+        <div><span>12m market target</span><b>{price(r.target)}</b>
+          <small>Weighted{pt?.upside != null && ' · '+gapPct(pt.upside)}</small></div>
+      </> : band ? <div><span>12-month scenarios</span><b>${Math.round(band.low)}–${Math.round(band.high)}</b>
         <small>Unweighted range</small></div> :
         <div><span>12-month {blocked?'reference':'house target'}</span><b>{price(r.target)}</b><small>{r.target_day?'Due '+r.target_day:'Valuation unavailable'}</small></div>}
       <div><span>Next check</span><b>{r.next_event?.match(/\d{4}-\d\d-\d\d/)?.[0]|| (r.issue?'Data review':'Next filing')}</b><small>{r.period?'Financials to '+r.period:'Check source dates'}</small></div>
     </div>
+    {fundamental && pt && <FundamentalDetails model={fundamental} target={pt}/>}
+    {check?.status === 'unavailable' && <p className="rd-notice"><b>Fundamental value unavailable</b> {check.reason}</p>}
     {r.issue && <div className="rd-notice"><b>Data check</b> {r.issue}</div>}
     <div className="rd-story">
       <div>

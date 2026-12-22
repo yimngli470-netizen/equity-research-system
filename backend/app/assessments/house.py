@@ -50,6 +50,13 @@ async def publish_decision(db, run_id, decision, target, judge, *, valuation_row
     outlook, receipt = for_publication(valuation_row, run, body, target)
     if outlook:
         body["market_outlook"] = outlook
+    from app.valuation_model.fundamental import matches
+    value = method.get("fundamental_value")
+    if (isinstance(value, dict) and value.get("reconstructed") is False and value.get("status") == "ready"
+            and run.as_of == decision.date and str(decision.date) == target.get("as_of")
+            and dated and not any(f["level"] == "block" for f in body["reconciliation"]["findings"])
+            and matches(decision.ticker, target, value)):
+        body["fundamental_value"] = value
     previous = await db.scalar(select(AssessmentReport.attempt).where(
         AssessmentReport.run_id == run_id, AssessmentReport.author == "house")
         .order_by(AssessmentReport.attempt.desc()).limit(1))

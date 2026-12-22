@@ -205,7 +205,7 @@ export default function StockDetail() {
       )}
 
       <ErrorBoundary label="Current research snapshot">
-        <CompanyBrief key={ticker+':'+dataRefreshKey} ticker={ticker}/>
+        <CompanyBrief key={ticker+':'+dataRefreshKey} ticker={ticker} decision={decision}/>
         <details className="research-fold">
           <summary><span>Valuation and model checks</span><small>Scenarios and paper context</small></summary>
           <ResearchBrief ticker={ticker} decision={decision} />

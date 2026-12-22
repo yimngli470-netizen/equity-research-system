@@ -89,6 +89,7 @@ def price_target_payload(pt, *, today=None, latest_financial_end=None):
         method.pop("cash_stress", None)
         method.pop("reverse_dcf", None)
         method.pop("market_model", None)
+        method.pop("fundamental_value", None)
     else:
         test = reverse_dcf((pt.scenarios or {}).get("base"), pt.as_of, pt.price_at)
         if test:
@@ -105,6 +106,8 @@ def price_target_payload(pt, *, today=None, latest_financial_end=None):
             # Keep presentation details out of that reviewed packet.
             method["disagreement"] = {**method["disagreement"], "check": check}
     ready = method.get("status") == "ready"
+    if not ready:
+        method.pop("fundamental_value", None)
     if ready:
         if any(str(adj).startswith("revenue_yoy_path ") and "adjusted to" in adj
                for scenario in (pt.scenarios or {}).values() for adj in scenario.get("forecast_adjustments", [])):

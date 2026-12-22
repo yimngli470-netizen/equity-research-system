@@ -21,10 +21,12 @@ type Score = {
   target_hits: number; priced: number; tickers: number; mean_error: number|null; direction_hits: number; direction_count: number;
 };
 type Quarter = {day:string; filed:string; revenue?:number; eps?:number; operating?: number};
+type Estimate = {method:string; price:number; error:number|null; hit:boolean|null};
 type Call = {
   house_view?:HouseView;
   eps_hold_confirmed?:boolean;
-  method_estimates?:{method:string; price:number; error:number|null; hit:boolean|null}[];
+  method_estimates?:Estimate[];
+  fundamental_estimate?:Estimate;
   differences?:string[];
   outlook_12m?:{date:string; target_usd:number|null; stance:string; driver:string};
   key: string; ticker: string; day: string; issued: string; status: string; rating?: string; author: Desk;
@@ -42,7 +44,7 @@ type Investigation = {
   title:string; lead:string; detail?:string[]; driver?:string; test?:string; hurdle?:ReverseDcfTest;
   analysts?:{author:Desk; driver?:string; test?:string; target?:number; quote?:number; annual?:number}[];
 };
-type MethodScore = {profile:string; policy:number; vintage:string; method:string; paired:boolean; issued:boolean; weighted?:boolean;
+type MethodScore = {profile:string; policy:number; vintage:string; method:string; paired:boolean; issued:boolean; weighted?:boolean; benchmark?:boolean;
   total:number; due_first:string; graded:number; tickers:number; hits:number; mae:number|null};
 type PerformanceData = {investigations?:Record<string,Investigation[]>; method_scores?:MethodScore[]; months:number; rows:Call[]; summary:Record<Desk,Score>; as_of:string; portfolio:string[]};
 type Account = {
@@ -132,6 +134,11 @@ function Explanation({r}:{r:Call}) {
             grade(e.hit)+' · '+pct(e.error)+' error'}</p>
         </div>)}</div>
       </>}
+      {r.fundamental_estimate && <p>
+        <b>{r.fundamental_estimate.method} · {price(r.fundamental_estimate.price)}</b> · 12-month benchmark due {r.target_day} · {' '}
+        {r.fundamental_estimate.hit==null ? (r.target_issue?'Check data':'Awaiting outcome')
+          : grade(r.fundamental_estimate.hit)+' · '+pct(r.fundamental_estimate.error)+' error'}
+      </p>}
       {r.correct===false && r.expected && <p><b>Why it missed</b> · {r.deferred ? 'The recorded fallback Hold was scored against the SPY band.' : 'The rating called for '+r.expected+'.'} {r.ticker} {r.outcome} over this window ({pp(r.excess)}).
         {r.target_day && r.mark && r.target_day>r.mark && ' Its target has a later deadline and gets a separate grade.'}
         {r.spaced ? ' This call counts in the non-overlapping sample.' : ' An earlier call already covers part of this period.'}</p>}
@@ -155,6 +162,8 @@ function MethodScores({scores}:{scores:MethodScore[]}) {
     <summary>12-month valuation methods · {graded} of {total} estimates graded</summary>
     {scores.some(s=>s.weighted) && <p><b>Three methods</b> use the same scenario weights for each run.
       Only the primary method sets the House target. Expand a date in Decision history to compare the original estimates.</p>}
+    {scores.some(s=>s.benchmark) && <p><b>Fundamental base</b> uses the estimate saved at publication before comparing it with the share price.
+      We grade it separately from the House target. Historical reconstructions are excluded.</p>}
     <p>Paired and single rows use base cases. A paired run compares both methods on the same stock and date.
       We count a hit within 10% of the actual close. Average absolute error uses that close as the denominator.
       Deferred entries stay separate. Repeated forecasts can overlap.</p>
@@ -162,8 +171,8 @@ function MethodScores({scores}:{scores:MethodScore[]}) {
     <div className="perf-table" role="region" aria-label="Valuation method accuracy" tabIndex={0}>
       <table><thead><tr>{['Profile','Method','Comparison','Entry','Estimates','Stocks','Graded','Hits','Avg. error','Model'].map(h=><th key={h}>{h}</th>)}</tr></thead>
         <tbody>{scores.map(s=><tr key={[s.profile,s.policy,s.vintage,s.method,s.paired,s.issued].join('|')}>
-          <td>{s.weighted?s.vintage.split('-')[0].toUpperCase():clean(s.profile)+' · v'+s.policy}</td><td>{s.method}</td><td>{s.weighted?'Three methods':s.paired?'Paired':'Single'}</td>
-          <td>{s.issued?'Issued':'Deferred'}</td><td>{s.total}</td><td>{s.tickers}</td><td>{s.graded}</td>
+          <td>{s.weighted?s.vintage.split('-')[0].toUpperCase():clean(s.profile)+' · v'+s.policy}</td><td>{s.method}</td><td>{s.benchmark?'Benchmark':s.weighted?'Three methods':s.paired?'Paired':'Single'}</td>
+          <td>{s.benchmark?'—':s.issued?'Issued':'Deferred'}</td><td>{s.total}</td><td>{s.tickers}</td><td>{s.graded}</td>
           <td>{s.graded?ratio(s.hits,s.graded):'—'}</td><td>{pct(s.mae)}</td><td>{s.vintage}</td>
         </tr>)}</tbody>
       </table>

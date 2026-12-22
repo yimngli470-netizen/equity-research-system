@@ -278,6 +278,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
       {sensitivity}
       {pt.method?.assignment && <p>{pt.method.assignment.primary} · {pt.method.assignment.driver}</p>}
       {pt.notice ? <ValuationNotice value={pt.notice}/> : <p>{pt.method?.issues?.join(' ') || 'No house target available.'}</p>}
+      {pt.fundamental_value?.status === 'unavailable' && <p><b>Fundamental value unavailable.</b> {pt.fundamental_value.reason}</p>}
       {pt.reference_check && !pt.reference_check.outlook && <div className="valuation-reference">
         <strong>{pt.reference_check.title}</strong>
         {pt.reference_check.through && <span> · {pt.reference_check.through} · Reference only</span>}
@@ -300,6 +301,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
   const m = (hasOperating && pt.modes?.[basis]) || null;
   const shownPt = m?.price_target ?? pt.price_target;
   const shownUpside = m?.upside ?? pt.upside;
+  const checkValue = basis === 'gaap' ? pt.fundamental_value : null;
   return (
     <div className="decision-panel-section valuation-target-block">
       <div className="decision-panel-headline">
@@ -345,6 +347,13 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
           {pt.method.market_model ? 'Cash value today (DCF)' : 'Present DCF'} ${(m?.fair_value ?? pt.fair_value)?.toFixed(software ? 2 : 0) ?? '—'} · {pt.as_of}
         </span>
         {hasOperating && <BasisToggle basis={basis} onChange={setBasis} />}
+        {checkValue?.status === 'ready' && checkValue.as_of === pt.as_of && checkValue.target_date === pt.method.target_date &&
+          <div className="decision-value-check">
+            <span>12-month fundamental value · Base case</span>
+            <strong>${checkValue.value.toFixed(2)}</strong>
+            <span>{checkValue.upside > 0 ? '+' : ''}{(checkValue.upside*100).toFixed(1)}% vs reference price</span>
+            <span>{checkValue.reconstructed ? 'Reconstructed' : 'Research only'} · No effect on rating</span>
+          </div>}
       </div>
       <div className="valuation-target-analysis">
         {notice}
@@ -376,10 +385,10 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
         </p>}
         {check && basis === 'gaap' && <p>Only cash flows set the target. At a steady {check.pe.toFixed(2)}× operating P/E,
           base earnings of ${check.second_eps.base.toFixed(2)} per share would imply <b>${(check.pe * check.second_eps.base).toFixed(2)}</b>.</p>}
-        {nvda && <p>The target weights three operating P/E prices. The EV/gross profit check tests market pricing.
-          Cash flows must also support the current price for entry.</p>}
-        {software && <p>Only {software.primary_label} sets the weighted target. {software.check_label} checks the price.
-          Cash flow after capital spending must also justify a new entry.</p>}
+        {checkValue?.status === 'unavailable' && <p><b>Fundamental value unavailable.</b> {checkValue.reason}</p>}
+        {(nvda || software) && <p>The weighted market target uses {software?.primary_label ?? 'operating P/E'}.
+          Both the base case and the {software?.check_label ?? 'EV/gross profit'} check carry forward the report’s market multiples.
+          Cash flows must also support a new entry.</p>}
         {pt.scenarios && <ScenarioLegsTable scenarios={pt.scenarios} alphabet={!!google} nvidia={!!nvda} software={software} operatingCheck={!!check} probabilities={pt.probabilities} basis={basis} />}
         {hasOperating && (
           <p style={{ fontSize: 'var(--text-micro-plus, 10.5px)', color: 'var(--color-ink-3)', margin: '6px 0 0', fontStyle: 'italic' }}>

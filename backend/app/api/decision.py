@@ -133,6 +133,10 @@ async def get_latest_decision(ticker: str, db: AsyncSession = Depends(get_db)):
 
     target = await latest_price_target(db, decision.ticker)
     view = current_view(decision.final_signal, decision.judge_leaning, decision.reasoning, decision.date, target)
+    if target:
+        from app.valuation_model.fundamental import display
+        if fundamental := await display(db, decision.ticker, target, decision.date):
+            target["fundamental_value"] = fundamental
     return DecisionResponse(
         ticker=decision.ticker,
         date=str(decision.date),

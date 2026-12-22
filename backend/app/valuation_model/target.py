@@ -236,12 +236,16 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
     stock = await db.get(Stock, ticker)
     f = (await db.execute(select(Forecast).where(Forecast.ticker == ticker, Forecast.as_of <= at)
                          .order_by(Forecast.as_of.desc(), Forecast.id.desc()).limit(1))).scalar_one_or_none()
+    fins = list((await db.execute(select(Financial).where(Financial.ticker == ticker, Financial.period_end_date <= at)
+                                 .order_by(Financial.period_end_date.desc()).limit(24))).scalars())
+    # Lock in this research-only base estimate before reading any market or Street price.
+    from . import fundamental
+    independent = (fundamental.build(ticker, at, f, fins)
+                   if persist and ticker in fundamental.POLICIES and horizon_months == 12 else None)
     px = (await db.execute(select(DailyPrice).where(DailyPrice.ticker == ticker, DailyPrice.date <= at)
                           .order_by(DailyPrice.date.desc()).limit(1))).scalar_one_or_none()
     val = (await db.execute(select(Valuation).where(Valuation.ticker == ticker, Valuation.date <= at)
                            .order_by(Valuation.date.desc()).limit(1))).scalar_one_or_none()
-    fins = list((await db.execute(select(Financial).where(Financial.ticker == ticker, Financial.period_end_date <= at)
-                                 .order_by(Financial.period_end_date.desc()).limit(24))).scalars())
     instructions = route_for(ticker)
     assignment = pricing_route(ticker, instructions)
     pricing = {amazon_house.MODEL: amazon_house, alphabet_market.MODEL: alphabet_market,
@@ -706,6 +710,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         await before_target(db, ticker, f.id if f else None, values, judge_report, at)
     if method["status"] == "unavailable" and persist:
         values["probabilities"] = {"source": "scenarios unavailable"}
+    if independent and pricing and method["status"] == "ready":
+        method["fundamental_value"] = independent
     row = None
     if persist:
         row = (await db.execute(select(PriceTarget).where(PriceTarget.ticker == ticker, PriceTarget.as_of == at))).scalar_one_or_none()

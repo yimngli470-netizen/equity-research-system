@@ -252,7 +252,21 @@ export type SoftwareMarket = {
   cases: SoftwareCases<{ first_ocf: number; ocf: number; cash_multiple: number }>;
 });
 
+export type FundamentalValue = { status: 'unavailable'; reason: string } | {
+  status: 'ready'; version: string; reconstructed: boolean;
+  as_of: string; period: string; source: string; target_date: string;
+  value: number; upside: number; low: number; high: number;
+  // USD millions and millions of shares. All rates are fractions.
+  multiple: number; nopat: number; opening_debt: number; first_cash: number; net_debt: number; shares: number;
+  revenue_growth: number; operating_margin: number; tax_rate: number;
+  discount_rate: number; starting_growth: number; terminal_growth: number;
+  fade_years: number; terminal_share: number;
+  sales_to_capital: number; incremental_return: number; latest_return: number | null;
+  history_periods: string[]; history_growth: number; history_margin: number; risk_reason: string;
+};
+
 export interface PriceTargetInfo {
+  fundamental_value?: FundamentalValue | null;
   market_outlook?: MarketOutlookData;
   pricing_test?: {
     role: "sensitivity_only"; price_date: string; first_eps: number; next_eps: number;

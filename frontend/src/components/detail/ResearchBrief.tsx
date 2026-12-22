@@ -106,7 +106,7 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
         <strong>{view?.entry ?? 'Unrated'}</strong>
         <small>{view?.review ? 'Review pending' : view?.label ? 'House · '+view.label : 'No current view'}</small>
       </div>
-      <div><span>{pt?.horizon_months || 12}-month house {pricing ? 'DCF value' : ready && pt.method?.disagreement ? 'reference' : 'target'}</span>
+      <div><span>{pt?.horizon_months || 12}-month {market ? 'market' : 'house'} {pricing ? 'DCF value' : ready && pt.method?.disagreement ? 'reference' : 'target'}</span>
         <strong>{ready ? usd.format(pt.price_target!) : test ? 'Test only' : pt?.notice ? 'Withheld' : 'Unavailable'}</strong>
         <small>{ready && pt.method?.disagreement ? 'Entry deferred' : pricing ? 'Market price path unknown' : ready ? (pt.method.target_date ? 'Due '+pt.method.target_date : 'Published') : test?.historical ? 'Historical inputs' : test ? test.model : pt?.as_of ? 'Reviewed '+pt.as_of : 'No estimate'}</small>
       </div>
@@ -128,7 +128,7 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
       {pricing?.peer && <p><b>Peer check.</b> {pricing.peer.largest} supplies {(100*pricing.peer.yield_share).toFixed(0)}% of the weighted earnings yield across {pricing.peer.count} peers. The comparison also uses house earnings forecasts.</p>}
       {(market?.version === 'msft-operating-1' || market?.version === 'now-cash-1') && <>
         <p>{market.primary_label} gives a base case of <b>{usd.format(market.cases.base.primary)}</b>.
-          {' '}{market.check_label} gives {usd.format(market.cases.base.check)} from the same forecast.</p>
+          {' '}{market.check_label} gives {usd.format(market.cases.base.check)}. Both use the same forecast and carry forward the report’s market multiples.</p>
         <p>{ready ? 'Only the first method sets the weighted price.' : 'These scenarios have no published target.'}
           {' '}New entry also requires discounted cash flows after capital spending to support the {usd.format(market.spot)} close.</p>
       </>}
