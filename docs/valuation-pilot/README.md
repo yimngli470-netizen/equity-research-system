@@ -6,7 +6,7 @@ The question for this pilot is whether we can explain what an investor owns, wha
 
 **Recommendation.** Start with a dated record of FLEX's distribution terms and a complete ServiceNow cash calculation. Use Amazon to test whether investment timing and funding work. Then test Micron's cycle, Tesla's contingent businesses and Flex's two-company valuation. Record the measurement rules before the first eligible forecast. Run the pilot alongside the existing system with no effect on recommendations.
 
-**Review checkpoint.** Phases A–D are available in the [offline NOW pilot](now-pilot.md). The instructions below describe the full proposal. No published forecast or rating changes. Phases E–J remain proposals.
+**Review checkpoint.** The [NOW pilot](now-pilot.md) covers phases A–D. The [four additional company studies](four-companies.md) extend the independent research to AMZN, MU, TSLA and FLEX. The plan below is the original proposal. The offline studies leave website integration, prospective scoring and any change to published decisions for separate review.
 
 ## Decisions to review
 

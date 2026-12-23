@@ -34,9 +34,17 @@ def main():
     standalone = subs.add_parser("now-independent", help="File-only NOW forecast and optional archived comparison")
     standalone.add_argument("--baseline", help="Also replay the reviewed December analyst reports and benchmarks")
     standalone.add_argument("--report", action="store_true", help="Write a private Markdown review")
+    from .portfolio_fundamental import TICKERS
+    multi = subs.add_parser("independent", help="Run the remaining four pilot issuers offline")
+    multi.add_argument("--ticker", choices=TICKERS, help="Limit the review to a single company")
+    multi.add_argument("--baseline", help="Also compare the seven reviewed December reports")
+    multi.add_argument("--report", action="store_true", help="Write a private, self-contained HTML review")
     args = parser.parse_args()
     if args.command == "capture":
         result = {"baseline": asyncio.run(capture(args.directory, args.cutoff, args.flex_compensation))}
+    elif args.command == "independent":
+        from .portfolio_review import run as dossier
+        result = dossier(args.directory, (args.ticker,) if args.ticker else TICKERS, args.baseline, report=args.report)
     elif args.command == "now-independent":
         from .now_comparison import run as independent
         ids, study, _ = independent(args.directory, args.baseline, report=args.report)
