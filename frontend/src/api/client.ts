@@ -1,3 +1,5 @@
+import type { PilotReview } from './independent';
+
 export type AssessmentAuthor = 'opus' | 'astra' | 'house' | 'opus_panel' | 'opus_12m';
 
 export interface AssessmentReportSummary {
@@ -628,6 +630,8 @@ export const api = {
         body: JSON.stringify(data),
       }),
     remove: (ticker: string) => request<void>(`/stocks/${ticker}`, { method: 'DELETE' }),
+    independent: (ticker: string, signal: AbortSignal) =>
+      request<PilotReview>(`/stocks/${encodeURIComponent(ticker)}/independent-valuation`, { signal, cache: 'no-store' }),
     valuation: (ticker: string) =>
       request<ValuationResponse | null>(`/stocks/${ticker}/valuation`),
   },

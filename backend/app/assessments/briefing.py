@@ -231,6 +231,7 @@ def delta_summary(reports, distribution):
         reason = analyst_reason(author, dict(body=body, value=target.get("usd")), 36, distribution) if target.get("usd") and not blocked else None
         cards.append(dict(author=author, verdict=r.verdict, blocked=blocked, driver=concise(reason, 155),
                           due=target.get("date"), price=target.get("usd") if not blocked else None,
+                          near_due=outlook.get("date") if not blocked else None,
                           near=outlook.get("target_usd") if not blocked else None))
     return cards
 
