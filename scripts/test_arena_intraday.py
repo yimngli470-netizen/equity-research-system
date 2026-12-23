@@ -200,7 +200,8 @@ class Intraday(unittest.TestCase):
             job = call.args[1]
             prompt = job["prompt"]
             own = "EXTRA" if job["author"] == "astra" else "OTHER"
-            self.assertEqual(set(prompt), {"portfolio", "assignment", "market", "rules", "output_schema"})
+            self.assertEqual(set(prompt), {"portfolio", "assignment", "market", "rules", "output_schema", "research_tools"})
+            self.assertEqual(prompt["research_tools"], live.managers.research.GUIDE)
             self.assertEqual(set(prompt["market"]), {"session", "as_of", "slot_et", "regular_quotes"})
             self.assertEqual(set(prompt["market"]["regular_quotes"]), {own})
             self.assertEqual(set(prompt["portfolio"]), {"cash", "equity", "holdings", "recent_activity", "prior_review"})

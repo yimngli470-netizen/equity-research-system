@@ -30,34 +30,34 @@ def stream(*steps):
 
 
 class AstraTransport(unittest.TestCase):
-    def test_completed_wait_without_a_start_is_not_a_search(self):
-        for steps in ((START, SEARCH, END, WAIT), (START, END, SEARCH, WAIT),
-                      (START, SEARCH, END, tool("started","item_3","wait"), WAIT)):
+    def test_progress_metadata_never_counts_as_a_search_or_vetoes_one(self):
+        for steps in (
+            (START, SEARCH, END, WAIT), (SEARCH, WAIT), (SEARCH, END), (START, SEARCH),
+            (START, START, SEARCH, END), (START, SEARCH, END, END),
+            (START, SEARCH, END, WAIT, WAIT), (START, SEARCH, tool("completed","item_1","wait")),
+            (START, SEARCH, END, dict(WAIT, item=dict(WAIT["item"], progress="done"))),
+            (tool("updated"), SEARCH, tool("completed",None,"tool_search")),
+        ):
             with self.subTest(steps=steps):
                 calls, wrappers = [], []
                 self.assertEqual(worker.inspect_web(stream(*steps), calls, wrappers)[0], ANSWER)
                 self.assertEqual([c["type"] for c in calls], ["web_search"])
-                self.assertEqual([w["tool"] for w in wrappers], ["exec", "wait"])
-                self.assertEqual(wrappers[-1].get("completion_only", False), len(steps) == 4)
 
-    def test_ambiguous_and_forbidden_events_fail_closed(self):
+    def test_unverified_or_forbidden_activity_fails_closed(self):
         for steps in (
-            (SEARCH, WAIT), (SEARCH, END), (START, END, WAIT), (START, SEARCH),
-            (START, START, SEARCH, END), (START, SEARCH, END, END),
-            (START, SEARCH, END, WAIT, WAIT), (START, SEARCH, tool("completed","item_1","wait")),
-            (START, SEARCH, END, tool("completed","item_1","wait")),
+            (START, END, WAIT), (tool("completed",name="tool_search"),),
             (START, SEARCH, END, tool("completed","item_3","shell")),
-            (START, SEARCH, END, dict(WAIT, item=dict(WAIT["item"], args="unexpected"))),
             (START, SEARCH, END, WAIT, dict(type="item.completed",item={"type":"command_execution"})),
             (START, SEARCH, END, WAIT, dict(type="item.completed",item={"type":"mcp_tool_call"})),
+            (SEARCH, dict(type="item.started",item={"type":"file_change"})),
         ):
             with self.subTest(steps=steps):
                 calls, wrappers = [], []
                 with self.assertRaises(ValueError):
                     worker.inspect_web(stream(*steps), calls, wrappers)
                 self.assertFalse(calls or wrappers)
-        with self.assertRaisesRegex(ValueError,"event 3"):
-            worker.inspect_web(stream(END, SEARCH), [], [])
+        with self.assertRaisesRegex(ValueError,"Incomplete"):
+            worker.inspect_web(stream(SEARCH).rsplit("\n",2)[0], [], [])
 
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
@@ -103,11 +103,11 @@ class AstraTransport(unittest.TestCase):
         self.assertEqual(self.cli.call_count,2)  # login check plus exactly one simulated job
 
     def test_invalid_output_is_inspectable_but_never_accepted(self):
-        self.output = stream(START, SEARCH, END, WAIT, WAIT)
-        with self.assertRaisesRegex(ValueError,"Repeated tool completion"):
+        self.output = stream(START, SEARCH, END, WAIT, tool("completed", name="shell"))
+        with self.assertRaisesRegex(ValueError,"Unexpected research tool"):
             self.run_once()
         self.assertIn("event 7", f.model.load(self.dest/"rejected.json")["reason"])
-        with self.assertRaisesRegex(ValueError,"Repeated tool completion"):
+        with self.assertRaisesRegex(ValueError,"Unexpected research tool"):
             worker.read_capture(self.dest, self.job)
         self.assertFalse((self.dest/"response.json").exists())
 
@@ -131,7 +131,8 @@ class CaptureRegistration(unittest.TestCase):
         import paper_arena as arena
         root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(arena, "ROOT", root))
-        protocol = arena.registration("2026-12-15")
+        current_protocol = arena.registration("2026-12-15")
+        protocol = arena.pre_research(current_protocol)
         old = dict(protocol, source={**protocol["source"], **arena.BEFORE_CAPTURE})
         f.model.publish(root/arena.intraday.AMENDMENT, dict(protocol=old))
         origin = "origin"
@@ -156,6 +157,13 @@ class CaptureRegistration(unittest.TestCase):
         modified = dict(protocol, source={**protocol["source"],"arena_astra.py":"changed"})
         with self.assertRaisesRegex(ValueError,"Changed Astra transport"):
             arena.transport_protocol(modified, origin, False)
+        with patch.object(f, "now", return_value="2026-12-23T02:10:00Z"):
+            change = arena.activate_transport(current_protocol, origin, rows, current, arena.RESEARCH_TOOLS)
+        self.assertEqual(arena.transport_protocol(current_protocol, origin, False, arena.RESEARCH_TOOLS),
+                         (protocol, change))
+        modified = dict(current_protocol, source={**current_protocol["source"], "arena_research.py":"drift"})
+        with self.assertRaisesRegex(ValueError, "Changed research tools"):
+            arena.transport_protocol(modified, origin, False, arena.RESEARCH_TOOLS)
         (root/"portfolios/astra/sessions"/key/"seal.json").write_text("{}")
         with self.assertRaisesRegex(ValueError, "boundary"):
             arena.check_transport_boundary("astra", rows["astra"], record)

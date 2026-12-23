@@ -168,6 +168,12 @@ def prepare(path, name, state, prior, start, record):
     book.audit(state)
     public = dict(session=day, slot_et=slot, as_of=start["at"], regular_quotes=marks)
     job = managers.question(name, day, public, state, book.RULES, prior, slot=slot)
+    # The original jobs are immutable. Only new requests include the tool guide.
+    if record:
+        start["research"] = "public-v1"
+    if "research" in start:
+        require(start["research"] == "public-v1", "Unknown research protocol")
+        job["prompt"]["research_tools"] = managers.research.GUIDE
     inputs = dict(directory=f.digest(directory), job=f.model.digest(job))
     if record:
         start.update(inputs)

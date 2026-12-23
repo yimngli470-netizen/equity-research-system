@@ -943,7 +943,7 @@ companies. Either review can leave the entire book unchanged.
 
 | Decision | How the Arena handles it |
 | --- | --- |
-| Research | Astra and Opus receive the same mandate and reference session. Each sees only its own account, original holding theses, recent activity and previous report. They use separate subscription sessions with public web research. Neither receives house signals, a shortlist or the other manager's work. |
+| Research | Astra and Opus receive the same mandate and reference session. Each sees only its own account, original holding theses, recent activity and previous report. They use separate subscription sessions with the same public data tools and private Python calculators. Neither receives house signals, a shortlist or the other manager's work. |
 | Eligibility | Check new tickers against the [Nasdaq Trader directory](https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs) and a regular US equity bar in USD. Common stocks, REITs and exchange-listed ADRs can qualify. Unsupported listings and unverified prices are recorded without an order. |
 | Allocation | Up to 12 positions. New targets are capped at 15% each. Hold preserves shares even when a market move has raised a weight. A target can add or trim. A zero-weight sale exits. No short sales, leverage or derivatives. |
 | Fill | Size whole shares using fresh regular-session prices after research. Save orders, observe new prices and apply 5 bp of adverse slippage per side and $0.005 per share, minimum $1 per fill. Price sales first, then buys in priority order subject to available cash. |
@@ -981,6 +981,34 @@ return needs the next verified close in both ledgers, normally available after
 016 settles the December 21 session on December 22. Cash only means no fills
 through the comparison date.
 
+### Public research and private calculations
+
+Each scheduled review starts a fresh workspace and its own local research
+server. Both managers can use their native public web tools, choose securities
+independently and call any of these methods.
+
+| Tool | Research available |
+| --- | --- |
+| `listings`, `prices` | Nasdaq Trader's directory and Yahoo Finance price, volume and historical bars |
+| `filings`, `facts` | [SEC submissions and XBRL](https://www.sec.gov/search-filings/edgar-application-programming-interfaces), including document links, units and reporting periods |
+| `treasury`, `bls`, `fred` | Daily Treasury yield curves, Bureau of Labor Statistics series and FRED observations |
+| `python` | Python with NumPy, pandas and SciPy for the manager's own calculations |
+
+A data request returns a source URL, retrieval time, short preview and a handle.
+For example, Python can read a price series with `pd.DataFrame(data["d1"])`
+after importing pandas. The server holds full rows in memory only until the
+review ends. Each Python call runs in a new unprivileged, network-disabled
+container without host mounts, account credentials or shared workspaces.
+Neither manager can use the calculator to read the project, the other book,
+the Docker socket or the House databases. Public data tools accept structured
+arguments for specific providers. Web research remains open to public sites.
+Research prices never determine fills.
+
+The dashboard counts research calls including calculations. A calculation
+alone cannot establish public research. If a feed or the calculator is
+unavailable, a manager can use other sources. A review still needs evidence,
+citations, an authenticated session and a valid portfolio decision.
+
 ### Running 013 on this Mac
 
 The local weekday task starts research at 10:30 and 14:30 Eastern (07:30 and
@@ -992,7 +1020,8 @@ before the regular close. Keep the Mac
 awake with Codex and the Claude CLI available. Astra uses the ChatGPT login.
 Opus runs in a temporary home using the configured Claude subscription token
 from the environment or the project's local `.env`. Both check login type.
-Docker serves the dashboard. Reviews and verification run directly on the Mac
+Docker serves the dashboard and the optional Python calculator. The review
+and verification commands run directly on the Mac
 using the Arena's own exchange calendar, accounting and subscription workers.
 No other strategy, database, web server or adjacent repository is required.
 The runner skips holidays. Maintain the [exchange calendar](https://www.nyse.com/trade/hours-calendars)
@@ -1076,10 +1105,27 @@ response. The review remains failed, with no inferred trades. The one-time
 `astra-transport --expected-head <verified-head>` update pins the changed
 worker to both verified closes. It leaves the decision chains intact.
 
-The [Codex CLI JSONL processor](https://github.com/openai/codex/blob/rust-v0.180.0-alpha.5/codex-rs/exec/src/event_processor_with_jsonl_output.rs#L391-L470)
-can assign a function call its ID on completion. Arena accepts a completion-only
-`wait` following a paired `exec` within a verified web turn. Waits never count
-as searches. Duplicate, conflicting, incomplete or unauthorized calls fail.
+The one-time `research-tools --expected-head <verified-head>` update follows
+that change and preserves both verified closing balances. New requests record
+the public research instructions. Replay reconstructs earlier requests without
+adding them. Build the calculator on the Mac with an empty Docker context.
+
+```sh
+docker build -t arena-quant:1 - < scripts/arena_quant.Dockerfile
+```
+
+For [SEC fair access](https://www.sec.gov/edgar/searchedgar/accessing-edgar-data.htm),
+store the operator's descriptive user agent and contact email on one line in
+the ignored `backend/config/research/paper/arena-013/sec-user-agent.txt` with
+mode 0600. Only the local server uses this value for SEC requests. Missing
+contact information disables the SEC data methods. The calculator image
+contains no project files and the worker never pulls images during a review.
+
+Astra treats `exec`, `wait` and tool discovery as progress information.
+Missing or duplicate progress events do not change the decision or count
+as evidence. The worker checks completed public research, allowed tools,
+the completed turn and the final answer. It rejects unauthorized operations
+such as shell commands, file changes and calls to unrelated servers.
 
 Astra now writes private `events.jsonl` and a separate final message in
 `capture.json` under its job directory before parsing. A rejection leaves

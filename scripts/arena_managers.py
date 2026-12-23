@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid5
 
 import arena_entries as entries
+import arena_research as research
 import arena_runtime as f
 
 MODELS = {"astra": f.model.INDEPENDENT_MODEL, "opus": "claude-opus-5"}
@@ -122,19 +123,16 @@ def receipt(folder, job, since, until):
         valid = (web_log["events_sha256"] == response["events_sha256"] and web_log["job_id"] == key
                  and web_log["searches"] == result["accepted_tool_calls"] and result["auth"] == "ChatGPT" and result["model"] == job["model"]
                  and result["run_id"] == job["run_id"] and result["reasoning"] == job["effort"]
-                 and result["accepted_tool_calls"] == len(result["web_calls"])
-                 and all(c["type"] == "web_search" for c in result["web_calls"]))
+                 and result["accepted_tool_calls"] == len(result["web_calls"]))
         start, end = result["started_at"], result["received_at"]
     else:
         marker = f.model.load(dest / "started.json")
         response = result["response"]
         valid = (marker["request_id"] == key and response["auth"] == "Claude subscription"
                  and response["effort"] == job["effort"]
-                 and {m.split("[")[0] for m in response["actual_models"]} == {job["model"]}
-                 and all(c["name"] in ("WebSearch", "WebFetch", "web_search", "web_fetch")
-                         for c in response["web_calls"]))
+                 and {m.split("[")[0] for m in response["actual_models"]} == {job["model"]})
         start, end = marker["at"], result["at"]
-    if not valid or not response["web_calls"]:
+    if not valid or not research.verified(response["web_calls"], astra):
         raise ValueError("Unverified model or missing public research")
     if not f.stamp(since) <= f.stamp(start) <= f.stamp(end) <= f.stamp(until):
         raise ValueError("Receipt outside review window")

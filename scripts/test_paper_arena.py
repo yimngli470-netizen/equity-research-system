@@ -83,11 +83,12 @@ class Arena(unittest.TestCase):
                 actual_models=[job["model"]], auth="Claude subscription", effort="high",
                 web_calls=[dict(name="WebSearch")])))
 
-    def test_host_subscription_receipts_use_only_the_intended_credentials_and_web_tools(self):
+    def test_host_subscription_receipts_use_only_the_intended_credentials_and_research_tools(self):
         import os
         import subprocess
         import arena_managers
         import arena_opus
+        import arena_research as tools
 
         def completed(args, **options):
             env = options["env"]
@@ -99,6 +100,11 @@ class Arena(unittest.TestCase):
                 if "-p" in args:
                     self.assertEqual(args[args.index("--tools")+1], "WebSearch,WebFetch")
                     self.assertIn("--strict-mcp-config",args)
+                    self.assertEqual(json.loads(args[args.index("--mcp-config")+1]),
+                                     {"mcpServers":{"arena":tools.server()}})
+                    self.assertEqual(set(args[args.index("--allowedTools")+1].split(",")),
+                                     set(tools.OPUS_MCP) | {"WebSearch","WebFetch"})
+                    self.assertEqual(env["ENABLE_TOOL_SEARCH"],"false")
                     self.assertIn("--no-session-persistence",args)
                     text = "\n".join(map(json.dumps, [
                         dict(type="assistant", message=dict(model=arena.MODELS["opus"],
@@ -112,6 +118,9 @@ class Arena(unittest.TestCase):
                     text = "Logged in using ChatGPT"
                 else:
                     self.assertIn("--ephemeral", args)
+                    self.assertIn("--ignore-user-config", args)
+                    self.assertIn("shell_tool", args)
+                    self.assertTrue(all(t in args for t in tools.codex_args()))
                     self.assertIn('forced_login_method="chatgpt"', args)
                     self.assertIn("read-only", args)
                     text = "\n".join(map(json.dumps, [
@@ -160,7 +169,7 @@ class Arena(unittest.TestCase):
         calls, wrappers = [], []
         self.assertEqual(arena_astra.inspect_web(stream(opened,web,closed), calls, wrappers)[0], "report")
         self.assertEqual((len(calls),len(wrappers)), (1,1))
-        for items in [(opened,web), (closed,web), (opened,closed),
+        for items in [(opened,closed),
                       (dict(opened,item=dict(wrapper, tool="shell")),web),
                       (opened,dict(closed,item=dict(type="command_execution")),web,closed)]:
             with self.assertRaises(ValueError):

@@ -1,4 +1,4 @@
-"""Arena-only web transport. The subscription CLI runs in an empty temporary directory."""
+"""Arena-only public research transport. The subscription CLI runs in an empty temporary directory."""
 import hashlib
 import json
 import os
@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import arena_research as research
 from arena_receipts import EFFORT, INDEPENDENT_MODEL, digest, load, publish
 from arena_runtime import now
 
@@ -17,98 +18,56 @@ DISABLE = ("shell_tool", "unified_exec", "apps", "plugins", "hooks", "memories",
            "code_mode", "remote_plugin")
 
 
-def inspect_turn(raw, web_calls):
+def inspect_web(raw, calls, wrappers):
+    """Check the completed review and actual capabilities, not CLI progress bookkeeping."""
     started = turn = done = False
-    final = None
-    usage = None
-    for line in raw.splitlines():
-        e = json.loads(line)
-        t = e.get("type")
+    final = usage = None
+    evidence, metadata = [], []
+    for number, line in enumerate(raw.splitlines(), 1):
+        event = json.loads(line)
+        kind = event["type"]
         if done:
             raise ValueError("Unexpected activity after completed turn")
-        if t == "thread.started" and not started:
+        if kind == "thread.started" and not started:
             started = True
-        elif t == "turn.started" and started and not turn:
+        elif kind == "turn.started" and started and not turn:
             turn = True
-        elif t in {"item.started", "item.updated", "item.completed"}:
-            item = e["item"]
-            if (not turn and t == "item.completed" and item["type"] == "error"
-                    and item.get("message", "").startswith("Code Mode is unavailable because code-mode host is disabled.")):
+        elif kind in ("item.started", "item.updated", "item.completed"):
+            item = event["item"]
+            name = item["type"]
+            completed = kind == "item.completed"
+            if (not turn and completed and name == "error" and item.get("message", "").startswith(
+                    "Code Mode is unavailable because code-mode host is disabled.")):
                 continue
-            if turn and item["type"] == "web_search":
-                if t == "item.completed":
-                    web_calls.append({k: v for k, v in item.items() if k in {"query", "action", "type"}})
-                continue
-            if not turn or item["type"] not in {"agent_message", "reasoning"}:
-                raise ValueError(f"Rejected non-analyst event: {item['type']}")
-            if t == "item.completed" and item["type"] == "agent_message":
-                final = item["text"]
-        elif t == "turn.completed" and turn and final:
-            usage = e.get("usage")
+            if not turn:
+                raise ValueError("Research outside turn")
+            if name == "tool_call" and item.get("tool") in ("exec", "wait", "tool_search"):
+                # These wrap other operations. Only typed source calls count.
+                if completed:
+                    metadata.append(dict(tool=item["tool"], id=item.get("id")))
+            elif name == "web_search":
+                if completed and item.get("status") != "failed" and not item.get("error"):
+                    evidence.append({k:v for k,v in item.items() if k in {"query", "action", "type"}})
+            elif name == "mcp_tool_call" and item.get("server") == "arena" and item.get("tool") in research.TOOLS:
+                if completed and item.get("status") == "completed" and not item.get("error"):
+                    evidence.append(dict(type=name, server="arena", tool=item["tool"]))
+            elif name == "agent_message":
+                if completed:
+                    final = item["text"]
+            elif name != "reasoning":
+                raise ValueError(f"Unexpected research tool or item at event {number}: {item.get('tool', name)}")
+        elif kind == "turn.completed" and turn and final:
             done = True
+            usage = event.get("usage")
         else:
-            raise ValueError(f"Rejected subscription event: {t}")
+            raise ValueError(f"Rejected subscription event: {kind}")
     if not done:
         raise ValueError("Incomplete subscription turn")
+    if not research.verified(evidence, astra=True):
+        raise ValueError("No completed public research")
+    calls.extend(evidence)
+    wrappers.extend(metadata)
     return final, usage
-
-
-def inspect_web(raw, calls, wrappers):
-    """Validate CLI transport separately from the actual web-only turn.
-
-    Codex exec 0.180 JSONL starts Code Mode exec before its nested tools. A
-    raw function call such as wait can first receive its ID on completion.
-    See EventProcessorWithJsonOutput::{raw_tool_event,complete_raw_tool}.
-    """
-    if calls is None:
-        raise ValueError("Expected a web-enabled request")
-    normal, active, seen, envelopes = [], {}, set(), []
-    in_turn = had_exec = False
-    for number, line in enumerate(raw.splitlines(), 1):
-        e = json.loads(line)
-        kind, item = e["type"], e.get("item", {})
-        if kind in ("turn.started", "turn.completed"):
-            in_turn = kind == "turn.started"
-        if item.get("type") != "tool_call":
-            normal.append(line)
-            continue
-        key, tool = item.get("id"), item.get("tool")
-        if (not in_turn or set(e) != {"type", "item"} or set(item) != {"type", "id", "tool"}
-                or not isinstance(key, str) or not key.strip() or tool not in ("exec", "wait")):
-            raise ValueError(f"Unexpected research tool at event {number}")
-        where = f"event {number} ({tool} {key[:64]})"
-        if kind == "item.started":
-            if key in seen:
-                raise ValueError(f"Repeated tool start at {where}")
-            active[key] = tool
-            seen.add(key)
-        elif kind == "item.completed":
-            if key in active:
-                if active.pop(key) != tool:
-                    raise ValueError(f"Tool name changed at {where}")
-                envelopes.append(dict(id=key, tool=tool))
-                had_exec |= tool == "exec"
-            elif key in seen:
-                raise ValueError(f"Repeated tool completion at {where}")
-            elif tool == "wait" and had_exec:
-                # An observed exec is required. Never invent a start or count
-                # this as a search. All inner events still pass inspect_turn.
-                seen.add(key)
-                envelopes.append(dict(id=key, tool=tool, completion_only=True))
-            else:
-                raise ValueError(f"Tool completion without a start at {where}")
-        else:
-            raise ValueError(f"Unexpected tool lifecycle at {where}")
-    if active:
-        key = next(iter(active))
-        raise ValueError(f"Incomplete tool lifecycle ({active[key]} {key[:64]})")
-    searches = []
-    result = inspect_turn("\n".join(normal), searches)
-    if not searches:
-        raise ValueError("No completed web research")
-    calls.extend(searches)
-    wrappers.extend(envelopes)
-    return result
 
 
 CAPTURE = "arena-astra-jsonl-v2"
@@ -163,6 +122,7 @@ def run_web(root, key, binary):
                 "-c", 'approval_policy="never"', "-c", 'web_search="live"', "-c", "project_doc_max_bytes=0",
                 "-c", 'model_reasoning_effort="' + EFFORT + '"', "-c", "suppress_unstable_features_warning=true",
                 "--enable", "skip_host_skill_discovery", "--enable", "standalone_web_search"]
+        args.extend(research.codex_args())
         for flag in DISABLE:
             args.extend(["--disable", flag])
         last = Path(tmp) / "last-message.txt"

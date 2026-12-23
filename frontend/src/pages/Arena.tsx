@@ -271,7 +271,7 @@ function ReviewNotes({name,review}:{name:Manager;review:Review}) {
   const text=report?.summary ?? '';
   const long=text.length>400;
   return <article className="arena-notes">
-    <header><h3><Key lane={name}/></h3><small>{report?r.searches+(r.searches===1?' web call':' web calls'):words(r.status)}</small></header>
+    <header><h3><Key lane={name}/></h3><small>{report?r.searches+(r.searches===1?' research call':' research calls'):words(r.status)}</small></header>
     {!report ? <p>{r.status==='in_progress' ? 'This review is still running.' :
       r.status==='no_review' ? 'No verified review for this session.' :
         'There was no verified decision. Existing shares and cash carried forward.'}</p> : <>
