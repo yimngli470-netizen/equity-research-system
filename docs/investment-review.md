@@ -1070,6 +1070,25 @@ A price gap before research can be retried in the same review window with
 analyst failure, cannot be commissioned again. On the next successful review
 the book accounts for any intervening opens and closes without inventing decisions.
 
+The December 22 Astra afternoon run failed during CLI event validation. Its
+original worker retained the request but discarded stdout before saving a
+response. The review remains failed, with no inferred trades. The one-time
+`astra-transport --expected-head <verified-head>` update pins the changed
+worker to both verified closes. It leaves the decision chains intact.
+
+The [Codex CLI JSONL processor](https://github.com/openai/codex/blob/rust-v0.180.0-alpha.5/codex-rs/exec/src/event_processor_with_jsonl_output.rs#L391-L470)
+can assign a function call its ID on completion. Arena accepts a completion-only
+`wait` following a paired `exec` within a verified web turn. Waits never count
+as searches. Duplicate, conflicting, incomplete or unauthorized calls fail.
+
+Astra now writes private `events.jsonl` and a separate final message in
+`capture.json` under its job directory before parsing. A rejection leaves
+`rejected.json` with the diagnostic and stream hash. For offline inspection,
+`arena_astra.read_capture(job_dir, arena_receipts.load(job_dir/"request.json"))`
+validates retained output without calling a model or writing orders. Treat a
+recovered answer as evidence only. Never backdate a trade or modify a sealed
+slot. Keep these files out of source control and dashboard responses.
+
 The December 18 continuation used `intraday --expected-head <verified-head>` to
 link both closed books and the new rules to the last verified portfolio head.
 It applies from December 21. All earlier receipts retain their original prices

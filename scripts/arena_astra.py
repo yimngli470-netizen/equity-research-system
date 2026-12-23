@@ -54,40 +54,88 @@ def inspect_turn(raw, web_calls):
 
 
 def inspect_web(raw, calls, wrappers):
+    """Validate CLI transport separately from the actual web-only turn.
+
+    Codex exec 0.180 JSONL starts Code Mode exec before its nested tools. A
+    raw function call such as wait can first receive its ID on completion.
+    See EventProcessorWithJsonOutput::{raw_tool_event,complete_raw_tool}.
+    """
     if calls is None:
         raise ValueError("Expected a web-enabled request")
-    # Recent builds wrap JS-hosted web searches in tool_call start/end events.
-    # These are separate from command_execution, MCP and other child events.
-    # Keep the host policy and delegate every inner event to its normal validator.
-    normal, active, seen = [], {}, set()
-    in_turn = False
-    for line in raw.splitlines():
+    normal, active, seen, envelopes = [], {}, set(), []
+    in_turn = had_exec = False
+    for number, line in enumerate(raw.splitlines(), 1):
         e = json.loads(line)
         kind, item = e["type"], e.get("item", {})
-        if kind == "turn.started":
-            in_turn = True
-        if kind == "turn.completed":
-            in_turn = False
+        if kind in ("turn.started", "turn.completed"):
+            in_turn = kind == "turn.started"
         if item.get("type") != "tool_call":
             normal.append(line)
             continue
         key, tool = item.get("id"), item.get("tool")
-        if (not in_turn or not key or set(item) != {"type", "id", "tool"}
-                or tool not in {"exec", "wait"}):
-            raise ValueError("Unexpected research tool")
-        if kind == "item.started" and key not in seen:
+        if (not in_turn or set(e) != {"type", "item"} or set(item) != {"type", "id", "tool"}
+                or not isinstance(key, str) or not key.strip() or tool not in ("exec", "wait")):
+            raise ValueError(f"Unexpected research tool at event {number}")
+        where = f"event {number} ({tool} {key[:64]})"
+        if kind == "item.started":
+            if key in seen:
+                raise ValueError(f"Repeated tool start at {where}")
             active[key] = tool
             seen.add(key)
-        elif kind == "item.completed" and active.pop(key, None) == tool:
-            wrappers.append(dict(id=key, tool=tool))
+        elif kind == "item.completed":
+            if key in active:
+                if active.pop(key) != tool:
+                    raise ValueError(f"Tool name changed at {where}")
+                envelopes.append(dict(id=key, tool=tool))
+                had_exec |= tool == "exec"
+            elif key in seen:
+                raise ValueError(f"Repeated tool completion at {where}")
+            elif tool == "wait" and had_exec:
+                # An observed exec is required. Never invent a start or count
+                # this as a search. All inner events still pass inspect_turn.
+                seen.add(key)
+                envelopes.append(dict(id=key, tool=tool, completion_only=True))
+            else:
+                raise ValueError(f"Tool completion without a start at {where}")
         else:
-            raise ValueError("Unmatched tool event")
+            raise ValueError(f"Unexpected tool lifecycle at {where}")
     if active:
-        raise ValueError("Incomplete tool lifecycle")
-    result = inspect_turn("\n".join(normal), calls)
-    if not calls:
+        key = next(iter(active))
+        raise ValueError(f"Incomplete tool lifecycle ({active[key]} {key[:64]})")
+    searches = []
+    result = inspect_turn("\n".join(normal), searches)
+    if not searches:
         raise ValueError("No completed web research")
+    calls.extend(searches)
+    wrappers.extend(envelopes)
     return result
+
+
+CAPTURE = "arena-astra-jsonl-v2"
+
+
+def read_capture(dest, job):
+    """Offline only. Rebuild the response from retained output without placing orders."""
+    key = digest(job)
+    start = load(dest/"started.json")
+    saved = load(dest/"capture.json")
+    data = (dest/"events.jsonl").read_bytes()
+    checksum = hashlib.sha256(data).hexdigest()
+    if (load(dest/"request.json") != job or start["job_id"] != key or start["auth"] != "ChatGPT"
+            or saved["format"] != CAPTURE or saved["job_id"] != key or saved["events_sha256"] != checksum):
+        raise ValueError("Mismatched Arena Astra capture")
+    if saved["exit_code"] != 0:
+        raise ValueError(f"Codex exited {saved['exit_code']}. Output preserved for inspection.")
+    calls, wrappers = [], []
+    answer, usage = inspect_web(data.decode("utf-8"), calls, wrappers)
+    if saved["last_message"] is not None and saved["last_message"].strip() != answer.strip():
+        raise ValueError("Astra final message differs from the event stream")
+    audit = dict(job_id=key, wrappers=wrappers, events_sha256=checksum, searches=len(calls))
+    response = dict(job_id=key, model=job["model"], reasoning=job["effort"], auth=start["auth"],
+                    started_at=start["started_at"], received_at=saved["received_at"],
+                    accepted_tool_calls=len(calls), usage=usage, web_calls=calls, run_id=job["run_id"],
+                    events_sha256=checksum, answer=answer, capture=CAPTURE)
+    return audit, response
 
 
 def run_web(root, key, binary):
@@ -117,17 +165,26 @@ def run_web(root, key, binary):
                 "--enable", "skip_host_skill_discovery", "--enable", "standalone_web_search"]
         for flag in DISABLE:
             args.extend(["--disable", flag])
+        last = Path(tmp) / "last-message.txt"
+        args.extend(["--output-last-message", str(last)])
         started = now()
         publish(dest / "started.json", {"job_id": key, "started_at": started, "auth": "ChatGPT"})
-        result = subprocess.run([*args, "-"], cwd=tmp, env=env, input=json.dumps(job["prompt"]),
-                                text=True, capture_output=True, timeout=900)
-        if result.returncode:
-            raise RuntimeError(f"Codex exited {result.returncode}: " + (result.stderr.strip()[-400:] or "inspect local CLI availability"))
-
-        calls, wrappers = [], []
-        answer, usage = inspect_web(result.stdout, calls, wrappers)
-        events = hashlib.sha256(result.stdout.encode()).hexdigest()
-        publish(dest / "web-events.json", dict(job_id=key, wrappers=wrappers, events_sha256=events, searches=len(calls)))
-        publish(dest / "response.json", dict(job_id=key, model=INDEPENDENT_MODEL, reasoning=EFFORT, auth="ChatGPT",
-                started_at=started, received_at=now(), accepted_tool_calls=len(calls), usage=usage,
-                web_calls=calls, run_id=job["run_id"], events_sha256=events, answer=answer))
+        # Keep the CLI ephemeral. Save its stdout directly in the private
+        # job, even on timeout or rejection, before any parser can discard it.
+        events = dest / "events.jsonl"
+        with os.fdopen(os.open(events, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as output:
+            result = subprocess.run([*args, "-"], cwd=tmp, env=env, input=json.dumps(job["prompt"]),
+                                    text=True, stdout=output, stderr=subprocess.PIPE, timeout=900)
+            os.fsync(output.fileno())
+        saved = dict(format=CAPTURE, job_id=key, exit_code=result.returncode, received_at=now(),
+                     events_sha256=hashlib.sha256(events.read_bytes()).hexdigest(),
+                     last_message=last.read_text() if last.is_file() else None)
+        publish(dest/"capture.json", saved)
+        try:
+            audit, response = read_capture(dest, job)
+        except Exception as exc:
+            publish(dest/"rejected.json", dict(job_id=key, events_sha256=saved["events_sha256"],
+                                                reason=str(exc)[:300], at=now()))
+            raise
+        publish(dest/"web-events.json", audit)
+        publish(dest/"response.json", response)

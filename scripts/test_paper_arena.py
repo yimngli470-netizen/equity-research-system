@@ -119,6 +119,8 @@ class Arena(unittest.TestCase):
                         dict(type="item.completed", item=dict(type="web_search")),
                         dict(type="item.completed", item=dict(type="agent_message",text=json.dumps(report()))),
                         dict(type="turn.completed")]))
+                    options["stdout"].write(text.encode())
+                    Path(args[args.index("--output-last-message")+1]).write_text(json.dumps(report()))
             return subprocess.CompletedProcess(args, 0, text, "")
 
         with patch.dict(os.environ, {arena_opus.TOKEN:"test-subscription", "OPENAI_API_KEY":"ignore",

@@ -115,6 +115,10 @@ def receipt(folder, job, since, until):
     if astra:
         response = result
         web_log = f.model.load(dest / "web-events.json")
+        if "capture" in result or (dest/"capture.json").exists() or (dest/"events.jsonl").exists():
+            from arena_astra import read_capture
+            if read_capture(dest, job) != (web_log, result) or (dest/"rejected.json").exists():
+                raise ValueError("Astra response differs from retained output")
         valid = (web_log["events_sha256"] == response["events_sha256"] and web_log["job_id"] == key
                  and web_log["searches"] == result["accepted_tool_calls"] and result["auth"] == "ChatGPT" and result["model"] == job["model"]
                  and result["run_id"] == job["run_id"] and result["reasoning"] == job["effort"]
