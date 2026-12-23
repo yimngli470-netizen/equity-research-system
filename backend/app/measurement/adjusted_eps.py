@@ -4,9 +4,11 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from functools import lru_cache
 
 from sqlalchemy import func, select
 
+from app.measurement.eps_facts import Fact, basis_change, extract_facts
 from app.models.document import Document
 from app.models.financial import Financial
 
@@ -115,6 +117,8 @@ class IssuerEps:
     url: str = ""
     filed: str = ""
     excerpts: tuple[str, ...] = ()
+    facts: tuple[Fact, ...] = ()
+    basis_note: str | None = None
 
     def context(self):
         header = POLICY
@@ -138,6 +142,9 @@ class IssuerEps:
         return bool(q and any(q in ex for ex in self.excerpts) and _adjusted_passages(q, self))
 
 
+# Several House steps read the same release. Include the entire document in
+# the cache key so corrected text at an unchanged URL always invalidates it.
+@lru_cache(maxsize=16)
 def extract_issuer_eps(content, url, filed):
     text = " ".join(content.split())
     from app.measurement.eps_table import quarterly_tables
@@ -155,7 +162,11 @@ def extract_issuer_eps(content, url, filed):
             merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
         else:
             merged.append((start, end))
-    return IssuerEps(url, str(filed) if filed else None, tuple(text[a:b] for a, b in merged))
+    # Keep the shared excerpt marker stable. The judge separately fingerprints
+    # the period-bound rows, including text outside these shortened excerpts.
+    return IssuerEps(url, str(filed) if filed else None, tuple(text[a:b] for a, b in merged),
+                     extract_facts(text, str(filed)) if url and filed else (),
+                     basis_change(text) if url and filed else None)
 
 
 async def latest_issuer_eps(db, ticker):
@@ -379,6 +390,9 @@ def unsupported_claims(lines, quotes, facts, *, table_matches=None, context_only
 
 def recheck_saved_judge(report, fingerprint, facts):
     """Recheck only the blocked claims on the exact issuer evidence seen by this judge."""
+    if "adjusted_eps_review" in report:
+        # The old excerpt matcher cannot override a structured conflict or basis decision.
+        return report
     claims = report.get("unsupported_adjusted_eps_claims")
     if (not report.get("adjusted_eps_review_required") or not isinstance(claims, list) or not claims
             or not all(isinstance(c, str) and historical_eps_rule(c) and re.search(r"\d", c) for c in claims)

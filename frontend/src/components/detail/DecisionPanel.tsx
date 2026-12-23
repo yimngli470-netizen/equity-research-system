@@ -4,6 +4,7 @@ import ConfidencePill from '../primitives/ConfidencePill';
 import SignalBadge from '../primitives/SignalBadge';
 import type { Decision, SoftwareMarket } from '../../api/client';
 import ValuationNotice from './ValuationNotice';
+import { epsNotice } from './epsNotice';
 import './DecisionPanel.css';
 
 type PtBasis = 'gaap' | 'operating';
@@ -63,7 +64,7 @@ export default function DecisionPanel({ decision }: Props) {
         {view?.review === 'valuation' && (decision.final_signal === 'BUY' || decision.final_signal === 'STRONG_BUY')
           ? 'The recorded Buy has no matching, verified valuation supporting entry today. The original call remains in Track Record.'
           : view?.review === 'adjusted_eps'
-          ? 'The judge used an adjusted EPS comparison that could not be verified against comparable issuer figures. The system will recheck issuer figures on the next full run. No manual update is required.'
+          ? epsNotice(decision) ?? 'The House deferred this rating pending verification of adjusted EPS. The next full run will recheck the filing.'
           : !view?.review && market?.version === 'nvda-operating-2' && decision.price_target?.method?.status === 'ready'
           ? <>The House projects operating EPS of ${market.first_eps.toFixed(2)} in year one and ${market.cases.base.eps.toFixed(2)} in year two
               {' '}({((market.cases.base.eps / market.first_eps - 1) * 100).toFixed(1)}% growth). At an unchanged {market.pe.toFixed(2)}× P/E,

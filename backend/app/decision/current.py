@@ -19,10 +19,10 @@ def current_view(signal, leaning, reasoning, day, target):
 
 
 async def _recheck_disclosed_eps(db, ticker, value):
-    """Live explanation only. An empty historical EPS extract cannot unlock an entry.
+    """Attach a dated EPS explanation without changing the decision or the sealed judge.
 
-    Require the same dated valuation and an identical supporting passage in the
-    contemporaneous disclosure and current release. Never change the sealed judge.
+    Only the original disclosure-based rule below may return a proof for
+    current_view. It still requires identical passages and a separate hold.
     """
     from app.ingestion.earnings_disclosures import house_disclosures
     from app.measurement.adjusted_eps import IssuerEps, latest_issuer_eps
@@ -40,13 +40,35 @@ async def _recheck_disclosed_eps(db, ticker, value):
         return
     fp = judge.input_fingerprint or {}
     report = judge.report or {}
-    claims = report.get("unsupported_adjusted_eps_claims")
-    if (not report.get("adjusted_eps_review_required") or not isinstance(claims, list) or not claims
-            or fp.get("adjusted_eps") != IssuerEps().marker()
-            or fp.get("scenario_packet") != review_packet(packet)
+    if (fp.get("scenario_packet") != review_packet(packet)
             or fp.get("scenario_packet") != report.get("reviewed_scenarios")):
         return
+    review = report.get("adjusted_eps_review")
+    if isinstance(review, dict):
+        if review.get("status") in ("verified", "warning", "blocked"):
+            value["eps_review"] = dict(status=review["status"], summary=review["summary"],
+                                       url=review.get("url"), historical=False)
+        return
+    claims = report.get("unsupported_adjusted_eps_claims")
+    if not report.get("adjusted_eps_review_required") or not isinstance(claims, list) or not claims:
+        return
     facts = await latest_issuer_eps(db, ticker)
+    # Show a diagnostic only for the original release. Never issue a new
+    # recommendation or use this result for eligibility, history or trades.
+    if (facts.url and facts.filed and facts.filed <= str(judge.run_date)
+            and fp.get("adjusted_eps") == facts.marker()):
+        from app.measurement.eps_review import assess
+        review = assess(report, facts, historical=True)["adjusted_eps_review"]
+        value["eps_review"] = dict(status=review["status"], summary=review["summary"],
+                                   url=facts.url, historical=True)
+        return
+    if fp.get("adjusted_eps") != IssuerEps().marker():
+        value["eps_review"] = dict(status="warning", historical=True,
+                                   summary="The current EPS evidence differs from the saved extract. "
+                                           "The next full run will check a fresh filing snapshot.")
+        return
+    if not value["method"].get("disagreement"):
+        return
     if not facts.url or facts.url not in (fp.get("issuer_disclosures") or []):
         return
     exhibits = [" ".join(d["excerpt"].split()) for d in await house_disclosures(db, ticker, judge.run_date)
@@ -85,9 +107,9 @@ async def latest_price_target(db: AsyncSession, ticker: str) -> dict | None:
             preview, _ = market_outlook(pt)
             if preview:
                 value["market_outlook"] = preview
-    if value["method"].get("status") == "review_required" and value["method"].get("disagreement"):
-        if proof := await _recheck_disclosed_eps(db, ticker, value):
-            value["eps_evidence_recheck"] = proof
+    proof = await _recheck_disclosed_eps(db, ticker, value)
+    if proof and value["method"].get("status") == "review_required":
+        value["eps_evidence_recheck"] = proof
     if review := await matching_review(db, ticker, value):
         value["notice"] = valuation_notice(value["method"], review)
     if value.get("price_target") is None:

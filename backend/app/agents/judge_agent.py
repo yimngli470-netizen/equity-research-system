@@ -11,6 +11,8 @@ import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.fingerprints import ISSUER_POLICY
+from app.measurement.adjusted_eps import latest_issuer_eps, supported_rule
+from app.measurement.eps_review import POLICY_VERSION, assess, evidence_marker, judge_context
 
 from app.agents.base import BaseAgent
 from app.agents.synthesis import historical_margins, build_judge_context, numeric_disagreements
@@ -28,7 +30,11 @@ class JudgeAgent(BaseAgent):
         packet = prepared[2] if prepared and prepared[:2] == (db, ticker) else await self._scenario_packet(db, ticker)
         self._prepared_packet = None
         self._review_input = packet
+        # Pin exactly the issuer rows shown on this call, even if ingestion runs
+        # while the judge is thinking.
+        self._eps_input = await latest_issuer_eps(db, ticker)
         context = await build_judge_context(db, ticker)
+        context += "\n\n" + judge_context(self._eps_input)
         if ticker in ("MSFT", "NOW") and packet.get("market_model"):
             from datetime import date
             from app.valuation_model.software_cash import guidance
@@ -140,7 +146,8 @@ A plausible re-rating alone cannot justify buying. State what evidence would cha
         return {
             "scenario_packet": packet,
             "issuer_policy": ISSUER_POLICY,
-            "eps_evidence_policy": "scoped-issuer-comparisons-v4",
+            "eps_evidence_policy": POLICY_VERSION,
+            "eps_rows": evidence_marker(await latest_issuer_eps(db, ticker)),
             "historical_margins": await historical_margins(db, ticker),
             "valuation": await fp.report_marker(db, ticker, "valuation"),
             "numeric_disagreements": await numeric_disagreements(db, ticker),
@@ -153,7 +160,6 @@ A plausible re-rating alone cannot justify buying. State what evidence would cha
 
     async def _save_report(self, db, ticker, report, fingerprint=None):
         if isinstance(report, dict) and "error" not in report:
-            from app.measurement.adjusted_eps import latest_issuer_eps, supported_rule, unsupported_claims
             from app.models.document import Document
             from datetime import date, timedelta
             from sqlalchemy import select
@@ -166,26 +172,11 @@ A plausible re-rating alone cannot justify buying. State what evidence would cha
                 report.pop("scenario_probabilities", None)
             if fingerprint is not None:
                 fingerprint["scenario_packet"] = packet
-            facts = await latest_issuer_eps(db, ticker)
-            comparisons = report.get("adjusted_eps_comparisons") or []
-            verified = [c for c in comparisons if isinstance(c, dict) and facts.supports(c.get("issuer_quote"))]
-            report["adjusted_eps_comparisons"] = verified
-            # A material quantitative EPS premise must trace to comparable data before it can drive action.
-            factors = report.get("decisive_factors")
-            material = [report.get("verdict_summary"), report.get("synthesis")]
-            if isinstance(factors, list):
-                material.extend(factors)
-            case = report.get("investment_action") or {}
-            if isinstance(case, dict):
-                material.append(case.get("mechanism"))
-            report["adjusted_eps_table_matches"] = []
-            report["adjusted_eps_context"] = []
-            if isinstance(report.get("scenario_review"), dict):
-                material.extend(report["scenario_review"].get(k) for k in ("gap_driver", "resolution_test"))
-            report["unsupported_adjusted_eps_claims"] = unsupported_claims(
-                material, [c["issuer_quote"] for c in verified], facts,
-                table_matches=report["adjusted_eps_table_matches"], context_only=report["adjusted_eps_context"])
-            report["adjusted_eps_review_required"] = bool(report["unsupported_adjusted_eps_claims"])
+            facts = getattr(self, "_eps_input", None) or await latest_issuer_eps(db, ticker)
+            if fingerprint is not None:
+                fingerprint["eps_rows"] = evidence_marker(facts)
+                fingerprint["adjusted_eps"] = facts.marker()
+            report.update(assess(report, facts))
             for key in ("tracked_kill_signals", "kill_criteria"):
                 if isinstance(report.get(key), list):
                     report[key] = [rule for rule in report[key]
@@ -272,7 +263,14 @@ can coexist with impairment: explain exactly which future cash flows the model o
 For a wait, provide a concrete observable review trigger. When an adjusted-EPS growth comparison
 is material use only the current issuer definition and a directly supported comparable-period change.
 Keep numeric adjusted EPS comparisons in their own sentence or decisive factor; give the exact issuer comparison
-passage in adjusted_eps_comparisons. Use separate sentences for the quarter, full year, calendar adjustments and future guidance.
+passage or supplied row ID in adjusted_eps_comparisons. Copy the exact sentence from your own
+reasoning into claim. For each historical comparison explain the basis, any recast and whether
+removing it would change ownership, timing, weights or valuation. Mark such a premise material.
+A published pair can be arithmetically right despite a change of definition. Unrecast figures
+are reported_only. Exclude uncertain and reported-only comparisons from decision premises.
+Set adjusted_eps_use to the highest impact used, or none if no historical comparison. Do not
+count GAAP, unavailable growth, an isolated valuation assumption or guidance as historical growth.
+Use separate sentences for the quarter, full year, calendar adjustments and future guidance.
 Do not combine a comparison with prices or other metrics. State current and prior amounts in that
 order, period, basis and issuer-reported rate. If the issuer table differs from the narrative, identify
 the discrepancy and the source used. A change in exclusions needs an explicit comparability caveat.
@@ -354,7 +352,11 @@ Respond with valid JSON only, this exact schema:
 {
   "ticker": "string",
   "leaning": "strong_bull | bull | neutral | bear | strong_bear",
-  "adjusted_eps_comparisons": [{"issuer_quote": "verbatim issuer EPS comparison with numbers, on a common definition; use [] when none"}],
+  "adjusted_eps_use": "none | context | material",
+  "adjusted_eps_comparisons": [{"claim": "exact historical comparison sentence from your answer",
+    "fact_id": "supplied EPS row ID or empty", "issuer_quote": "exact issuer passage if no row ID",
+    "impact": "context | material", "basis": "comparable | reported_only | uncertain",
+    "reason": "brief basis and impact explanation"}],
   "investment_action": {"entry": "eligible | wait | insufficient", "review_trigger": "one short sentence naming the next observable evidence for revisiting entry or a challenged valuation",
       "exit_basis": "none | business_impairment | valuation", "mechanism": "one sentence explaining why value per share changes or why entry should wait",
       "issuer_quote": "for business impairment, exact contiguous text from a dated issuer disclosure supporting the mechanism; otherwise empty"},

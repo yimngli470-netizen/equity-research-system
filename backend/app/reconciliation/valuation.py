@@ -305,8 +305,12 @@ def pricing(audit, value, judge):
 
 
 def decision(audit, verdict, body, judge, value):
+    review = judge.get("adjusted_eps_review") or {}
     if judge.get("adjusted_eps_review_required"):
-        audit.add("existing", "adjusted_eps", "Existing adjusted EPS evidence hold. Check restatements and like-for-like periods.")
+        audit.add("existing", "adjusted_eps", review.get("summary") or
+                  "Existing adjusted EPS evidence hold. Check restatements and like-for-like periods.")
+    elif review.get("status") == "warning":
+        audit.add("review", "adjusted_eps_context", review["summary"])
     if body.get("status") != "ready":
         issue = next(iter(body.get("issues") or []), "No approved house target.")
         audit.add("existing", "withheld", issue[:250])

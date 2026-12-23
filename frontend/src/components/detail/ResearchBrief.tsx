@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { Decision, PriceTargetInfo } from '../../api/client';
 import ReverseDcf from './ReverseDcf';
 import MarketOutlook from './MarketOutlook';
+import { epsNotice } from './epsNotice';
 import './ResearchBrief.css';
 import { StockComparison } from '../../pages/HouseComparison';
 
@@ -91,10 +92,13 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
   const hurdle = pt?.method?.reverse_dcf;
   const market = pt?.method?.market_model;
   const epsChecked = pt && 'eps_evidence_recheck' in pt && pt.eps_evidence_recheck && view?.review==='method_disagreement';
-  const reason = test?.historical ? pt?.notice?.reason
+  const eps = decision?.ticker === ticker ? epsNotice(decision) : null;
+  const issue = test?.historical ? pt?.notice?.reason
+    : eps && view?.review === 'adjusted_eps' ? (gap ? reasons.method_disagreement : pt?.notice?.reason)
     : epsChecked ? 'Adjusted earnings rechecked against the filing. The valuation methods still disagree.'
     : (view?.review && reasons[view.review])
     || (pt?.method?.disagreement && reasons.method_disagreement) || pt?.notice?.reason;
+  const reason = [issue, eps].filter(Boolean).join(' ');
   return <section className="research-brief" aria-label="Current research snapshot">
     <div className="brief-data">
       <div>
@@ -112,7 +116,7 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
       </div>
       <PaperRead key={ticker} ticker={ticker}/>
     </div>
-    {reason && <div className="brief-why"><b>Key issue</b> <span>{reason}</span></div>}
+    {reason && <div className="brief-why"><b>{issue ? 'Key issue' : 'EPS check'}</b> <span>{reason}</span></div>}
     <StockComparison key={ticker+'-'+decision?.date+'-'+decision?.created_at+'-'+pt?.price_target} ticker={ticker}/>
     {!ready && <DatedResearchCheck key={ticker} ticker={ticker}/>}
     {(gap?.check || hurdle || pricing || market) && <details className="brief-method">

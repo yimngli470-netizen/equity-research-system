@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Decision } from '../api/client';
 import FundamentalDetails from '../components/detail/FundamentalDetails';
+import { epsNotice } from '../components/detail/epsNotice';
 import './reading.css';
 
 const levels = {
@@ -129,6 +130,9 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
   const blocked = r.reference_only && !band;
   // The briefing refreshes independently. Never pair different report dates or targets.
   const pt = decision?.ticker === ticker && decision.date === r.day ? decision.price_target : null;
+  const eps = pt ? epsNotice(decision) : null;
+  const existing = eps && r.issue === 'Adjusted EPS needs comparable issuer figures.' ? null : r.issue;
+  const issue = existing || (eps && pt?.method?.disagreement ? 'The valuation methods still disagree.' : null);
   const check = pt?.as_of === r.day && pt?.method?.status === 'ready' && !blocked && !band &&
     pt.price_target != null && pt.price_target === r.target && pt.method.target_date === r.target_day
     ? pt.fundamental_value : null;
@@ -157,7 +161,7 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
     </div>
     {fundamental && pt && <FundamentalDetails model={fundamental} target={pt}/>}
     {check?.status === 'unavailable' && <p className="rd-notice"><b>Fundamental value unavailable</b> {check.reason}</p>}
-    {r.issue && <div className="rd-notice"><b>Data check</b> {r.issue}</div>}
+    {(issue || eps) && <div className="rd-notice"><b>Data check</b> {[issue, eps].filter(Boolean).join(' ')}</div>}
     <div className="rd-story">
       <div>
         <h3>{r.thesis?'Investment thesis':'What to verify'}</h3>
