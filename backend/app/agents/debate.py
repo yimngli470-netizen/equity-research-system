@@ -18,6 +18,7 @@ from app.agents.fingerprints import ISSUER_POLICY
 
 from app.agents.base import BaseAgent
 from app.agents.synthesis import historical_margins, build_evidence_pack
+from app.config import settings
 from app.models.analysis import AnalysisReport
 
 logger = logging.getLogger(__name__)
@@ -137,6 +138,8 @@ class DebateAgent(BaseAgent):
                 )
             ).scalar_one_or_none()
             if not row or not isinstance(row.report, dict) or "error" in row.report:
+                return None
+            if (row.input_fingerprint or {}).get("claude_model") != settings.claude_cache_key(self.tier):
                 return None
             if (row.input_fingerprint or {}).get("issuer_policy") != ISSUER_POLICY:
                 return None

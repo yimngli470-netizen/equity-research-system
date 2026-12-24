@@ -172,6 +172,8 @@ class BaseAgent(ABC):
         if fp is None:
             return None
         fp = dict(fp)
+        if model := settings.claude_cache_key(self.tier):
+            fp["claude_model"] = model
         urls = await self._disclosure_urls(db, ticker)
         if urls:
             fp["issuer_disclosures"] = urls
@@ -373,6 +375,8 @@ class BaseAgent(ABC):
         )
         row = result.scalar_one_or_none()
         if row and isinstance(row.report, dict) and "error" in row.report:
+            return None
+        if row and (row.input_fingerprint or {}).get("claude_model") != settings.claude_cache_key(self.tier):
             return None
         if row and (row.input_fingerprint or {}).get("issuer_disclosures", []) != await self._disclosure_urls(db, ticker):
             return None

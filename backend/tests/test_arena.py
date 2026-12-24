@@ -262,7 +262,7 @@ class ArenaView(unittest.TestCase):
                                                    missed=[],parent=self.head,portfolios=rows))
             return arena.view()
 
-        def record(name, slot):
+        def record(name, slot, opus_model=None):
             session = self.days[2]
             key = session+"-"+slot
             path = self.folder/"portfolios"/name/"sessions"/key
@@ -278,6 +278,14 @@ class ArenaView(unittest.TestCase):
                 r.update(last_review=session,last_slot=slot)
             r["head"] = seal(path,r["head"],dict(session=session, slot=slot, eligible=5500,
                                                   accounts={name:state},managers=managers))
+            if opus_model:
+                job = dict(author="opus", model=opus_model, prompt="private")
+                request = path/"opus/request.json"
+                store(request, dict(record=job, digest=arena.digest(job, ascii_only=True)))
+                signed = arena.read(path/"seal.json")
+                signed["hashes"]["opus/request.json"] = hashlib.sha256(request.read_bytes()).hexdigest()
+                store(path/"seal.json", signed)
+                r["head"] = arena.digest(signed)
             r["slots"].append(key)
             return path
 
@@ -294,11 +302,14 @@ class ArenaView(unittest.TestCase):
         self.assertEqual(view()["phase"],"unavailable")
         receipt("purchase-policy.json",change)
         record("astra","1030")
-        record("opus","1030")
+        record("opus","1030","claude-opus-5-6")
         afternoon = record("astra","1430")
         v = view()
         self.assertEqual([r["slot"] for r in v["reviews"][-2:]],["1030","1430"])
         self.assertEqual(v["reviews"][-1]["managers"]["opus"]["status"],"no_review")
+        self.assertEqual(v["models"]["opus"],"claude-opus-5-6")
+        self.assertEqual(v["reviews"][-2]["managers"]["opus"]["model"],"claude-opus-5-6")
+        self.assertEqual(v["reviews"][0]["managers"]["opus"]["model"],self.reg["models"]["opus"])
         self.assertEqual(v["managers"]["astra"]["current"]["equity"],108000)
         self.assertEqual(v["books"]["astra"]["equity"],105000)
         self.assertNotIn("private",json.dumps(v))
@@ -311,3 +322,9 @@ class ArenaView(unittest.TestCase):
         self.assertNotIn("current",v["managers"]["astra"])
         store(afternoon/"result.json",{})
         self.assertEqual(set(view()["managers"]),{"opus"})
+
+    def test_unsealed_model_label_rejected(self):
+        job = dict(author="opus",model="claude-opus-5-6")
+        store(self.folder/"opus/request.json", dict(record=job,digest=arena.digest(job)))
+        with self.assertRaises(ValueError):
+            arena.opus_request_model(self.folder, {"hashes":{"opus/request.json":"changed"}})

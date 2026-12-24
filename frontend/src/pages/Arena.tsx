@@ -29,7 +29,7 @@ type Activity = {id:number; print_at?:string; reference?:number; kind:string; se
 type Detail = {latest?:Book; current?:Pick<Book,'equity'|'cash'|'holdings'|'fills'|'returns'>; positions:{symbol:string; quantity:number; price:number; close:number; since:string;
   net:number; thesis:string; invalidation:string}[]; pending:Order[]; events:Activity[];
   costs:number; realized:number; dividends:number};
-type Verdict = {status:string; searches:number; at:string; orders:Order[];
+type Verdict = {status:string; model?:string|null; searches:number; at:string; orders:Order[];
   checks:{symbol:string; reason?:string; status:string; quantity?:number; price?:number; sizing_price?:number;
     print_at?:string; sizing_return_pct?:number; fill_return_pct?:number}[];
   report:{summary:string; decisions:Decision[]; sources:string[]} | null};
@@ -271,7 +271,8 @@ function ReviewNotes({name,review}:{name:Manager;review:Review}) {
   const text=report?.summary ?? '';
   const long=text.length>400;
   return <article className="arena-notes">
-    <header><h3><Key lane={name}/></h3><small>{report?r.searches+(r.searches===1?' research call':' research calls'):words(r.status)}</small></header>
+    <header><h3><Key lane={name}/></h3><small>{report && r.model && r.model+' · '}
+      {report?r.searches+(r.searches===1?' research call':' research calls'):words(r.status)}</small></header>
     {!report ? <p>{r.status==='in_progress' ? 'This review is still running.' :
       r.status==='no_review' ? 'No verified review for this session.' :
         'There was no verified decision. Existing shares and cash carried forward.'}</p> : <>

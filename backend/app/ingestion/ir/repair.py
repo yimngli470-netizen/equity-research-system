@@ -15,7 +15,6 @@ from app.ingestion.ir.registry import DiscoveryStrategy, IRSource
 
 logger = logging.getLogger(__name__)
 
-REPAIR_MODEL = settings.sonnet_model
 
 _SYSTEM_PROMPT = """You are a web-scraping repair assistant. The user's pre-configured
 strategy for finding an earnings transcript link on an investor-relations page has
@@ -48,7 +47,7 @@ def _call_claude(page_html: str, year: int, quarter: int, ticker: str) -> dict:
         f"IR page HTML (truncated to first 60k chars):\n```html\n{page_html[:60000]}\n```"
     )
     response = client.messages.create(
-        model=REPAIR_MODEL,
+        model=settings.sonnet_model,
         max_tokens=1024,
         system=_SYSTEM_PROMPT,
         messages=[{"role": "user", "content": user_prompt}],

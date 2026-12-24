@@ -60,6 +60,24 @@ def test_subscription_completion_isolates_credentials_and_settings(subscription,
     assert "test-subscription-token" not in caplog.text
 
 
+@pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-sonnet-5-6"])
+def test_subscription_pinned_model_receipt(subscription, monkeypatch, model):
+    envelope = {"subtype": "success", "result": "ok", "modelUsage": {model + "[1m]": {}}}
+
+    def run(cmd, **kwargs):
+        assert cmd[cmd.index("--model") + 1] == model
+        return SimpleNamespace(returncode=0, stdout=json.dumps(envelope), stderr="")
+
+    monkeypatch.setattr(llm.subprocess, "run", run)
+    client = llm.make_llm_client()
+    request = dict(model=model, messages=[{"role": "user", "content": "hello"}])
+    assert client.messages.create(**request).content[0].text == "ok"
+    for usage in ({}, {"claude-opus-5": {}}, {model: {}, "claude-opus-5-5": {}}):
+        envelope["modelUsage"] = usage
+        with pytest.raises(ValueError, match="Expected " + model):
+            client.messages.create(**request)
+
+
 @pytest.mark.parametrize("missing", ["cli", "token"])
 def test_missing_subscription_setup_never_falls_back_to_paid_api(subscription, monkeypatch, missing):
     if missing == "cli":

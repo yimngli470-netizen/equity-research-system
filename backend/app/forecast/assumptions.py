@@ -24,7 +24,6 @@ from app.forecast.issuer_guidance import guidance_sources, guidance_packet, chec
 
 logger = logging.getLogger(__name__)
 
-MODEL = settings.opus_model
 
 def system_prompt(ticker):
     """Keep the forecast contract consistent with the issuer's actual calculation."""
@@ -189,7 +188,7 @@ async def build_assumptions_context(db: AsyncSession, ticker: str, drivers: Driv
 
 def _call_llm(system: str, user: str) -> dict:
     client = make_llm_client()
-    resp = client.messages.create(model=MODEL, max_tokens=8192, system=system,
+    resp = client.messages.create(model=settings.opus_model, max_tokens=8192, system=system,
                                   messages=[{"role": "user", "content": user}])
     content = resp.content[0].text
     if "```json" in content:

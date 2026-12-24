@@ -9,7 +9,15 @@ import arena_entries as entries
 import arena_research as research
 import arena_runtime as f
 
+# Historical jobs are reconstructed on every verify. Select by the decision's
+# exchange date, never the replay clock or the House's current configuration.
 MODELS = {"astra": f.model.INDEPENDENT_MODEL, "opus": "claude-opus-5"}
+OPUS_56_FIRST = "2026-12-24"
+
+
+def models_on(day):
+    return dict(MODELS, opus="claude-opus-5-6") if day >= OPUS_56_FIRST else MODELS
+
 
 RESEARCH = """You are the sole manager of a long-only simulated US equity portfolio. Aim to
 outperform buy-and-hold SPY over 3–5 years with disciplined risk. Use web research now.
@@ -67,6 +75,7 @@ def shape(**fields):
 
 def question(name, day, market, state, cfg, previous, *, slot=None):
     # No scan, shared watchlist, private research, peer positions or control calls enter this request.
+    model = models_on(day)[name]
     decision = shape(symbol=TEXT, action=dict(type="string", enum=["target", "hold", "sell"]),
                      target_pct={"type": ["number", "null"]}, thesis=TEXT, invalidation=TEXT)
     schema = shape(summary=TEXT, decisions=dict(type="array", items=decision),
@@ -83,7 +92,7 @@ def question(name, day, market, state, cfg, previous, *, slot=None):
         decision["required"].append("entry")
         prompt["assignment"] = INTRADAY_MANDATE + entries.MANDATE
     return dict(kind="independent-web-v1", run_id=str(uuid5(NAMESPACE_URL, f"paper-arena/013/{day}/{name}")),
-                author=name, model=MODELS[name], effort=f.model.EFFORT, schema=schema, prompt=prompt)
+                author=name, model=model, effort=f.model.EFFORT, schema=schema, prompt=prompt)
 
 
 def offer(folder, job):

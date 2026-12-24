@@ -28,7 +28,6 @@ from app.models.kill_signal import KillSignalEvaluation, TickerKillSignal
 
 logger = logging.getLogger(__name__)
 
-MODEL = settings.sonnet_model
 
 VALID_SEVERITY = ("critical", "high", "medium")
 VALID_STATUS = ("candidate", "active", "tripped", "dismissed")
@@ -353,7 +352,7 @@ def _gen(ticker: str, info: dict) -> list[dict]:
         f"Industry: {info.get('industry')}.\nBusiness: {info.get('summary') or ''}\n\nJSON only."
     )
     resp = client.messages.create(
-        model=MODEL, max_tokens=2048, system=_SYS,
+        model=settings.sonnet_model, max_tokens=2048, system=_SYS,
         messages=[{"role": "user", "content": user}],
     )
     content = resp.content[0].text

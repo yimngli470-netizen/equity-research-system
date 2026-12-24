@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.accountability.store import append_revision
+from app.config import settings
 from app.forecast.issuer_guidance import guidance_marker, check_forecast_period
 from app.forecast.near_term import VERSION as BRIDGE_VERSION, quarter_bridge
 from app.forecast import assumptions as assumptions_mod
@@ -44,6 +45,8 @@ async def _fingerprint(db: AsyncSession, ticker: str) -> dict:
         "compiler": COMPILER_VERSION,
         "quarter_policy": BRIDGE_VERSION,
     }
+    if model := settings.claude_cache_key("opus"):
+        markers["claude_model"] = model
     from app.forecast.filed_quarter import filed_quarter
     supplement = await filed_quarter(db, ticker)
     if supplement:

@@ -28,7 +28,6 @@ from app.models.stock import Stock
 
 logger = logging.getLogger(__name__)
 
-MODEL = settings.sonnet_model
 
 # The 6 archetypes. Keep in sync with the roadmap; the classifier must return exactly one.
 ARCHETYPES = (
@@ -103,7 +102,7 @@ def _classify(info: dict, profile: QuantProfile) -> dict:
         f"Business: {info['summary']}\n\n"
         f"MEASURED quant profile (from SEC filings):\n{_profile_lines(profile)}\n\nJSON only."
     )
-    resp = client.messages.create(model=MODEL, max_tokens=512, system=_SYS,
+    resp = client.messages.create(model=settings.sonnet_model, max_tokens=512, system=_SYS,
                                   messages=[{"role": "user", "content": user}])
     content = resp.content[0].text
     if "```json" in content:

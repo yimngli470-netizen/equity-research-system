@@ -11,7 +11,7 @@ import arena_book as book
 import arena_market as market
 import arena_intraday as intraday
 from arena_market import f, require, PASSIVE
-from arena_managers import MODELS, decode, offer, question, receipt
+from arena_managers import MODELS, OPUS_56_FIRST, decode, models_on, offer, question, receipt
 
 ROOT = f.ROOT / "arena-013"
 stamp = f.stamp
@@ -58,7 +58,7 @@ def registration(first):
                   "arena_runtime", "arena_receipts", "arena_opus", "arena_intraday", "arena_quotes",
                   "arena_entries", "arena_research"))
     paths.append(Path(__file__).with_name("arena_quant.Dockerfile"))
-    return dict(study="arena-013", first=first, models=MODELS, rules=book.RULES, passive=PASSIVE,
+    return dict(study="arena-013", first=first, models=models_on(first), rules=book.RULES, passive=PASSIVE,
                 scope="managers", source={p.name: f.checksum(p) for p in paths},
                 universe="Open US exchange-listed equities", horizon="3–5 years",
                 outcome="Change in marked equity after costs versus SPY and QQQ from the same start")
@@ -84,6 +84,24 @@ BEFORE_RESEARCH = {
 }
 
 
+OPUS_56 = "opus-56.json"
+BEFORE_OPUS_56 = {
+    "paper_arena.py": "65fa5420fee5c98a40af3de6811eca10f0da23a91cefbb2226890984ee6a9fd6",
+    "arena_managers.py": "44d5b146addaef46c4c30700df517c4c4f919c46a2869b288d3e757298ae1a36",
+    "arena_opus.py": "a90677efb31af78619c5f7aab8f8a771d929e40d11879c3130d12dd9aa2292a1",
+}
+
+
+def check_opus_window(change):
+    # Both decision windows must have ended. The mechanical closing mark
+    # can still run on its normal schedule after this switch.
+    require(change["effective"] == OPUS_56_FIRST
+            and change["after"] in ("2026-12-23-1430", "2026-12-23-close")
+            and stamp(f.session_times("2026-12-23")["market_close_utc"]) <= stamp(change["at"])
+            < stamp(f.session_times(OPUS_56_FIRST)["market_open_utc"]),
+            "Register Opus 5.6 after the December 23 close and before the December 24 opening")
+
+
 def pre_research(protocol):
     source = {**protocol["source"], **BEFORE_RESEARCH}
     source.pop("arena_research.py", None)
@@ -92,12 +110,19 @@ def pre_research(protocol):
 
 
 def transport_protocol(protocol, origin, installing, filename=ASTRA_TRANSPORT):
-    """Verify each prospective tool change against the exact prior protocol."""
+    """Verify each prospective research change against the exact prior protocol."""
     path = ROOT / filename
     if not installing and not path.exists():
+        if filename == OPUS_56 and (ROOT/RESEARCH_TOOLS).exists():
+            raise ValueError("Missing Opus 5.6 registration")
         return protocol, None
     require(not installing or not path.exists(), "Transport already registered")
-    if filename == RESEARCH_TOOLS:
+    if filename == OPUS_56:
+        require(protocol["first"] < OPUS_56_FIRST, "Opus 5.6 already active at registration")
+        prior = dict(protocol, source={**protocol["source"], **BEFORE_OPUS_56}, models=MODELS)
+        protocol = dict(protocol, models=models_on(OPUS_56_FIRST))
+        predecessor, label = RESEARCH_TOOLS, "Opus 5.6"
+    elif filename == RESEARCH_TOOLS:
         prior = pre_research(protocol)
         predecessor, label = ASTRA_TRANSPORT, "research tools"
     else:
@@ -108,10 +133,14 @@ def transport_protocol(protocol, origin, installing, filename=ASTRA_TRANSPORT):
         return prior, None
     receipt = f.model.load(path)
     require(receipt["protocol"] == protocol and set(receipt["heads"]) == set(MODELS)
-            and receipt["previous"] == f.digest(dict(previous=origin, heads=receipt["heads"]))
-            and receipt["after"] == receipt["through"]+"-close"
-            and stamp(receipt["at"]) >= stamp(f.session_times(receipt["through"])["decision_time_utc"]),
+            and receipt["previous"] == f.digest(dict(previous=origin, heads=receipt["heads"])),
             "Changed "+label+" registration")
+    if filename == OPUS_56:
+        check_opus_window(receipt)
+    else:
+        require(receipt["after"] == receipt["through"]+"-close"
+                and stamp(receipt["at"]) >= stamp(f.session_times(receipt["through"])["decision_time_utc"]),
+                "Changed "+label+" registration")
     return prior, receipt
 
 
@@ -120,10 +149,19 @@ def activate_transport(protocol, origin, rows, expected, filename=ASTRA_TRANSPOR
     require(all(not (r.get("blocked") or r.get("gap") or r.get("unavailable")) for r in rows.values())
             and expected == f.digest(dict(previous=origin, heads=heads)) == f.read(ROOT/"dashboard.json")["head"],
             "Expected both verified portfolio heads for the research update")
-    day = rows["astra"]["through"]
-    require(day and all(r["through"] == day and r.get("as_of") == day+"-close" for r in rows.values()),
-            "Register the research update after both closing marks")
-    change = dict(protocol=protocol, previous=expected, heads=heads, through=day, after=day+"-close", at=f.now())
+    if filename == OPUS_56:
+        after = rows["astra"].get("as_of")
+        require(all(r.get("as_of") == after for r in rows.values()), "Expected matching Arena slots")
+        change = dict(protocol=dict(protocol, models=models_on(OPUS_56_FIRST)), previous=expected,
+                      heads=heads, effective=OPUS_56_FIRST, after=after, at=f.now())
+        check_opus_window(change)
+        for name, row in rows.items():
+            check_transport_boundary(name, row, change)
+    else:
+        day = rows["astra"]["through"]
+        require(day and all(r["through"] == day and r.get("as_of") == day+"-close" for r in rows.values()),
+                "Register the research update after both closing marks")
+        change = dict(protocol=protocol, previous=expected, heads=heads, through=day, after=day+"-close", at=f.now())
     f.model.publish(ROOT/filename, change)
     return transport_protocol(protocol, origin, False, filename)[1]
 
@@ -511,7 +549,10 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
 
     installing = command == "astra-transport"
     adding_tools = command == "research-tools"
-    previous, tools = transport_protocol(protocol, origin, adding_tools, RESEARCH_TOOLS)
+    upgrading = command == "opus-56"
+    research_protocol, opus = transport_protocol(protocol, origin, upgrading, OPUS_56)
+    previous, tools = transport_protocol(research_protocol, origin, adding_tools, RESEARCH_TOOLS)
+    require(not (upgrading or opus) or (active and tools), "Missing Arena research registration")
     registered, transport = transport_protocol(previous, origin, installing)
     note = intraday.registration(ROOT, registered, origin, amending=amending) if active else None
     require(active or not any("slots" in v for v in published.values()), "Missing intraday receipt")
@@ -524,7 +565,7 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
             if note:
                 intraday.replay(ROOT/"portfolios"/name, name, row, account, history, note,
                                 published.get(name, {}))
-                for change in (transport, tools):
+                for change in (transport, tools, opus):
                     if change:
                         check_transport_boundary(name, row, change)
             summary[name], states[name], memory[name] = row, account, history
@@ -535,8 +576,10 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
 
     for k in MODELS:
         verify(k)
-    if adding_tools or installing:
-        if adding_tools:
+    if upgrading or adding_tools or installing:
+        if upgrading:
+            opus = activate_transport(protocol, origin, summary, expected_head, OPUS_56)
+        elif adding_tools:
             tools = activate_transport(protocol, origin, summary, expected_head, RESEARCH_TOOLS)
         else:
             transport = activate_transport(protocol, origin, summary, expected_head)
@@ -588,7 +631,8 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
         except Exception as exc:
             comparisons = {"unavailable": str(exc)[:180]}
     result = {"register":"registered", "isolate":"isolated", "intraday":"activated",
-              "entry-policy":"activated", "astra-transport":"activated", "research-tools":"activated"}.get(command, "verified")
+              "entry-policy":"activated", "astra-transport":"activated", "research-tools":"activated",
+              "opus-56":"activated"}.get(command, "verified")
     if command == "tick":
         result = "recorded" if "recorded" in status.values() else next(iter(status.values()), "blocked")
     if any(r.get("gap") or r.get("blocked") or r.get("error") for r in summary.values()):
@@ -596,6 +640,8 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
     return dict(status=result, head=head, first_close=reg["first"], through=through,
                 intraday=intraday.POLICY if note else None, astra_transport_amended=bool(transport),
                 research_tools=bool(tools or link["protocol"] == protocol),
+                opus_56_effective=opus["effective"] if opus else None,
+                models=models_on(stamp(f.now()).astimezone(f.NY).date().isoformat()),
                 next_open=f.next_session(through) if through else None, missed=projection["missed"],
                 accounts={k:dict(equity=f.equity(v[k]), pending=len(v[k]["pending"]))
                           for k,v in states.items() if not summary[k].get("unavailable")},
@@ -604,11 +650,16 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
                 portfolios=summary, actions=status, benchmarks=comparisons)
 
 
+PORTFOLIO_UPDATES = ("intraday", "entry-policy", "astra-transport", "research-tools", "opus-56")
+UPDATES = ("assume-dec17", "separate", "isolate", *PORTFOLIO_UPDATES)
+
+
 def run(command, expected_head=None, manager=None):
     manifest = ROOT / "manifest.json"
     session = review_session(f.now())
     if command == "preview":
-        return dict(status="preview", registered=manifest.exists(), models=MODELS,
+        return dict(status="preview", registered=manifest.exists(),
+                    models=models_on(stamp(f.now()).astimezone(f.NY).date().isoformat()),
                     intraday=intraday.POLICY if (ROOT/"intraday.json").exists() else None,
                     window=intraday.slot_at(f.now()) if (ROOT/"intraday.json").exists() else None,
                     eligible_close=None if (ROOT/"intraday.json").exists() else session,
@@ -621,9 +672,9 @@ def run(command, expected_head=None, manager=None):
         first = session or f.next_session((local-timedelta(days=1)).isoformat())
         f.write_once(manifest, registration(first))
     reg = f.read(manifest)
-    require(link.exists() or command not in ("intraday", "entry-policy", "astra-transport", "research-tools"), "Individual portfolios required")
+    require(link.exists() or command not in PORTFOLIO_UPDATES, "Individual portfolios required")
     if link.exists():
-        require(command in ("verify", "indexes", "tick", "intraday", "entry-policy", "astra-transport", "research-tools"), "Individual portfolios are already active")
+        require(command in ("verify", "indexes", "tick", *PORTFOLIO_UPDATES), "Individual portfolios are already active")
     elif (ROOT/"portfolios").exists() or (command == "tick" and manager):
         raise ValueError("Missing individual portfolio protocol")
     if command in ("repair-opus", "repair-both", "assume-dec17"):
@@ -686,12 +737,12 @@ def run(command, expected_head=None, manager=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["preview", "register", "verify", "tick", "repair-opus", "repair-both",
-                                            "assume-dec17", "separate", "isolate", "indexes", "intraday", "entry-policy", "astra-transport", "research-tools"])
+                                            "indexes", *UPDATES])
     parser.add_argument("--manager", choices=tuple(MODELS), help="Only tick the specified manager")
     parser.add_argument("--expected-head", help="Required for a one-time protocol change")
     args = parser.parse_args()
     command = args.command
-    if bool(args.expected_head) != (command in ("assume-dec17", "separate", "isolate", "intraday", "entry-policy", "astra-transport", "research-tools")):
+    if bool(args.expected_head) != (command in UPDATES):
         parser.error("--expected-head is required only for protocol changes")
     if args.manager and command != "tick":
         parser.error("--manager is for tick only")

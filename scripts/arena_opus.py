@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 
 import arena_research as research
+from arena_managers import models_on
 from arena_runtime import APP
 
 TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
@@ -45,8 +46,10 @@ def subscription(tmp):
 
 
 def research_opus(job):
+    prompt = job["prompt"]
+    day = prompt.get("next_open_et") or prompt["market"].get("session")
     if (job["kind"] != "independent-web-v1" or job["author"] != "opus"
-            or job["model"] != "claude-opus-5" or job["effort"] != "high"):
+            or not day or job["model"] != models_on(day)["opus"] or job["effort"] != "high"):
         raise RuntimeError("Expected an Arena Opus request")
     with tempfile.TemporaryDirectory(prefix="arena-opus-") as tmp:
         cli, env = subscription(tmp)
@@ -85,7 +88,7 @@ def research_opus(job):
             envelope = event
     if proc.returncode or envelope.get("is_error") or envelope.get("subtype") != "success":
         raise RuntimeError(str(envelope.get("result") or "Claude subscription command failed")[:600])
-    if not any(m.split("[")[0] == job["model"] for m in models):
+    if {m.split("[")[0] for m in models} != {job["model"]}:
         raise ValueError("Subscription receipt did not confirm the requested Opus model: " + ", ".join(sorted(models)))
     calls = [call for key,call in attempts if key not in failed]
     return {"answer": envelope["result"], "actual_models": sorted(models), "web_calls": calls,

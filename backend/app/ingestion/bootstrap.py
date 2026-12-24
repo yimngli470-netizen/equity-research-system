@@ -30,7 +30,6 @@ from app.models.stock import Stock
 
 logger = logging.getLogger(__name__)
 
-MODEL = settings.sonnet_model
 
 
 @dataclass
@@ -66,7 +65,7 @@ def _company_info(ticker: str, stock: Stock | None) -> dict:
 
 def _llm_json(system: str, user: str) -> dict:
     client = make_llm_client()
-    resp = client.messages.create(model=MODEL, max_tokens=2048, system=system,
+    resp = client.messages.create(model=settings.sonnet_model, max_tokens=2048, system=system,
                                   messages=[{"role": "user", "content": user}])
     content = resp.content[0].text
     if "```json" in content:

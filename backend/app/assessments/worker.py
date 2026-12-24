@@ -169,12 +169,14 @@ async def process_next(author, limit=1):
         recorded = select(AssessmentReport.id).where(
             AssessmentReport.run_id == AssessmentRun.id, AssessmentReport.author == author).exists()
         # Filter scope in SQL. No financials, quote or other evidence cross this boundary.
-        rows = (await db.execute(select(AssessmentRun.id, AssessmentRun.ticker, AssessmentRun.as_of)
+        rows = (await db.execute(select(
+            AssessmentRun.id, AssessmentRun.ticker, AssessmentRun.as_of, AssessmentRun.event_at)
             .join(ResearchEvidence, ResearchEvidence.id == AssessmentRun.evidence_id)
             .where(AssessmentRun.origin.in_(("company_pipeline", "batch_pipeline")), ~recorded,
                    ResearchEvidence.payload["coverage_mode"].astext.is_(None))
             .order_by(AssessmentRun.recorded_at, AssessmentRun.id).limit(limit))).all()
-        jobs = [make_request(run, author, settings.opus_model) for run in rows]
+        # A worker restart must rebuild the same frozen assignment, even after a model change.
+        jobs = [make_request(run, author, settings.claude_model("opus", run.event_at)) for run in rows]
     return any(await asyncio.gather(*(collect_and_save(job) for job in jobs)))
 
 

@@ -37,7 +37,6 @@ from app.llm import make_llm_client
 
 logger = logging.getLogger(__name__)
 
-MODEL = settings.sonnet_model
 
 _USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -200,7 +199,7 @@ def _call_llm(ticker: str, name: str, seed_url: str, inventory: list[tuple[str, 
     )
     client = make_llm_client()
     resp = client.messages.create(
-        model=MODEL, max_tokens=1024, system=_SYSTEM_PROMPT,
+        model=settings.sonnet_model, max_tokens=1024, system=_SYSTEM_PROMPT,
         messages=[{"role": "user", "content": user}],
     )
     content = resp.content[0].text

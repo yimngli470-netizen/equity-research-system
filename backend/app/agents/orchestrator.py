@@ -13,6 +13,7 @@ from app.agents.judge_agent import JudgeAgent
 from app.agents.news_agent import NewsAgent
 from app.agents.validation_agent import ValidationAgent
 from app.agents.valuation_agent import ValuationAgent
+from app.config import pin_claude_models
 from app.database import async_session
 from app.llm import LLMUsageLimitError
 
@@ -160,6 +161,7 @@ async def _run_debate(ticker: str, mode: str) -> list[AgentResult]:
         return [AgentResult(agent_type=s, success=False, error=str(e)) for s in ("bull", "bear")]
 
 
+@pin_claude_models()
 async def run_all_agents(
     ticker: str,
     agent_types: list[str] | None = None,

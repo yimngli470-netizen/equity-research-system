@@ -1,5 +1,11 @@
 import os
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from pydantic import Field
 
 from pydantic_settings import (
     BaseSettings,
@@ -10,6 +16,28 @@ from pydantic_settings import (
 # Per-env, NON-secret config lives in backend/config/<app_env>.yaml (committed). Secrets
 # (ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN) stay in .env / env vars, never in the YAML.
 _CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+
+
+OPUS_56 = "claude-opus-5-6"
+SONNET_56 = "claude-sonnet-5-6"
+_LEGACY = {"opus": "claude-opus-5", "sonnet": "claude-sonnet-5"}
+_PACIFIC = ZoneInfo("America/Los_Angeles")
+_CUTOVER = datetime(2026, 12, 24, tzinfo=_PACIFIC)
+_run_started = ContextVar[datetime | None]("claude_run_started", default=None)
+
+
+def _now() -> datetime:
+    return datetime.now(_PACIFIC)
+
+
+@asynccontextmanager
+async def pin_claude_models():
+    """Keep the agent calls and cache keys for one company on the same release across midnight."""
+    token = _run_started.set(_run_started.get() or _now())
+    try:
+        yield
+    finally:
+        _run_started.reset(token)
 
 
 class Settings(BaseSettings):
@@ -45,8 +73,32 @@ class Settings(BaseSettings):
     # 404 not_found_error and every agent fails), so keep these current — see the latest ids in
     # CLAUDE.md / the claude-api skill. opus = deep analysis (agents, judge, forecast); sonnet = fast
     # tasks (news, summaries, archetype, KPI, IR repair, grading).
-    opus_model: str = "claude-opus-5"
-    sonnet_model: str = "claude-sonnet-5"
+    opus_override: str | None = Field(None, validation_alias="opus_model")
+    sonnet_override: str | None = Field(None, validation_alias="sonnet_model")
+
+    def claude_model(self, tier: str, at: datetime | None = None) -> str:
+        """Resolve at use time so the API and workers can stay running across the cutover."""
+        at = at or _run_started.get() or _now()
+        if at.utcoffset() is None:
+            raise ValueError("Claude model selection requires a timezone-aware timestamp")
+        if tier == "opus":
+            return self.opus_override or (OPUS_56 if at >= _CUTOVER else _LEGACY[tier])
+        if tier == "sonnet":
+            return self.sonnet_override or (SONNET_56 if at >= _CUTOVER else _LEGACY[tier])
+        raise ValueError(f"Unknown Claude tier {tier!r}")
+
+    @property
+    def opus_model(self) -> str:
+        return self.claude_model("opus")
+
+    @property
+    def sonnet_model(self) -> str:
+        return self.claude_model("sonnet")
+
+    def claude_cache_key(self, tier: str) -> str | None:
+        # Existing 5.0 fingerprints have no model field. Keep them valid only for that release.
+        model = self.claude_model(tier)
+        return None if model == _LEGACY[tier] else model
 
     # ── Daily data refresh ───────────────────────────────────────────────────────────────────────
     # The ONE scheduled job. It calls ingest_ticker(data_only=True), which skips every LLM step —

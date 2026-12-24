@@ -27,7 +27,6 @@ from app.models.transcript import EarningsTranscript
 
 logger = logging.getLogger(__name__)
 
-MODEL = settings.sonnet_model
 MAX_INPUT_CHARS = 120_000
 
 SYSTEM_PROMPT = """You extract specific KPI values from an earnings call transcript / IR document.
@@ -64,7 +63,7 @@ def _call(client: anthropic.Anthropic, ticker: str, defs_block: str, text: str) 
     )
     try:
         resp = client.messages.create(
-            model=MODEL, max_tokens=2048, system=SYSTEM_PROMPT,
+            model=settings.sonnet_model, max_tokens=2048, system=SYSTEM_PROMPT,
             messages=[{"role": "user", "content": user_prompt}],
         )
         content = resp.content[0].text

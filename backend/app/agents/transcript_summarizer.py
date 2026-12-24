@@ -25,7 +25,6 @@ from app.llm import make_llm_client
 logger = logging.getLogger(__name__)
 
 
-SUMMARIZER_MODEL = settings.sonnet_model
 MAX_INPUT_CHARS = 120_000  # ~30K tokens — Sonnet handles this comfortably
 MAX_OUTPUT_TOKENS = 4096
 
@@ -84,7 +83,7 @@ def _call_summarizer(client: anthropic.Anthropic, transcript_text: str, ticker: 
 
     try:
         response = client.messages.create(
-            model=SUMMARIZER_MODEL,
+            model=settings.sonnet_model,
             max_tokens=MAX_OUTPUT_TOKENS,
             system=SYSTEM_PROMPT,
             messages=[{"role": "user", "content": user_prompt}],

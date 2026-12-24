@@ -12,7 +12,7 @@ from pathlib import Path
 from app.llm.astra_host import digest, load, now, publish
 
 from app.config import settings
-from app.llm.client import ClaudeCodeClient, _subscription_env
+from app.llm.client import ClaudeCodeClient, _subscription_env, confirm_subscription_model
 
 
 def research_opus(job):
@@ -45,6 +45,7 @@ def research_opus(job):
             envelope = event
     if proc.returncode or envelope.get("is_error") or envelope.get("subtype") != "success":
         raise RuntimeError(str(envelope.get("result") or "Claude subscription command failed")[:600])
+    confirm_subscription_model(job["model"], models)
     if not any(m.split("[")[0] == job["model"] for m in models):
         raise ValueError("Subscription receipt did not confirm the requested Opus model: " + ", ".join(sorted(models)))
     return {"answer": envelope["result"], "actual_models": sorted(models), "web_calls": calls,

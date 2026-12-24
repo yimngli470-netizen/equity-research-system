@@ -39,7 +39,6 @@ from app.models.transcript import EarningsTranscript
 
 logger = logging.getLogger(__name__)
 
-MODEL = settings.sonnet_model
 MAX_TRANSCRIPT_CHARS = 90_000
 _QUARTERS_OF_HISTORY = 6
 
@@ -126,7 +125,7 @@ def _call(ticker: str, signals_block: str, evidence: str) -> dict:
     )
     try:
         resp = client.messages.create(
-            model=MODEL, max_tokens=3072, system=SYSTEM_PROMPT,
+            model=settings.sonnet_model, max_tokens=3072, system=SYSTEM_PROMPT,
             messages=[{"role": "user", "content": user_prompt}],
         )
         content = resp.content[0].text

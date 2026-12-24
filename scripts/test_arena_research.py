@@ -124,7 +124,8 @@ class ResearchReceipts(unittest.TestCase):
                 arena_astra.inspect_web(stream(*steps), [], [])
 
     def test_opus_verified_public_calls_ignore_failed_fetches_and_reject_unrelated_tools(self):
-        job = arena_managers.question("opus","2026-12-22",{},book.empty(),book.RULES,None,slot="1430")
+        job = arena_managers.question("opus","2026-12-22",{"session":"2026-12-22"},
+                                      book.empty(),book.RULES,None,slot="1430")
         def simulate(*names):
             output = [
                 dict(type="assistant",message=dict(model=job["model"],content=[

@@ -162,6 +162,20 @@ def manager_view(state):
                 costs=round(state["fees"] + state["slippage"], 2))
 
 
+def opus_request_model(directory, seal):
+    """Read only the model ID from the Opus request covered by this session's seal."""
+    path = "opus/request.json"
+    if path not in seal["hashes"]:
+        return None
+    raw = (directory / path).read_bytes()
+    check(hashlib.sha256(raw).hexdigest() == seal["hashes"][path])
+    packet = json.loads(raw)
+    job = packet["record"]
+    check(packet["digest"] == digest(job, ascii_only=True) and job["author"] == "opus"
+          and isinstance(job["model"], str) and job["model"].startswith("claude-opus-"))
+    return job["model"]
+
+
 def portfolios(folder, reg, verified, records):
     """Merge only for display. Each manager's receipts extend the same immutable parent."""
     states = dict(records[-1]["accounts"]) if records else {}
@@ -246,6 +260,9 @@ def portfolios(folder, reg, verified, records):
                     else:
                         check(set(entry["managers"]) == {name} and account["history"] == previous["history"]
                               and account["history"][-1]["session"] < session)
+                        # The original manifest stays frozen across prospective model changes.
+                        if name == "opus":
+                            entry["managers"][name]["model"] = opus_request_model(directory, seal)
                         last, last_slot = session, slot
                         extra.append(dict(entry, day=session))
                 check(last_slot == row.get("last_slot"))
@@ -285,7 +302,12 @@ def snapshot(root):
     check(reg["study"] == "arena-013" and set(reg["models"]) == set(MANAGERS))
     verified, records = load_days(folder, reg)
     states, progress = portfolios(folder, reg, verified, records)
-    info = dict(first=reg["first"], models=reg["models"], verified=verified["verified"],
+    models = dict(reg["models"])
+    for review in records:
+        for name, outcome in review["managers"].items():
+            if outcome.get("model"):
+                models[name] = outcome["model"]
+    info = dict(first=reg["first"], models=models, verified=verified["verified"],
                 missed=verified["missed"], rules=reg["rules"], head=verified["head"], portfolios=progress,
                 in_progress=any((folder/"attempts").glob("*")) or any(p["in_progress"] for p in progress.values()))
     if "intraday" in verified:
@@ -361,7 +383,8 @@ def snapshot(root):
         comparison = {}
     reviews = [dict(day=r["day"], session=r["session"], slot=r.get("slot"), launch_correction=r.get("launch_correction"),
                     average_execution=r.get("average_execution"), managers={
-        k: {field: v[field] for field in ("status", "at", "report", "searches", "orders", "checks")}
+        k: dict(model=v.get("model", reg["models"][k]),
+                **{field: v[field] for field in ("status", "at", "report", "searches", "orders", "checks")})
         for k, v in r["managers"].items()}) for r in records]
     return dict(phase="running", eligible=end["eligible"], dates=dates, books=books, reviews=reviews,
                 comparison=comparison, common=common, reference=[], through=through,

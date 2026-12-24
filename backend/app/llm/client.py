@@ -32,7 +32,7 @@ from dataclasses import dataclass
 
 import anthropic
 
-from app.config import settings
+from app.config import OPUS_56, SONNET_56, settings
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +97,17 @@ def _notional_cost(model: str | None, in_tok: int, out_tok: int) -> float | None
     p_in, p_out = _PRICE_PER_MTOK[fam]
     if (model or "").startswith("claude-sonnet-5"):
         p_in, p_out = 2.0, 10.0
+    elif model == OPUS_56:
+        p_in, p_out = 4.0, 20.0
     return round(in_tok / 1e6 * p_in + out_tok / 1e6 * p_out, 4)
+
+
+def confirm_subscription_model(requested: str, reported) -> None:
+    """Require a matching Claude 5.6 receipt, allowing the CLI's context-window suffix."""
+    if requested in (OPUS_56, SONNET_56):
+        observed = {name.partition("[")[0] for name in reported}
+        if observed != {requested}:
+            raise ValueError(f"Expected {requested} on the subscription, received {sorted(observed)}")
 
 
 def _subscription_env() -> dict[str, str]:
@@ -262,6 +272,7 @@ class ClaudeCodeClient:
                 raise LLMUsageLimitError(detail)
             raise RuntimeError(f"claude CLI returned an error envelope: {detail}")
 
+        confirm_subscription_model(model, envelope.get("modelUsage") or {})
         # API-equivalent cost is not a billing receipt; account usage credits control overage.
         # Log the returned model IDs too: requested IDs can be remapped by the provider.
         logger.info(
