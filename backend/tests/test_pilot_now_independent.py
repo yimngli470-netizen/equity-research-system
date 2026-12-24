@@ -1,16 +1,17 @@
 """No private assessments, credentials, database connection or live requests."""
 from copy import deepcopy
-from decimal import Decimal as D
+from datetime import date
+from decimal import Decimal as D, ROUND_DOWN, localcontext
 from pathlib import Path
 
 import pytest
 
-from app.valuation_model.pilot import now_comparison as review, receipts
+from app.valuation_model.pilot import now_comparison as review, receipts, study, value
 from app.valuation_model.pilot.issuers.now_facts import M
 from app.valuation_model.pilot.issuers.now_independent import evidence, policy, project
 from app.valuation_model.pilot.now_fundamental import calculate, run_case
 from tests.test_pilot_now_analysts import reports  # noqa: F401 (shared synthetic fixture)
-from tests.test_valuation_pilot_now import forecast
+from tests.test_valuation_pilot_now import DAY, forecast
 
 
 def test_evidence_and_quarterly_waterfalls():
@@ -148,3 +149,26 @@ def test_standalone_then_comparison_and_report_replay(reports, tmp_path):
     with pytest.raises(ValueError, match="changed"):
         review.run(tmp_path, receipts.seal(tmp_path, "baseline", baseline))
     assert receipts.read(tmp_path, solo["independent"]) == receipt
+
+
+def test_discount_cache_cannot_change_receipts_by_execution_order(tmp_path):
+    value._discount.cache_clear()
+    independent = study.json_safe(calculate())
+    after_independent = study.json_safe(study.calculate(forecast(), DAY))
+    value._discount.cache_clear()
+    first = study.json_safe(study.calculate(forecast(), DAY))
+    after_replay = study.json_safe(calculate())
+    assert after_independent == first
+    assert independent == after_replay
+    assert receipts.seal(tmp_path, "now-independent", independent) == receipts.seal(
+        tmp_path, "now-independent", after_replay)
+
+
+def test_discount_factor_has_fixed_precision_and_rounding():
+    args = (DAY, date(2026, 12, 31), D(".11"))
+    value._discount.cache_clear()
+    with localcontext(prec=12, rounding=ROUND_DOWN):
+        factor = value._discount(*args)
+    assert factor == D("0.997144905056018280030959054897525251")
+    value._discount.cache_clear()
+    assert value._discount(*args) == factor

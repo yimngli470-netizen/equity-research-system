@@ -17,13 +17,29 @@ type Analyst = {
   due: string | null;
   blocked: boolean;
 };
-type Brief = { ticker: string; day: string | null; issue?: string; independent: Analyst[] };
+type Brief = {
+  ticker: string;
+  day: string | null;
+  period: string | null;
+  target: number | null;
+  target_day: string | null;
+  reference_only: boolean;
+  conditional?: unknown;
+  issue?: string;
+  independent: Analyst[];
+  house_publication?: {
+    status: 'pending' | 'failed' | 'published';
+    valuation_day: string | null;
+    forecast_id: number | null;
+    blocked: boolean;
+  };
+};
 type Price = number | null | undefined;
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
 // Use the same latest-run gate as the research page. Older successes cannot
 // replace missing assessments or override a reconciliation or distribution block.
-function useAnalysts(ticker: string) {
+function useBriefing(ticker: string) {
   const [attempt, setAttempt] = useState(0);
   const [data, setData] = useState<{ ticker: string; attempt: number; brief: Brief | null }>();
   useEffect(() => {
@@ -74,17 +90,52 @@ function row(name: string, basis: string, { day, present, near, nearDay, far, fa
   </tr>;
 }
 
-export default function LatestValuations({ ticker, decision, pilot, scenario, asOf }: Props) {
-  const { brief, retry } = useAnalysts(ticker);
-  const target = decision?.ticker === ticker ? decision.price_target : null;
-  const status = target?.method.status;
-  const ready = target != null && status === 'ready' && target.horizon_months === 12;
-  const leg = ready ? target.scenarios?.[scenario] : null;
+// The decision and target are keyed by ticker/day, not by assessment run.
+// Check the actual publication terms too, since a same-day rerun can replace them.
+function houseRows(ticker: string, decision: Decision | null, brief: Brief | null | undefined) {
+  if (brief === undefined) return { reason: 'Loading…' };
+  if (!brief || brief.ticker !== ticker) return { reason: 'Briefing unavailable' };
+  const pub = brief.house_publication;
+  if (pub?.status === 'failed') return { reason: 'Latest House run failed' };
+  if (pub?.status === 'pending') return { reason: 'Awaiting publication' };
+  if (pub?.blocked || (pub && pub.status !== 'published')) return { reason: 'Withheld for review' };
+  if (brief.reference_only !== false || brief.conditional) {
+    return { reason: brief.conditional || brief.target != null ? 'Reference only · withheld' : 'No published target' };
+  }
+
+  const target = decision?.price_target;
+  if (!target || !decision || decision.ticker !== ticker) return { reason: 'Decision unavailable' };
+  const method = target.method;
+  if (!brief.day || decision.date !== brief.day || target.as_of !== brief.day ||
+      (pub && (pub.valuation_day !== brief.day || (pub.forecast_id != null &&
+        pub.forecast_id !== method.scenario_packet?.forecast_id)))) {
+    return { reason: 'Different publication' };
+  }
+  if (method.status !== 'ready' || target.horizon_months !== 12) {
+    return { reason: method.status === 'refresh_required' ? 'Out of date' : 'Withheld for review' };
+  }
+  if (!Number.isFinite(brief.target) || brief.target !== target.price_target ||
+      !brief.target_day || method.target_date !== brief.target_day) {
+    return { reason: 'Target mismatch' };
+  }
+  const check = target.fundamental_value;
+  const period = method.financial_end ?? (check?.status === 'ready' ? check.period : null);
+  if (!brief.period || period !== brief.period) return { reason: 'Filing period mismatch' };
+  return { target };
+}
+
+export default function LatestValuations(props: Props) {
+  const { brief, retry } = useBriefing(props.ticker);
+  return <LatestValuationsTable {...props} brief={brief} retry={retry} />;
+}
+
+export function LatestValuationsTable({ ticker, decision, pilot, scenario, asOf, brief, retry }:
+  Props & { brief: Brief | null | undefined; retry: () => void }) {
+  const { target, reason } = houseRows(ticker, decision, brief);
+  const leg = target?.scenarios?.[scenario];
   const check = target?.fundamental_value;
-  const validCheck = ready && check?.status === 'ready' && check.as_of === target.as_of &&
-    check.target_date === target.method.target_date;
-  const reason = target?.notice?.title ?? (status === 'refresh_required' ? 'Out of date'
-    : status === 'review_required' ? 'Withheld for review' : 'Unavailable');
+  const validCheck = target && check?.status === 'ready' && check.as_of === target.as_of &&
+    check.target_date === target.method.target_date && check.period === brief?.period;
   const pilotDue = (years: number) => String(Number(asOf.slice(0, 4)) + years) + asOf.slice(4);
 
   function analystRow(name: 'Opus' | 'Astra') {
@@ -117,21 +168,21 @@ export default function LatestValuations({ ticker, decision, pilot, scenario, as
           {target && leg && row('House DCF', scenario + ' case', {
             day: target.as_of, present: leg.dcf_today, near: leg.dcf, nearDay: target.method.target_date,
           })}
-          {ready ? row('House', 'Weighted DCF and target', {
+          {target ? row('House', 'Weighted DCF and target', {
             day: target.as_of, present: target.fair_value, near: target.price_target, nearDay: target.method.target_date,
-          }) : row('House', reason, { day: target?.as_of })}
+          }) : row('House', reason, { day: brief?.day })}
           {validCheck ? row(check.version, check.reconstructed ? 'Rebuilt base case' : 'Base case', {
             day: check.as_of, near: check.value, nearDay: check.target_date,
-          }) : row('fundamental-1', 'Unavailable')}
+          }) : row('fundamental-1', reason ?? 'Unavailable')}
           {analystRow('Opus')}
           {analystRow('Astra')}
         </tbody>
       </table>
     </div>
     {brief?.issue && <p><strong>Latest research</strong> · {brief.issue}</p>}
-    {brief === null && <p role="status">Couldn’t load analyst reports. <button type="button" onClick={retry}>Retry</button></p>}
+    {brief === null && <p role="status">Couldn’t load the latest briefing. <button type="button" onClick={retry}>Retry</button></p>}
     <p>DCF rows estimate intrinsic value on each date. The House target and analyst outlooks estimate
-      market prices. Opus and Astra reflect the latest research run only. A dash means no comparable price.</p>
+      market prices. House, Opus and Astra reflect the latest research run only. A dash means no comparable price.</p>
     {check?.status === 'unavailable' && <p>Fundamental check · {check.reason}</p>}
   </div>;
 }

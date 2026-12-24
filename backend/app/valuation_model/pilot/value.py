@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import date
-from decimal import Decimal
+from decimal import Context, Decimal, ROUND_HALF_EVEN, localcontext
 from functools import lru_cache
 
 from app.forecast.model import _add_months
@@ -25,8 +25,11 @@ def _discount(start: date, end: date, rate: Decimal) -> Decimal:
         n -= 1
     last = _add_months(start, 12*n)
     following = _add_months(start, 12*(n+1))
-    fraction = Decimal((end-last).days) / (following-last).days
-    return (1+rate) ** -(n+fraction)
+    # The cached factor enters full-precision receipts. Never inherit the
+    # precision or rounding of whichever model happened to request it first.
+    with localcontext(Context(prec=36, rounding=ROUND_HALF_EVEN)):
+        fraction = Decimal((end-last).days) / (following-last).days
+        return (1+rate) ** -(n+fraction)
 
 
 def _schedule(quarters, ends, anchor, basis, annual):

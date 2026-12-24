@@ -8,6 +8,7 @@ import pytest
 
 from app.forecast.model import _add_months
 from app.valuation_model.pilot import receipts
+from app.valuation_model.pilot.value import valuate
 from app.valuation_model.pilot.compare import compare, solve
 from app.valuation_model.pilot.issuers.now import CASES, prepare, reprice, run_case
 from app.valuation_model.pilot.issuers.now_facts import M, filings, historical, payments
@@ -113,6 +114,61 @@ def test_cash_stresses_and_reverse():
     assert abs(reverse["required"]-D(".16")) < D("1e-10")
     with pytest.raises(ValueError, match="Unfunded"):
         run_case(data, "base", reserve=6000*M)
+
+
+def test_extension_withholds_when_service_breaches_reserve_before_cash_runs_out():
+    f = forecast()
+    terms = f["assumptions"]["scenarios"]["bear"]
+    terms["valuation_inputs"]["capex_margin"] = [.12]*3
+    terms["operating_margin_path"] = [.02]*12
+    for q in f["projections"]["bear"]["quarters"]:
+        q.update(operating_margin=.02, operating_income=round(q["revenue"]*.02))
+    # Synthetic case. The Sep 1 principal payment breaches the reserve
+    # while cash remains positive and before the annual period closes.
+    with pytest.raises(ValueError, match=r"Unfunded NOW reserve on 2030-09-01: cash \$322,192,969.66"):
+        calculate(f, DAY)
+
+
+def test_extension_checks_payment_dates_and_debt_after_terminal_without_changing_pv():
+    case = run_case(prepare(forecast(), DAY), "base")
+    result = case["value"]
+    direct = valuate(case["quarters"], **case["options"])
+    assert result["today"] == direct["today"] and result["month_12"] == direct["month_12"]
+    assert round(result["today"]["per_share"], 2) == D("94.10")
+    opening = case["quarters"][-1]["funding"]["closing_cash"]
+    reserve = case["assumptions"]["reserve"]
+    annual = result["years"][3:]
+    checks = result["extension_funding"]
+    assert checks[0] == {"date": "2029-09-30", "cash": opening}
+    assert checks[-1]["date"] == "2056-05-15"
+    debt = sum(p["amount"] for p in case["options"]["post_year3_cash"])
+    assert abs(opening+sum(y["cash"] for y in annual)+debt-checks[-1]["cash"]) < D(".01")
+
+    # Same bill before and after enough operating cash has accrued.
+    amount = opening-reserve+annual[0]["cash"]/2
+    with pytest.raises(ValueError, match="Unfunded NOW reserve on 2029-10-01"):
+        reprice(case, post_year3_cash=[dict(date="2029-10-01", amount=-amount)])
+    later = reprice(case, post_year3_cash=[dict(date="2030-09-01", amount=-amount)])
+    assert later["extension_funding"][1]["cash"] > reserve
+
+    # No funding from capitalizing the terminal business.
+    excess = opening+sum(y["cash"] for y in annual)-reserve
+    with pytest.raises(ValueError, match="Unfunded NOW reserve on 2056-05-15"):
+        reprice(case, post_year3_cash=[dict(date="2056-05-15", amount=-excess-1)])
+
+
+def test_pay_shift_expires_after_twelve_quarters():
+    data = prepare(forecast(), DAY)
+    base = run_case(data, "base")
+    pay = run_case(data, "base", pay_shift=D(".01"))
+    for q, stressed in zip(base["quarters"], pay["quarters"], strict=True):
+        assert stressed["ledger"]["inputs"]["sbc"] > q["ledger"]["inputs"]["sbc"]
+        assert q["owner_cash"]-stressed["owner_cash"] == q["revenue"]*D(".0076")
+        assert stressed["extension_cash"] == q["extension_cash"]
+    for y, stressed in zip(base["value"]["years"][3:], pay["value"]["years"][3:], strict=True):
+        assert stressed["cash_margin"] == y["cash_margin"]
+        assert stressed["cash"] == y["cash"]
+    assert round(pay["value"]["today"]["per_share"], 2) == D("93.65")
 
 
 def test_bad_inputs_withheld():

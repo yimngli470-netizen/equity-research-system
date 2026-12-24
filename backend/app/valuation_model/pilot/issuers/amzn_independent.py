@@ -28,6 +28,7 @@ _HISTORY = (
 _TAX = D(".22")
 _RESERVE = D(30000)
 _GROWTH = D(".03")
+_QUARTERS = 13  # Q4 2026 through Q4 2029
 # All scenarios hold H1 2027 projects and all later explicit growth budgets
 # fixed to isolate the cost of missing demand. Maintenance follows depreciation.
 _ADDITIONS = (D(145000), D(115000), D(90000), D(70000))
@@ -82,7 +83,7 @@ def _cloud(i, cohorts, price, utilization, lag, power, compression):
     return incumbent+added, ebit, depreciation, work, ready, billed
 
 
-def _quarterly(p, *, power, compression, credit_days, volume_shift):
+def _quarterly(p, *, power, compression, volume_shift):
     price, use, lag, direct, seller, advertising, pressure, *_ = p
     prior = [tuple(map(D, row)) for row in _HISTORY]
     cohorts, rows = list(_OPENING), []
@@ -133,8 +134,6 @@ def _quarterly(p, *, power, compression, credit_days, volume_shift):
             wc -= seasonal
         if i % 4 == 1:
             wc += seasonal
-        if i == 1:
-            wc += credit_days*first1*4/365
         # Run off the YTD increase in unpaid equipment, separately from the
         # trade-payable stress. No further increase in equipment payables.
         supplier = D(21473)/4 if 1 <= i <= 4 else D(0)
@@ -160,7 +159,7 @@ def _quarterly(p, *, power, compression, credit_days, volume_shift):
 def _annual(rows, p, compression):
     # Run the physical deployment model for an additional year before fading.
     # This captures returns on still-uncommissioned December 2029 construction.
-    quarters, next_year = rows[:13], rows[13:]
+    quarters, next_year = rows[:_QUARTERS], rows[_QUARTERS:]
     fy30 = {k: sum(q[k] for q in next_year)
             for k in ("revenue", "ebit", "tax", "da", "capex", "wc", "other")}
     m = {k: sum(q["metrics"][k] for q in next_year) for k in next_year[0]["metrics"]}
@@ -170,6 +169,7 @@ def _annual(rows, p, compression):
     quarters.append(dict(fy30, end="2030-12-31", metrics=m))
     aws = m["AWS sales $m"]
     retail = fy30["revenue"]-aws
+    direct_mix = m["Direct sales $m"]/retail
     aws_margin, retail_margin = m["AWS EBIT $m"]/aws, (fy30["ebit"]-m["AWS EBIT $m"])/retail
     growth_aws = aws/sum(q["metrics"]["AWS sales $m"] for q in rows[9:13])-1
     growth_retail = retail/sum(q["revenue"]-q["metrics"]["AWS sales $m"] for q in rows[9:13])-1
@@ -189,8 +189,29 @@ def _annual(rows, p, compression):
         quarters.append(dict(end=f"{year}-12-31", revenue=sales, ebit=income, tax=income*_TAX,
                              da=da, capex=net_investment+da, wc=D(0), other=D(0),
                              metrics={"AWS sales $m": aws, "AWS EBIT $m": cloud_ebit,
-                                      "Retail sales $m": retail, "Retail EBIT $m": trade_ebit}))
+                                      "Retail sales $m": retail, "Retail EBIT $m": trade_ebit,
+                                      "Direct sales $m": retail*direct_mix}))
     return quarters
+
+
+def _shorter_terms(rows, days):
+    """Apply the change in lost trade credit after building the normal reinvestment path."""
+    if not 0 <= days <= 72:
+        raise ValueError("Supplier credit reduction must be between zero and 72 days")
+    trailing = [D(r[0]) for r in _HISTORY]
+    prior = D(0)
+    for i, row in enumerate(rows):
+        direct = row["metrics"]["Direct sales $m"]
+        if i < _QUARTERS:
+            trailing = [*trailing[1:], direct]
+            direct = sum(trailing)
+        # Effective Q1 2027. The first charge brings all trailing sales onto
+        # the new terms. Thereafter only changes to this balance consume cash.
+        if i:
+            balance = direct*days/365
+            row["wc"] += balance-prior
+            prior = balance
+    return prior
 
 
 def _case(name, *, delay=0, compression=D(0), volume_shift=D(0), use=None, power=D(".03"),
@@ -202,9 +223,15 @@ def _case(name, *, delay=0, compression=D(0), volume_shift=D(0), use=None, power
         p[1] = use
     if p[2] < 1 or not 0 <= p[1] <= 1 or volume_shift <= -1 or not 0 <= deferred_credit <= 1:
         raise ValueError("Invalid AWS capacity or stake assumptions")
-    rows = _quarterly(p, power=power, compression=compression,
-                      credit_days=credit_days, volume_shift=volume_shift)
+    rows = _quarterly(p, power=power, compression=compression, volume_shift=volume_shift)
     rows = _annual(rows, p, compression)
+    roic = p[9]
+    if credit_days:
+        balance = _shorter_terms(rows, credit_days)
+        # In perpetuity, fund growth of the lost credit balance as well.
+        # Only the incremental requirement belongs in next year's investment.
+        next_nopat = (rows[-1]["ebit"]-rows[-1]["tax"])*(1+_GROWTH)
+        roic = next_nopat/(next_nopat/roic+balance)
     if funding_draw:
         # Optional cash call with zero recovery. No second opening liability.
         rows[2]["other"] += funding_draw
@@ -226,7 +253,7 @@ def _case(name, *, delay=0, compression=D(0), volume_shift=D(0), use=None, power
     leg = dict(name="Amazon consolidated", anchor="2026-09-30", shares=D(10929)+extra_shares,
                cash=cash, debt=debt, other=ant+oai, rate=rate, tax=_TAX,
                facility=facility, annual_service=annual_service, borrowing_rate=D(".05"),
-               margin=margin, growth=_GROWTH, roic=p[9], rows=rows, quarter_count=13)
+               margin=margin, growth=_GROWTH, roic=roic, rows=rows, quarter_count=_QUARTERS)
     ready = rows[12]["commissioned"]
     # Steady-state return on a dollar of new cloud capital after replacement.
     asset_return = (p[0]*p[1]*(D(".72")-compression)-power-D(1)/7)*(1-_TAX)
@@ -240,7 +267,8 @@ def _case(name, *, delay=0, compression=D(0), volume_shift=D(0), use=None, power
         "AWS expansion spending 2027 / 28 / 29 ($B)": " / ".join(
             f"{x*(1+volume_shift)/1000:.1f}" for x in _ADDITIONS[:3]),
         "Mature retail / AWS operating margins": f"{p[7]-compression:.1%} / {p[8]-compression:.1%}",
-        "Operating rate / growth / return on new capital": f"{rate:.2%} / {_GROWTH:.1%} / {p[9]:.1%}",
+        "Operating rate / growth / return on new capital": f"{rate:.2%} / {_GROWTH:.1%} / {roic:.1%}",
+        "Trade payable days from Q1 2027": str(72-credit_days),
         "Tax / incremental debt cost after tax": f"{_TAX:.0%} / 5.0%",
         "Supplier financing beyond revolver": "$40B conditional" if supplier_tranche else "None",
         "Value recognized on deferred Anthropic units": f"{deferred_credit:.0%}",
@@ -292,7 +320,9 @@ def build():
         "unit growth half a point per year. Ads remain inside geographic sales with a 35-point contribution "
         "premium on mix changes. Q3 segment margins include fulfillment and corporate costs. A 40bp Q4 "
         "holiday cost drag applies. Supplier credit is modeled on direct sales with 52 inventory days, "
-        "72 payable days and a 22-day receivable proxy elsewhere. Reverse holiday funding each Q1.",
+        "72 payable days and a 22-day receivable proxy elsewhere. Reverse holiday funding each Q1. "
+        "The 62-day stress starts in Q1 2027 on trailing direct sales. Hold the FY30 direct share "
+        "of retail sales through the transition, then grow the extra funding need with sales in perpetuity.",
         "Start AWS with Q2 and Q3 additions net of property depreciation awaiting commissioning. The "
         "legacy book grows 0.75% sequentially, with 52% contribution on incremental sales. New capacity "
         "earns 65%, 85%, then 100% of assumed stabilized use. The 56-cent base yield per deployed dollar "

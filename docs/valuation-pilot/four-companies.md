@@ -30,6 +30,8 @@ The runner seals all requested operating records before opening the baseline. Th
 * **Expectations** holds the explicit forecast fixed and solves for the mature operating margin required by the close. For Flex only the continuing parent moves. An impossible margin or fleet success probability indicates the assumed range cannot explain the price.
 * **Timing** matters. The December 21 model can use information unavailable to an earlier analyst. Repricing on a common target date does not eliminate that difference. The three independent scenarios are unweighted. No prospective accuracy can be inferred from this replay.
 
+The Amazon supplier stress shortens payment terms from 72 to 62 days in Q1 2027. The first charge is ten days of trailing direct sales. Subsequent periods charge or release only the change in that balance. Beyond FY2030, the model holds the direct share of retail sales constant and funds growth in that balance through the terminal reinvestment rate. Equipment payables settle separately.
+
 ## Questions for the next review
 
 | Company | What to test | What could change the conclusion |

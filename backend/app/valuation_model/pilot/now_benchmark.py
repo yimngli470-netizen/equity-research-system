@@ -10,10 +10,10 @@ from app.forecast.model import _add_months
 from .extension import day, quarter_ends
 from .funding import roll_forward
 from .horizon import roll_flows
-from .issuers.now import RESERVE, TAX, _cash_at, _money, prepare, run_case
+from .issuers.now import RESERVE, TAX, _cash_at, _money, funded_value, prepare, run_case
 from .issuers.now_facts import ANCHOR, BALANCES, M
 from .ledger import reconcile_cash
-from .value import _schedule, valuate
+from .value import _schedule
 
 
 def roll(cash, reserve, anchor, quarters, options, value, as_of):
@@ -76,7 +76,7 @@ def _revised(inputs, original):
                    rate=D(".11"), mature_nopat_margin=mature_nopat,
                    mature_margin=mature_nopat-assumptions["net_reinvestment"])
     return dict(quarters=quarters, options=options, assumptions=assumptions,
-                value=valuate(quarters, **options))
+                value=funded_value(quarters, options, cash, RESERVE))
 
 
 def _summary(inputs, case):

@@ -114,6 +114,48 @@ def _debt_payment(when, principal, interest):
     return dict(date=str(when), amount=-principal-interest*(1-TAX), rate=DEBT_RATE)
 
 
+def funded_value(quarters, options, cash, reserve):
+    """Test extension liquidity from Q12 closing cash without changing the DCF."""
+    result = valuate(quarters, **options)
+    start = date.fromisoformat(quarters[-1]["end"])
+    # Reuse signed, undiscounted payments already included once in the DCF.
+    payments = {}
+    for flow in result["today"]["flows"]:
+        if flow["start"] is None and flow["date"] > quarters[-1]["end"]:
+            due = date.fromisoformat(flow["date"])
+            payments[due] = payments.get(due, D(0)) + flow["cash"]
+
+    checkpoints = []
+
+    def check(when, available):
+        if available < reserve:
+            raise ValueError(f"Unfunded NOW reserve on {when}: cash ${available:,.2f} "
+                             f"below ${reserve:,.2f} by ${reserve-available:,.2f}")
+        checkpoints.append(dict(date=str(when), cash=available))
+
+    check(start, cash)
+    for year in result["years"][3:]:
+        end = date.fromisoformat(year["end"])
+        # As in the horizon roll, operations accrue uniformly. Check each
+        # payment before crediting the rest of the year's operating cash.
+        for due, payment in payments.items():
+            if start < due <= end:
+                cash += payment
+                accrued = year["cash"] * (due-start).days / (end-start).days
+                check(due, cash+accrued)
+        cash += year["cash"]
+        check(end, cash)
+        start = end
+    # The terminal value cannot pay a bill. Reserve the remaining contractual
+    # service from retained cash without relying on further operations.
+    for due, payment in payments.items():
+        if due > start:
+            cash += payment
+            check(due, cash)
+    result["extension_funding"] = checkpoints
+    return result
+
+
 def run_case(inputs, case, *, no_deals=False, pay_shift=D(0), collection_delay=D(0),
              guided=True, reserve=RESERVE, extra_compute=D(0),
              flat_advances=False):
@@ -148,8 +190,12 @@ def run_case(inputs, case, *, no_deals=False, pay_shift=D(0), collection_delay=D
         new_arr += deal/6
         spend = D(0) if no_deals else deal
         stock = _money(sales*(D(".155")-D(".002")*i+pay_shift))
-        ebit = _money(D(str(row["operating_income"])) - excluded*D(str(row["operating_margin"]))
-                      - sales*(pay_shift+extra_compute))
+        before_pay_stress = (D(str(row["operating_income"])) - excluded*D(str(row["operating_margin"]))
+                             - sales*extra_compute)
+        ebit = _money(before_pay_stress - sales*pay_shift)
+        # The incremental stock pay ends at Q12. Restore only its after-tax
+        # cost in the transition anchor, retaining any permanent compute cost.
+        temporary_cost = (_money(before_pay_stress)-ebit)*(1-TAX)
         # Allocate the filed cost mix as a diagnostic. Total expenses remain the House path.
         gross = _money(sales*(D(str(row["gross_margin"]))-extra_compute))
         opex = gross-ebit
@@ -224,7 +270,7 @@ def run_case(inputs, case, *, no_deals=False, pay_shift=D(0), collection_delay=D
             mechanical_cfo=mechanical_cfo, implied_collection_shift=timing,
             depreciation=da_pp, intangible_amortization=amort, ledger=ledger, funding=funding,
             owner_cash_proxy=cfo-capex-stock, owner_cash=ledger["owner_cash"],
-            extension_cash=ledger["fcff"], fcff=ledger["fcff"], nopat=ledger["nopat"],
+            extension_cash=ledger["fcff"]+temporary_cost, fcff=ledger["fcff"], nopat=ledger["nopat"],
             dated_cash=dated))
         start, ar, deferred, commissions = end, next_ar, next_deferred, next_comm
     options = dict(
@@ -235,7 +281,7 @@ def run_case(inputs, case, *, no_deals=False, pay_shift=D(0), collection_delay=D
         mature_nopat_margin=(D(ebit_margin)-extra_compute)*(1-TAX),
         post_year3_cash=[_debt_payment(*p) for p in maturities if p[0] > start],
         post_year3_rate=DEBT_RATE)
-    result = valuate(quarters, **options)
+    result = funded_value(quarters, options, cash, reserve)
     if abs(result["pre_horizon_cash"]+options["surplus"]-options["surplus_12"]) > D(".01"):
         raise ValueError("Roll-forward differs from prior flows")
     return dict(quarters=quarters, options=options, value=result,
@@ -245,4 +291,5 @@ def run_case(inputs, case, *, no_deals=False, pay_shift=D(0), collection_delay=D
 
 
 def reprice(case, **changes):
-    return valuate(case["quarters"], **(case["options"] | changes))
+    cash = case["quarters"][-1]["funding"]["closing_cash"]
+    return funded_value(case["quarters"], case["options"] | changes, cash, case["assumptions"]["reserve"])

@@ -3,7 +3,7 @@ from decimal import Decimal as D
 
 import pytest
 
-from app.valuation_model.pilot.issuers.amzn_independent import _case, _stakes, build
+from app.valuation_model.pilot.issuers.amzn_independent import _case, _shorter_terms, _stakes, build
 
 
 def _leg(name="base", **kw):
@@ -79,15 +79,48 @@ def test_term_and_financing_stresses_are_incremental():
     draw = _leg(funding_draw=D(15000))["rows"]
     assert terms[1]["wc"] > base[1]["wc"]
     assert terms[0] == base[0]
-    assert terms[2:] == base[2:]
+    assert [r["other"] for r in terms] == [r["other"] for r in base]
+    lost = D(0)
+    for i, (normal, stress) in enumerate(zip(base, terms, strict=True)):
+        lost += stress["wc"] - normal["wc"]
+        if i >= 3:
+            sales = (sum(r["metrics"]["Direct sales $m"] for r in base[i-3:i+1])
+                     if i < 13 else normal["metrics"]["Direct sales $m"])
+            assert abs(lost - sales*10/365) < D(".000001")
+        if i == 12:
+            assert round(lost, 2) == D("10148.63")
+        assert stress["capex"] == normal["capex"]
     assert sum(r["other"] for r in draw) - sum(r["other"] for r in base) == 15000
     assert all(a["ebit"] == b["ebit"] for a, b in zip(draw, base, strict=True))
 
 
-@pytest.mark.parametrize("kw", [{"delay": -2}, {"use": D("1.01")}, {"deferred_credit": D("1.1")}])
+@pytest.mark.parametrize("kw", [{"delay": -2}, {"use": D("1.01")}, {"deferred_credit": D("1.1")},
+                                {"credit_days": D(-1)}, {"credit_days": D(73)}])
 def test_reject_unsupported_inputs(kw):
     with pytest.raises(ValueError):
         _leg(**kw)
+
+
+@pytest.mark.parametrize("change", [0, 365, -365])
+def test_supplier_credit_tracks_flat_growing_and_declining_sales(change, monkeypatch):
+    from app.valuation_model.pilot.issuers import amzn_independent as amzn
+
+    monkeypatch.setattr(amzn, "_HISTORY", [(3650,)]*4)
+    rows = [dict(metrics={"Direct sales $m": D(sales)}, wc=D(0))
+            for sales in (3650, 3650, 3650+change, 3650+change)]
+    balance = _shorter_terms(rows, D(10))
+    delta = D(change)*10/365
+    assert [r["wc"] for r in rows] == [0, 400, delta, delta]
+    assert balance == 400+2*delta
+
+
+def test_sustained_terms_fund_only_the_growth_in_mature_supplier_credit():
+    from app.valuation_model.pilot.portfolio_fundamental import operating
+
+    base = operating(_leg())
+    stress = operating(_leg(credit_days=D(10)))
+    sales = base["rows"][-1]["metrics"]["Direct sales $m"]
+    assert abs(base["next_fcff"]-stress["next_fcff"]-sales*10/365*D(".03")) < D(".000001")
 
 
 def test_annual_working_capital_change_charges_sales_growth_once():

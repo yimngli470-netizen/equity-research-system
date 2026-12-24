@@ -11,9 +11,11 @@ from app.models.assessment import AssessmentRun, AssessmentReport
 from app.models.financial import Financial
 from app.models.forecast import Forecast
 from app.models.price import DailyPrice
+from app.valuation_model.pilot import receipts, study
 from app.valuation_model.pilot.capture import TICKERS, capture_baseline
 from app.valuation_model.pilot.claims import flex_check, flex_terms
 from app.valuation_model.pilot.receipts import metadata, read, register, rules, seal
+from tests.test_valuation_pilot_now import DAY, forecast
 
 
 def test_atomic_seal_replay_revision_and_corrupt_receipt(tmp_path):
@@ -57,48 +59,88 @@ def test_flex_never_infers_completion_or_writes_a_price_drop():
         flex_check(record, expected, when_issued)
 
 
-def _packets(tmp_path, year):
-    ends = [f"{y}-{d}" for y in range(year, year + 3)
-            for d in ("03-31", "06-30", "09-30", "12-31")]
-    forecast = {"content_sha256": "a" * 64, "projections": {"base": {"quarters": [
-        dict(end_approx=end, revenue=101, operating_income=15) for end in ends]}}}
-    financials = [dict(period_end_date=f"{year - 1}-12-31", revenue=96,
-                       operating_income=14, free_cash_flow=8, stock_based_comp=2)]
-    baseline = dict(mode="reconstructed", rules=rules(), cutoff="2020-01-01T00:00:00+00:00",
-                    issuers={"NOW": dict(forecast=forecast, financials=financials)})
+@pytest.fixture
+def packets(tmp_path, monkeypatch):
+    class Clock(datetime):
+        instant = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant.astimezone(tz)
+
+    monkeypatch.setattr(receipts, "datetime", Clock)
+    issuer = dict(ticker="NOW", forecast=dict(forecast(), content_sha256="a" * 64),
+                  shares={"weighted_average": {"diluted": 1_043_011_000}},
+                  financials=[dict(period_end_date="2026-09-30", shares_outstanding=1_043_011_000,
+                                   revenue=4106000000, operating_income=420000000,
+                                   operating_cash_flow=839000000, stock_based_comp=630000000,
+                                   free_cash_flow=748000000)])
+    baseline = dict(mode="reconstructed", rules=rules(), cutoff=f"{DAY}T22:00:00+00:00",
+                    as_of=str(DAY), issuers={"NOW": issuer})
     baseline_id = seal(tmp_path, "baseline", baseline)
-    quarters = [dict(end=end, revenue="101", operating_income="15", owner_cash_proxy="6.40")
-                for end in ends]
-    calculation_id = seal(tmp_path, "calculation", dict(baseline_id=baseline_id,
-                                                       registration_quarters=quarters))
-    return dict(baseline_id=baseline_id, calculation_id=calculation_id), quarters
+    ids, _, _, _ = study.run(tmp_path, baseline_id)
+    return baseline_id, ids["calculation"], Clock
 
 
-def test_registration_is_for_future_operations_only_and_bound_to_saved_inputs(tmp_path):
-    identifiers, quarters = _packets(tmp_path, date.today().year + 1)
+def test_registration_is_for_future_operations_only_and_bound_to_saved_inputs(tmp_path, packets):
+    baseline_id, calculation_id, clock = packets
+    identifiers = dict(baseline_id=baseline_id, calculation_id=calculation_id)
+    quarters = read(tmp_path, calculation_id)["registration_quarters"]
     key = register(tmp_path, **identifiers)
+    first = metadata(tmp_path, key)
     assert key == register(tmp_path, **identifiers, quarters=quarters)
     record = read(tmp_path, key, kind="registration")
     assert [t["quarter"] for t in record["targets"]] == [1, 4, 8, 12]
     assert all(t["status"] == "pending" for t in record["targets"])
-    assert record["targets"][1]["prior_year"]["owner_cash_proxy"] == 6
-    assert record["targets"][0]["forecast"]["owner_cash_proxy"] == "6.40"
+    assert record["targets"][1]["prior_year"]["owner_cash_proxy"] == 118000000
+    assert record["targets"][0]["forecast"]["owner_cash_proxy"] == quarters[0]["owner_cash_proxy"]
     quarters[0]["owner_cash_proxy"] = 9
     with pytest.raises(ValueError, match="original"):
         register(tmp_path, **identifiers, quarters=quarters)
-    malformed = dict(baseline_id=identifiers["baseline_id"], registration_quarters=quarters)
-    mock = seal(tmp_path, "calculation", dict(malformed, mode="synthetic"))
-    with pytest.raises(ValueError, match="matching"):
-        register(tmp_path, baseline_id=identifiers["baseline_id"], calculation_id=mock)
-    quarters[0]["owner_cash_proxy"] = "NaN"
-    with pytest.raises(ValueError, match="finite"):
-        register(tmp_path, baseline_id=identifiers["baseline_id"],
-                 calculation_id=seal(tmp_path, "calculation", malformed))
-    late, _ = _packets(tmp_path, 2021)
+    clock.instant = datetime(2026, 12, 31, 5, tzinfo=timezone.utc)
+    assert register(tmp_path, **identifiers) == key
+    assert metadata(tmp_path, key) == first
+
+
+def test_registration_stops_at_fiscal_close(tmp_path, packets):
+    baseline_id, calculation_id, clock = packets
+    clock.instant = datetime(2026, 12, 31, 5, tzinfo=timezone.utc)  # Midnight in New York
     with pytest.raises(ValueError, match="fiscal close"):
-        register(tmp_path, **late)
-    with pytest.raises(ValueError, match="matching"):
-        register(tmp_path, baseline_id=late["baseline_id"], calculation_id=identifiers["calculation_id"])
+        register(tmp_path, baseline_id=baseline_id, calculation_id=calculation_id)
+
+
+def test_registration_rejects_newly_sealed_incomplete_or_mismatched_calculations(tmp_path, packets):
+    baseline_id, calculation_id, _ = packets
+
+    def reject(calculation, reason):
+        changed_id = seal(tmp_path, "calculation", calculation)
+        with pytest.raises(ValueError, match=reason):
+            register(tmp_path, baseline_id=baseline_id, calculation_id=changed_id)
+
+    original = read(tmp_path, calculation_id)
+    reject(dict(baseline_id=baseline_id, registration_quarters=original["registration_quarters"]), "matching")
+    for key in ("ticker", "mode", "status", "version", "as_of", "forecast_id", "packet", "cases"):
+        reject({k: v for k, v in original.items() if k != key}, "matching|forecast")
+    for key, replacement in (("mode", "synthetic"), ("version", "other"), ("status", "withheld"),
+                             ("baseline_id", "b" * 64), ("as_of", "2026-12-20")):
+        reject(dict(original, **{key: replacement}), "matching")
+    reject(dict(original, forecast_id=2), "forecast")
+    for key, replacement in (("id", 2), ("content_sha256", "b" * 64)):
+        reject(dict(original, packet=dict(original["packet"], **{key: replacement})), "forecast")
+    changed = read(tmp_path, calculation_id)
+    changed["packet"]["projections"]["base"]["quarters"][1]["revenue"] += 1
+    reject(changed, "forecast")
+    # Check every quarter, even those which do not become scored targets.
+    for key in ("end", "revenue", "operating_income", "owner_cash_proxy"):
+        changed = read(tmp_path, calculation_id)
+        changed["registration_quarters"][1][key] = "2027-02-28" if key == "end" else "9"
+        reject(changed, "original")
+    changed = read(tmp_path, calculation_id)
+    changed["cases"]["base"]["quarters"][0]["owner_cash_proxy"] = "NaN"
+    reject(changed, "original")
+    changed["registration_quarters"][0]["owner_cash_proxy"] = "NaN"
+    reject(changed, "finite")
+    assert not any(json.loads(p.read_text())["kind"] == "registration" for p in tmp_path.glob("*.json"))
 
 
 async def test_read_only_capture_obeys_vintages_and_preserves_sealed_house(db):
