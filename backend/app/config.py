@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     # SQL echo — logs EVERY statement with bound params (huge lines that flood docker logs). Off by
     # default; set DB_ECHO=true only when debugging SQL.
     db_echo: bool = False
+    # Optional, absolute path to the sealed December pilot baseline outside Git.
+    independent_valuation_baseline: Path | None = None
 
     # ── Environment & LLM backend ────────────────────────────────────────────────────────────────
     # app_env selects which config/<app_env>.yaml is layered in: "dev" (local docker, DEFAULT) or

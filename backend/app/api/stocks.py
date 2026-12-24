@@ -2,7 +2,7 @@ import asyncio
 import logging
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -254,6 +254,19 @@ async def get_financials(ticker: str, limit: int = 8, db: AsyncSession = Depends
         .limit(limit)
     )
     return result.scalars().all()
+
+
+@router.get("/{ticker}/independent-valuation")
+def independent_valuation(ticker: str, response: Response):
+    """Research snapshot only. User requests cannot choose an archive or start a run."""
+    from app.config import settings
+    from app.valuation_model.pilot.web import TICKERS, review
+
+    name = ticker.upper()
+    if name not in TICKERS:
+        raise HTTPException(status_code=404, detail="No independent valuation for this company")
+    response.headers["Cache-Control"] = "private, no-store"
+    return review(name, settings.independent_valuation_baseline)
 
 
 @router.get("/{ticker}/valuation", response_model=ValuationResponse | None)

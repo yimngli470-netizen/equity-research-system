@@ -1,3 +1,5 @@
+import type { PilotReview } from './independent';
+
 export type AssessmentAuthor = 'opus' | 'astra' | 'house' | 'opus_panel' | 'opus_12m';
 
 export interface AssessmentReportSummary {
@@ -299,6 +301,8 @@ export interface PriceTargetInfo {
   // Dual-basis price targets — GAAP vs operating cash-conversion sensitivity. Toggle in the UI.
   modes?: Record<string, { fair_value: number | null; price_target: number | null; upside: number | null }> | null;
   method: {
+    financial_end?: string | null;
+    scenario_packet?: { forecast_id?: number | null } | null;
     version?: string;
     status?: 'ready' | 'unavailable' | 'refresh_required' | 'review_required';
     issues?: string[];
@@ -628,6 +632,8 @@ export const api = {
         body: JSON.stringify(data),
       }),
     remove: (ticker: string) => request<void>(`/stocks/${ticker}`, { method: 'DELETE' }),
+    independent: (ticker: string, signal: AbortSignal) =>
+      request<PilotReview>(`/stocks/${encodeURIComponent(ticker)}/independent-valuation`, { signal, cache: 'no-store' }),
     valuation: (ticker: string) =>
       request<ValuationResponse | null>(`/stocks/${ticker}/valuation`),
   },

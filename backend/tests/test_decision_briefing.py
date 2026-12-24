@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from app.agents.base import BaseAgent
 from app.agents.judge_agent import JudgeAgent
 from app.assessments.briefing import (
-    change_in_inputs, compare_views, conversion, delta_summary, portfolio_weights, prioritize, signal_read,
+    change_in_inputs, compare_views, conversion, delta_summary, house_publication, portfolio_weights, prioritize, signal_read,
 )
 from app.assessments.entry_explanations import readiness
 from app.assessments.history import NY
@@ -60,6 +60,16 @@ def test_incompatible_prices_and_failed_assessments_are_not_targets():
                "astra":SimpleNamespace(status="failed")}
     rows = delta_summary(reports, True)
     assert len(rows) == 1 and rows[0]["blocked"] and rows[0]["price"] is rows[0]["near"] is None
+
+
+def test_house_publication_only_links_the_current_published_attempt():
+    assert house_publication(None)["status"] == "pending"
+    body = dict(valuation_day="2026-12-21", forecast_id=12,
+                reconciliation=dict(findings=[dict(level="block")]))
+    failed = house_publication(SimpleNamespace(status="failed", body=body))
+    assert failed["status"] == "failed" and failed["forecast_id"] is failed["valuation_day"] is None
+    assert house_publication(SimpleNamespace(status="published", body=body)) == dict(
+        status="published", valuation_day="2026-12-21", forecast_id=12, blocked=True)
 
 
 def account(points):

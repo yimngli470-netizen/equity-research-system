@@ -75,3 +75,21 @@ body {
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
+
+.stock-views {
+  display: flex;
+  gap: clamp(16px, 4vw, 32px);
+  border-bottom: 1px solid var(--color-rule);
+  margin: 0 0 20px;
+}
+.stock-views a {
+  padding: 12px 0;
+  color: var(--color-ink-2);
+  font-size: 14px;
+  font-weight: 550;
+  border-bottom: 2px solid transparent;
+}
+.stock-views a:is(:hover, [aria-current]) {
+  color: var(--color-ink);
+  border-bottom-color: currentColor;
+}

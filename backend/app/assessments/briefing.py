@@ -216,6 +216,14 @@ def compare_views(old, view):
     return " · ".join(edits) or None
 
 
+def house_publication(report):
+    """Give readers the latest run's linkage fields, including failed and pending runs."""
+    body = report.body if report and report.status == "published" else {}
+    findings = (body.get("reconciliation") or {}).get("findings") or []
+    return dict(status=report.status if report else "pending", valuation_day=body.get("valuation_day"),
+                forecast_id=body.get("forecast_id"), blocked=any(f.get("level") == "block" for f in findings))
+
+
 def delta_summary(reports, distribution):
     """Use only contemporaneous published reports. Keep each original investment horizon."""
     cards = []
@@ -231,6 +239,7 @@ def delta_summary(reports, distribution):
         reason = analyst_reason(author, dict(body=body, value=target.get("usd")), 36, distribution) if target.get("usd") and not blocked else None
         cards.append(dict(author=author, verdict=r.verdict, blocked=blocked, driver=concise(reason, 155),
                           due=target.get("date"), price=target.get("usd") if not blocked else None,
+                          near_due=outlook.get("date") if not blocked else None,
                           near=outlook.get("target_usd") if not blocked else None))
     return cards
 
@@ -412,7 +421,7 @@ async def briefing(db, ticker=None):
             changed=change, previous=previous.as_of if previous else None, metrics=metric_rows(periods[t]),
             period=dates[0] if dates else None, risks=signals, implied=implied, disputes=checks[:2],
             next_test=test or concise(checkpoint, 220), next_event=None if test else concise(due, 75),
-            independent=delta_summary(reports[key], distribution),
+            independent=delta_summary(reports[key], distribution), house_publication=house_publication(h),
             target=target.get("usd") if body.get("status") == "ready" else None,
             target_day=target.get("date"), reference_only=bool(pending or issue), conditional=conditional,
             driver=concise((body.get("assignment") or {}).get("driver"), 180)))

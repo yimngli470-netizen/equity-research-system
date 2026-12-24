@@ -38,3 +38,5 @@ jobs:
       - run: npm ci
       - name: Type-check
         run: npx tsc --noEmit
+      - name: Test House publication linkage
+        run: node --test tests/latest-valuations.test.mjs

@@ -1,6 +1,7 @@
 import { CompanyBrief } from './Reading';
-import { useEffect, useRef, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { pilotTickers } from '../api/independent';
 import { api } from '../api/client';
 import type {
   AnalysisReport,
@@ -30,6 +31,7 @@ import SectionHeader from '../components/primitives/SectionHeader';
 import { normalizeAgent } from '../components/detail/agentView';
 import { runPipeline, usePipelineState } from '../state/pipelineTracker';
 
+const IndependentValuation = lazy(() => import('../components/detail/IndependentValuation'));
 const AGENT_LAYOUT_KEY = 'agent-layout';
 const AGENT_ORDER = ['earnings', 'industry', 'valuation', 'bull', 'bear', 'judge', 'validation'];
 
@@ -43,6 +45,13 @@ export default function StockDetail() {
   const { ticker: rawTicker } = useParams<{ ticker: string }>();
   const ticker = rawTicker?.toUpperCase() || '';
   const navigate = useNavigate();
+  const [search] = useSearchParams();
+  const pilot = pilotTickers.includes(ticker);
+  const independent = pilot && search.get('tab') === 'independent';
+  const researchParams = new URLSearchParams(search);
+  researchParams.delete('tab');
+  const pilotParams = new URLSearchParams(researchParams);
+  pilotParams.set('tab', 'independent');
 
   const [stock, setStock] = useState<Stock | null>(null);
   const [score, setScore] = useState<StockScore | null>(null);
@@ -165,6 +174,7 @@ export default function StockDetail() {
         onRunPipeline={handleRunPipeline}
         onRemove={handleRemove}
         running={running}
+        readOnly={independent}
       />
 
       {pipelineMsg && (
@@ -204,6 +214,19 @@ export default function StockDetail() {
         </div>
       )}
 
+      {pilot && <nav className="stock-views" aria-label="Company research">
+        <Link to={{ search: researchParams.toString() }} aria-current={!independent ? 'page' : undefined}>Research</Link>
+        <Link to={{ search: pilotParams.toString() }} aria-current={independent ? 'page' : undefined}>
+          Independent Valuation
+        </Link>
+      </nav>}
+      {independent ? (
+        <ErrorBoundary key={ticker} label="Independent valuation">
+          <Suspense fallback={<p role="status">Loading valuation…</p>}>
+            <IndependentValuation ticker={ticker} decision={decision} />
+          </Suspense>
+        </ErrorBoundary>
+      ) : <>
       <ErrorBoundary label="Current research snapshot">
         <CompanyBrief key={ticker+':'+dataRefreshKey} ticker={ticker} decision={decision}/>
         <details className="research-fold">
@@ -303,6 +326,7 @@ export default function StockDetail() {
           </div>
         </div>
       </details>
+      </>}
     </div>
   );
 }

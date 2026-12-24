@@ -1,0 +1,65 @@
+.latest-valuations {
+  color: var(--color-ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+.latest-valuations .lv-scroll { overflow-x: auto; }
+.latest-valuations table { border-collapse: collapse; width: 100%; }
+.latest-valuations :is(th, td) {
+  border-bottom: 1px solid var(--color-rule-soft);
+  padding: 9px 12px;
+  text-align: right;
+  vertical-align: top;
+  white-space: nowrap;
+}
+.latest-valuations th:first-child { text-align: left; }
+.latest-valuations th { font-weight: 620; }
+.latest-valuations td:nth-child(2), .latest-valuations thead {
+  color: var(--color-ink-2);
+  font-size: 12px;
+}
+.latest-valuations tbody tr:first-child {
+  background: color-mix(in srgb, var(--color-pos-fg) 7%, var(--color-surface));
+  font-weight: 650;
+}
+.latest-valuations small, .latest-valuations p {
+  color: var(--color-ink-2);
+  display: block;
+  font-size: 12px;
+  font-weight: 430;
+}
+.latest-valuations small { margin-top: 2px; }
+.latest-valuations p { margin: 9px 0 0; }
+.latest-valuations button { text-decoration: underline; cursor: pointer; }
+
+@media (max-width: 620px) {
+  .latest-valuations table, .latest-valuations tbody { display: block; }
+  .latest-valuations thead {
+    position: absolute;
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .latest-valuations tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 9px;
+    padding: 11px 7px;
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .latest-valuations :is(th, td) { text-align: left; padding: 0; border: 0; }
+  .latest-valuations th:first-child { grid-column: span 2; white-space: normal; }
+  .latest-valuations td:nth-child(2) { text-align: right; }
+  .latest-valuations td:nth-child(n+3)::before {
+    display: block;
+    color: var(--color-ink-2);
+    font-size: 11px;
+    font-weight: 450;
+  }
+  .latest-valuations td:nth-child(3)::before { content: 'Present'; }
+  .latest-valuations td:nth-child(4)::before { content: '12 months'; }
+  .latest-valuations td:nth-child(5)::before { content: '36 months'; }
+  .latest-valuations td:nth-child(n+3) small { font-size: 11px; }
+}

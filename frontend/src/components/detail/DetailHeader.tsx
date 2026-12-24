@@ -10,6 +10,7 @@ interface Props {
   onRunPipeline: () => void;
   onRemove: () => void;
   running: boolean;
+  readOnly?: boolean;
 }
 
 function archetypeLabel(a: string): string {
@@ -17,7 +18,7 @@ function archetypeLabel(a: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-export default function DetailHeader({ stock, valuation, onRunPipeline, onRemove, running }: Props) {
+export default function DetailHeader({ stock, valuation, onRunPipeline, onRemove, running, readOnly }: Props) {
   const meta: string[] = [];
   if (stock.sector) meta.push(stock.sector);
   if (stock.industry) meta.push(stock.industry);
@@ -94,14 +95,14 @@ export default function DetailHeader({ stock, valuation, onRunPipeline, onRemove
             <ChangePct pct={stock.price_change_pct} />
             <span style={{ color: 'var(--color-ink-3)', marginLeft: 6 }}>{stock.price_date ? 'as of '+stock.price_date : 'Date unavailable'}</span>
           </div>
-          <div className="detail-actions" style={{ display: 'flex', gap: 8 }}>
+          {!readOnly && <div className="detail-actions" style={{ display: 'flex', gap: 8 }}>
             <Btn variant="danger" size="md" onClick={onRemove}>
               Remove
             </Btn>
             <Btn onClick={onRunPipeline} disabled={running} variant="primary" size="md">
               {running ? 'Running pipeline…' : 'Run full pipeline'}
             </Btn>
-          </div>
+          </div>}
         </div>
       </div>
     </div>
