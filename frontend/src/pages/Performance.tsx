@@ -36,7 +36,7 @@ type ForwardResults = {
   author:Record<Desk,ForwardScore>;
   policy:{version:string; one_way_cost:number};
   components?:{n:number; graded:number; pending:number; metrics:Record<string,{n:number; mae?:number}>};
-  monitoring:{checked:number; on_time:number; failed:number; median_days_to_warning?:number;
+  monitoring:{expected:number; missing:number; checked:number; on_time:number; failed:number; median_days_to_warning?:number;
     confirmed?:number; false_alarms?:number; missed?:number; unresolved:number; quiet_sample:string[]};
 };
 type Call = {
@@ -189,7 +189,7 @@ function ForwardResultsPanel({results,months,ticker}:{results:ForwardResults;mon
     </details>}
     {components && <details className="perf-guide">
       <summary>House operating forecasts · {components.graded} of {components.n} quarters comparable</summary>
-      <p>{components.pending} awaiting a filing · {components.n-components.graded-components.pending} unresolved. The first base forecast for each quarter is compared with its original US GAAP periodic filing. Mean absolute error uses reported amounts and percentage points for margin. Missing items remain ungraded.</p>
+      <p>{components.pending} awaiting a filing · {components.n-components.graded-components.pending} unresolved. The first base forecast for each quarter is compared with its original US GAAP periodic filing. Errors are absolute percentages of reported amounts, or percentage points for margin. Missing items remain ungraded.</p>
       <div className="perf-table"><table><thead><tr><th>Measure</th><th>Comparable</th><th>Mean error</th></tr></thead>
         <tbody>{Object.entries(components.metrics).map(([key,v])=>
           <tr key={key}><td>{metricName(key)}</td><td>{v.n}</td><td>{key==='operating_margin'?pp(v.mae):pct(v.mae)}</td></tr>)}</tbody>
@@ -197,7 +197,7 @@ function ForwardResultsPanel({results,months,ticker}:{results:ForwardResults;mon
     </details>}
     <details className="perf-guide">
       <summary>Monitoring quality · {ticker || 'all tracked names'}</summary>
-      {m.checked ? <p>{m.on_time} of {m.checked} recorded scheduled checks on time · {m.failed} blocked.
+      {m.expected ? <p>{m.on_time} of {m.expected} scheduled checks on time across started runs · {m.failed} blocked · {m.missing} without a result.
         {' '}Median delay from filing to observation {m.median_days_to_warning==null?'unavailable':m.median_days_to_warning+' days'}.</p>
         : <p>No scheduled checks recorded in this selection yet.</p>}
       <p>Compared with the next comparable reported quarter under the same condition. Confirmed warnings {m.confirmed??'—'} · false alarms {m.false_alarms??'—'} · missed breaches {m.missed??'—'} · unresolved {m.unresolved}.</p>

@@ -156,6 +156,29 @@ async def test_interrupted_sweep_is_not_a_success(db):
     assert (await last_refresh(db, NOW + timedelta(hours=2)))["status"] == "overdue"
 
 
+async def test_interrupted_run_counts_unchecked_holdings_including_inactive_and_unlinked(db):
+    from app.models.portfolio import PortfolioPosition
+    from app.monitoring import monitoring_names
+
+    await seed(db)
+    db.add_all([Stock(ticker="XYZ", name="Held", active=False),
+                Stock(ticker="OFF", name="Inactive", active=False),
+                PortfolioPosition(ticker="ABC", shares=1),
+                PortfolioPosition(ticker="XYZ", shares=1),
+                PortfolioPosition(ticker="UNLINKED", shares=1)])
+    await db.flush()
+    names = await monitoring_names(db)
+    assert names == ["ABC", "UNLINKED", "XYZ"]
+    start = await save_evidence(db, dict(kind=SWEEP, status="running", scheduled=True,
+                                         started_at=NOW.isoformat(), symbols=names))
+    await record_check(db, start.id, "ABC", loaded(), checked=NOW, scheduled=True)
+    stats = await monitoring_metrics(db)
+    assert (stats["expected"], stats["checked"], stats["missing"]) == (3, 1, 2)
+    held = await monitoring_metrics(db, ["XYZ"])
+    assert (held["expected"], held["checked"], held["missing"]) == (1, 0, 1)
+    assert await db.get(Stock, "UNLINKED") is None
+
+
 async def test_guidance_cannot_trip_reported_threshold_and_original_is_replayable(db, monkeypatch):
     await seed(db)
     sig = Signal(ticker="ABC", signal="Reported margins below 20%", status="active", source="judge",

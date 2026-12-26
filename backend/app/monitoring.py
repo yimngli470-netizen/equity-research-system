@@ -304,10 +304,16 @@ async def last_refresh(db, now=None):
     return row
 
 
+async def monitoring_names(db):
+    """Keep checking holdings even if a watchlist flag changes. Never enroll a symbol."""
+    active = select(Stock.ticker).where(Stock.active.is_(True))
+    return sorted(await db.scalars(active.union(select(PortfolioPosition.ticker))))
+
+
 async def monitoring_summary(db, tickers=None, *, now=None):
     """Batch, read-only health for the briefing. No bootstrapping or implicit checks."""
     now = now or utcnow()
-    names = list(await db.scalars(select(Stock.ticker).where(Stock.active.is_(True)))) if tickers is None else tickers
+    names = await monitoring_names(db) if tickers is None else tickers
     names = sorted({t.upper() for t in names})
     due, next_due = schedule(now)
     last = await last_refresh(db, now)

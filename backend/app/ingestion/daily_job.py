@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select, text
 
 from app.accountability.store import save_evidence
-from app.monitoring import SWEEP, record_check
+from app.monitoring import SWEEP, monitoring_names, record_check
 
 from app.config import settings
 from app.database import async_session
@@ -58,8 +58,8 @@ async def _refresh(scheduled):
     global _last_run
     started = datetime.now(timezone.utc)
     async with async_session.begin() as db:
-        tickers = list(await db.scalars(
-            select(Stock.ticker).where(Stock.active.is_(True)).order_by(Stock.ticker)))
+        tickers = await monitoring_names(db)
+        known = set(await db.scalars(select(Stock.ticker).where(Stock.ticker.in_(tickers))))
         start = dict(kind=SWEEP, status="running", scheduled=scheduled, started_at=started.isoformat(),
                      tickers=len(tickers), symbols=tickers)
         run_id = (await save_evidence(db, start)).id
@@ -72,7 +72,9 @@ async def _refresh(scheduled):
     for ticker in tickers:
         result = None
         try:
-            result = await ingest_ticker(ticker, data_only=True)
+            # Leave an unlinked position in the denominator without enrolling it.
+            if ticker in known:
+                result = await ingest_ticker(ticker, data_only=True)
         except Exception:
             logger.exception("[daily] refresh failed for %s", ticker)
         try:
@@ -99,7 +101,7 @@ async def _refresh(scheduled):
     try:
         from app.earnings_watch import earnings_alerts
         async with async_session() as db:
-            alerts = [a for a in await earnings_alerts(db) if a["stale"]]
+            alerts = [a for a in await earnings_alerts(db, tickers) if a["stale"]]
         if alerts:
             logger.info(
                 "[daily] %d name(s) now need an earnings refresh: %s",
