@@ -45,6 +45,21 @@ def positive(v):
     return type(v) in (float, int) and isfinite(v) and v > 0
 
 
+def issued_forecast(report):
+    """Only the original House publication may supply this unscored display field."""
+    if not report or report.author != "house" or report.status != "published":
+        return None
+    forecast = report.body.get("conditional_forecast")
+    if not isinstance(forecast, dict) or forecast.get("source") != "issued":
+        return None
+    if (forecast.get("confidence") in ("low", "moderate") and forecast.get("kind") in ("market", "valuation")
+            and all(positive(forecast.get(k)) for k in ("low", "usd", "high"))
+            and forecast["low"] <= forecast["usd"] <= forecast["high"]
+            and forecast.get("date") and forecast["date"] == report.body.get("target_date")):
+        return forecast
+    return None
+
+
 def distribution_review(reports):
     """A package including a planned distribution cannot be scored as one ticker."""
     for report in reports.values():
@@ -299,6 +314,8 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all", *, an
             row["differences"] = [d for d in notices if not annual or not d.startswith("36-month")]
             if needs_review:
                 row["distribution_review"] = True
+            elif author == "house" and (forecast := issued_forecast(p)):
+                row["conditional_forecast"] = forecast
             rows.append(row)
     await _show_eps_rechecks(db, rows, groups, now)
     if vintage == "all" and not annual and scope == "all":

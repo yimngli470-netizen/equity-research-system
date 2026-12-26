@@ -38,6 +38,40 @@ The comparison requires complete positive earnings windows, three DCF cases,
 matching dates and a reproducible weighted value. It never substitutes current
 data into the dated analyst packet or changes a score.
 
+## Conditional 12-month forecasts
+
+The stock brief and portfolio separate the 1–3 year ownership opinion, the
+entry decision, the conditional price and the approved weighted target. Open
+**Base case assumptions** for the bear and bull cases, the key condition and
+the next evidence to check. A conditional price answers what one operating
+path and pricing method imply. It carries no scenario probabilities. A range
+shows two other cases and has no statistical coverage guarantee.
+
+The same rule runs for every company after the decision and reconciliation.
+Use the reviewed market multiple for each of the three cases. If the primary
+model is DCF, a separately reviewed, complete and ordered P/E or P/S check
+can supply the market sensitivity. Never average the methods. When only an
+intrinsic or specialist model qualifies, display **conditional valuation**.
+Missing cases, failed financial checks, unresolved funding calculations and
+unmatched documents or share bases leave the field blank. Explicitly modeled
+external financing can qualify as a condition. It remains hypothetical.
+
+* **Low** applies when the judge declines to weight complete cases, a
+  comparison is unavailable or materially conflicts, or evidence needs a
+  separate check. The existing materiality test flags a 35% difference
+  relative to the lower estimate or prices at least 10% on opposite sides
+  of the report close.
+* **Moderate** requires accepted cases with a supporting comparison and no
+  such warning. These labels reflect assumption support. There is no
+  calibrated success probability or high-confidence category.
+
+A fresh publication records the conditional estimate in its own House
+receipt. The forecast cannot create an approved target, an entry, a paper
+order or a target grade. An older current report may show a **reconstructed**
+estimate when the saved evidence still matches exactly. History and Track
+Record show only forecasts recorded at publication. The separate DCF preview
+below still uses weighted cash-flow paths.
+
 ### Conditional prices at 12 and 36 months
 
 The **Preview** on a current stock page is a sensitivity test on the dated

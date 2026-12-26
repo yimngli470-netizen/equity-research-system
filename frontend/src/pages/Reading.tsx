@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { Decision } from '../api/client';
+import type { ConditionalForecast, Decision } from '../api/client';
 import FundamentalDetails from '../components/detail/FundamentalDetails';
 import { epsNotice } from '../components/detail/epsNotice';
 import './reading.css';
@@ -16,6 +16,7 @@ type Risk = {kind: string; day?: string; text: string; note?: string};
 type Publication = {day:string; verdict?:string; target:number|null; run:string; issued:string};
 type Current = {
   pricing?:'rated_only'|'priced'|'withheld'; rating_basis?:string; target_reason?:string;
+  conditional_forecast?:ConditionalForecast|null;
   recheck?:string; resolution?:string; eps_diagnostic?:string;
   label:string|null; ownership:string|null; entry:string; reason?:string; blocked:string[]; guard?:string;
   target:number|null; target_day?:string; quote:number|null; quote_day?:string; original_quote:number|null; original_day?:string;
@@ -47,6 +48,23 @@ const price = (x?:number|null) => x == null ? '—' : fmt.format(x);
 const pct = (x:number|null) => x == null ? '—' : (100*x).toFixed(1)+'%';
 const day = (v?:string) => v ? new Date(v+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}) : '—';
 const link = (t:string) => '/stock/'+encodeURIComponent(t);
+const confidence = (f:ConditionalForecast) => f.confidence==='moderate'?'Moderate confidence':'Low confidence';
+const estimateName = (f:ConditionalForecast) => f.kind==='market'?'Conditional price':'Conditional valuation';
+
+function ForecastDetails({forecast:f}:{forecast:ConditionalForecast}) {
+  return <details className="rb-forecast">
+    <summary><strong>Base case assumptions</strong>
+      <span>Bear {price(f.low)} · Bull {price(f.high)}</span>
+      <span>{f.source==='reconstructed'?'Reconstructed · ':''}For {f.date}</span>
+    </summary>
+    <p><b>{f.method}</b> · {f.condition}</p>
+    {f.check && <p>{f.check}</p>}
+    {f.reason && <p><b>{confidence(f)}</b> · {f.reason}</p>}
+    <p>The base case uses no scenario weights. Confidence describes support for the assumptions.
+      The bear and bull cases show possible outcomes without assigning probabilities.
+      {f.source==='reconstructed' && ' This estimate was rebuilt from saved inputs after the report was issued.'}</p>
+  </details>;
+}
 
 function useBriefs(ticker?:string, membership?:string) {
   const [data, setData] = useState<{name?:string; value:Queue|null}>();
@@ -106,7 +124,7 @@ export function ReadingList({holdings}:{holdings?:string[]}) {
           {active.length===0 && <p className="rd-empty">{filter==='priority'?'No new investment flags. Check data issues separately.':'No holdings in this group.'}</p>}
           {active.map(r=><Link key={r.ticker} className={'rd-row rd-'+r.level} to={link(r.ticker)}>
             <div><b>{r.ticker}</b><small>{pct(r.weight)}{r.weight!=null && ' est.'}</small></div>
-            <div><strong><i/>{r.title}</strong><p>{r.reason}</p></div>
+            <div><strong><i/>{briefTitle(r)}</strong><p>{r.reason}</p><ForecastLine current={r.current}/></div>
             <div className="rd-date">{day(r.day)} <span aria-hidden>›</span></div>
           </Link>)}
           <div className="rd-foot">Ordered by evidence, urgency and estimated weight. System issues carry no investment signal.</div>
@@ -144,6 +162,7 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
   const r = data?.rows.find(x=>x.ticker===ticker);
   if (!r) return <p className="rd-empty" role="status">{data===undefined?'Loading the decision brief…':'Summary unavailable. Open the dated reports below.'}</p>;
   const c = r.current;
+  const forecast = c.conditional_forecast;
   const checkup = r.investigation;
   const outside = checkup?.checks.find(x=>x.label==='Model limitation');
   const band = r.conditional;
@@ -177,10 +196,15 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
   return <section className={'reading rd-company rd-'+r.level} aria-label="Decision brief">
     <div className="rd-context"><strong><i/>{levels[r.level]}</strong><span>Research request · {r.day||'none'}</span>
       <Link to="/portfolio">{r.held ? (r.weight==null?'In portfolio':pct(r.weight)+(c.position==='estimated'?' estimated':' weight')):'Portfolio'} ↗</Link></div>
-    <div className={fundamental ? 'rd-verdict rd-paired' : 'rd-verdict'}>
+    <div className={fundamental || forecast ? 'rd-verdict rd-paired' : 'rd-verdict'}>
       <div><span>Ownership · 1–3 years</span><b>{blocked ? 'Under review' : c.ownership||'Unrated'}</b><small>{c.label?'House · '+c.label:'No current rating'}</small></div>
       <div><span>New entry</span><b>{c.entry}</b><small>Close {price(c.quote)} · {day(c.quote_day)}</small></div>
-      {fundamental ? <>
+      {forecast ? <>
+        <div><span>12m {estimateName(forecast).toLowerCase()}</span><b>{price(forecast.usd)}</b>
+          <small>{confidence(forecast)}</small></div>
+        <div><span>12m approved target</span><b>{price(c.target)}</b>
+          <small>{c.target!=null?'Weighted · due '+c.target_day:'Withheld'}</small></div>
+      </> : fundamental ? <>
         <div><span>12m fundamental value</span><b>{price(fundamental.value)}</b>
           <small>Cash model · base case</small></div>
         <div><span>12m market target</span><b>{price(r.target)}</b>
@@ -191,13 +215,14 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
       <div><span>Next check</span><b>{r.next_event?.match(/\d{4}-\d\d-\d\d/)?.[0]|| (r.issue?'Data review':'Next filing')}</b><small>{r.period?'Financials to '+r.period:'Check source dates'}</small></div>
     </div>
 
+    {forecast && <ForecastDetails forecast={forecast}/>}
     {check?.status === 'unavailable' && <p className="rd-notice"><b>Fundamental value unavailable</b> {check.reason}</p>}
     {issue && <div className="rd-notice"><b>Review</b> {issue}</div>}
     {c.rating_basis && <div className="rb-explain">
       {funding ? <><b>Target withheld</b> The base case spends ${funding.shortfall.toFixed(1)}B more than operations generate in the target year. Both market estimates use figures before capital spending.</>
         : eaton && c.target_reason === 'The judge challenged the modeled scenario range.'
         ? <><b>Target withheld</b> The base case depends on a higher valuation multiple. The downside case includes years when Eaton owned different businesses.</>
-        : <><b>Rating only</b> {c.rating_basis} {c.target_reason}</>}
+        : <><b>{forecast?'Target withheld':'Rating only'}</b> {c.rating_basis} {c.target_reason}</>}
     </div>}
     {c.eps_diagnostic && issue!==c.eps_diagnostic && <div className="rb-explain">
       <b>EPS evidence</b> {c.eps_diagnostic}
@@ -209,6 +234,7 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
     </div>}
     {(c.original_day || outside) && <div className="rb-basis">
       {c.original_day && <>House analysis used <b>{price(c.original_quote)}</b> on {c.original_day}. </>}
+      {fundamental && forecast && <>12m fundamental value <b>{price(fundamental.value)}</b> · </>}
       {fundamental && 'The cash estimate tests assumptions. It does not forecast a price decline. '}
       {outside && <b>The model range excludes a same-date alternative.</b>}
     </div>}
@@ -306,13 +332,15 @@ function Comparison({rows}:{rows:Brief[]}) {
       <button aria-pressed={years} onClick={()=>setYears(true)}>3 years</button>
       <label><input type="checkbox" checked={held} onChange={e=>setHeld(e.target.checked)}/> Holdings only</label>
     </div>
-    <p>Each row uses one request. {years?'Only the independent analysts issue comparable 3-year forecasts.':'House ratings cover 1–3 years. Street is the consensus stored with the valuation.'} Missing or incomparable prices stay blank.</p>
+    <p>Each row uses one request. {years?'Only the independent analysts issue comparable 3-year forecasts.':
+      'House ratings cover 1–3 years. Conditional estimates show the unweighted base case. Only approved targets count toward target accuracy. Entry is assessed separately.'}</p>
     <div className="rb-scroll" tabIndex={0} role="region" aria-label="Dated forecasts">
-      <table><thead><tr><th>Company</th><th>Requested</th>{!years && <><th>House</th><th>Entry</th><th>Street</th></>}
+      <table><thead><tr><th>Company</th><th>Requested</th>{!years && <><th>House target</th><th>Conditional base</th><th>Entry</th><th>Street</th></>}
         <th>Opus</th><th>Astra</th></tr></thead>
         <tbody>{sorted.map(r=> <tr key={r.ticker}>
           <th><Link to={link(r.ticker)}>{r.ticker}</Link><small>{r.held?'Holding':'Watchlist'}</small></th><td>{r.day||'—'}</td>
           {!years && <><td>{price(r.current.target)}<small>{houseLabel(r.current)}</small></td>
+            <td><ForecastCell forecast={r.current.conditional_forecast}/></td>
             <td>{r.current.entry}</td><td>{price(r.current.street)}</td></>}
           {['opus','astra'].map(a=>{
             const item = r.independent.find(x=>x.author===a);
@@ -323,6 +351,25 @@ function Comparison({rows}:{rows:Brief[]}) {
       </table>
     </div>
   </details>;
+}
+
+function ForecastCell({forecast:f}:{forecast?:ConditionalForecast|null}) {
+  return f ? <>{price(f.usd)}
+    <small>{f.kind==='market'?'Price':'Valuation'} · {f.confidence} confidence</small>
+    {f.source==='reconstructed' && <small>Reconstructed</small>}
+  </> : <>—</>;
+}
+
+function ForecastLine({current:c}:{current:Current}) {
+  const f = c.conditional_forecast;
+  return f ? <small className="rb-forecast-line">
+    12m {estimateName(f).toLowerCase()} <strong>{price(f.usd)}</strong> · {f.confidence} confidence
+    {f.source==='reconstructed' && ' · reconstructed'} · Entry {c.entry}
+  </small> : null;
+}
+
+function briefTitle(r:Brief) {
+  return r.current.conditional_forecast && r.title==='House rating only' ? 'Conditional estimate' : r.title;
 }
 
 type Selection = {ticker:string; reason:string; held:boolean; eligible:boolean; entry:string; house?:string};
@@ -383,21 +430,23 @@ function Opportunities() {
 
 function houseLabel(c:Current) {
   if (!c.label) return 'Withheld';
-  if (c.pricing==='rated_only') return c.label+' · rating only';
+  if (c.pricing==='rated_only' && !c.conditional_forecast) return c.label+' · rating only';
   return c.label+(c.recheck?' · EPS rechecked':'');
 }
 
 function CoverageStatus({rows}:{rows:Brief[]}) {
   const heldBack = rows.filter(r=>!r.current.label);
-  const opinions = rows.filter(r=>r.current.label && r.current.target==null);
+  const conditional = rows.filter(r=>r.current.label && r.current.target==null && r.current.conditional_forecast);
+  const opinions = rows.filter(r=>r.current.label && r.current.target==null && !r.current.conditional_forecast);
   const targets = rows.filter(r=>r.current.label && r.current.target!=null);
   return <div className="rb-status">
-    <p><strong>{targets.length + opinions.length} House ratings</strong> · {targets.length} with targets · {rows.filter(r=>r.current.entry==='Eligible').length} eligible entries</p>
-    {([['Ratings withheld',heldBack],['Ratings without targets',opinions]] as const).map(([title,items])=>
+    <p><strong>{rows.length-heldBack.length} House ratings</strong> · {targets.length} approved targets · {rows.filter(r=>r.current.entry==='Eligible').length} eligible entries</p>
+    {([['Ratings withheld',heldBack],['Conditional estimates only',conditional],['Ratings without prices',opinions]] as const).map(([title,items])=>
       items.length>0 && <details key={title}>
         <summary>{title} <b>{items.length}</b></summary>
         {items.map(r=><Link key={r.ticker} to={link(r.ticker)}>
           <strong>{r.ticker}{r.current.label && ' · '+r.current.label} ↗</strong>
+          <ForecastLine current={r.current}/>
           <span>{r.current.label ? r.current.target_reason : r.current.reason}</span>
         </Link>)}
       </details>)}
@@ -410,8 +459,8 @@ function PriorityRow({r}:{r:Brief}) {
   const why = r.monitoring.changes[0]?.message || (warning?r.reason:r.current.reason||r.current.target_reason||r.changed||r.reason);
   return <Link className={'rd-row rd-'+r.level} to={link(r.ticker)}>
     <div><b>{r.ticker}</b><small>{r.held?(r.weight==null?'Held':pct(r.weight)+(r.current.position==='estimated'?' est.':'')):'Watchlist'}</small></div>
-    <div><strong><i/>{!warning && !r.changed && !r.monitoring.changes.length && question && r.current.issued ? question : r.title}</strong>
-      <p>{why}</p><small className="rb-inline-label">{houseLabel(r.current)} · {day(r.day)}</small></div>
+    <div><strong><i/>{!warning && !r.changed && !r.monitoring.changes.length && question && r.current.issued ? question : briefTitle(r)}</strong>
+      <p>{why}</p><ForecastLine current={r.current}/><small className="rb-inline-label">{houseLabel(r.current)} · {day(r.day)}</small></div>
     <div className="rd-date">{houseLabel(r.current)}<small>{day(r.day)} →</small></div>
   </Link>;
 }

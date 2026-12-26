@@ -8,7 +8,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import defer
 
 from app.accountability.store import lock, save_evidence, utcnow
-from app.assessments.decision_history import register_publication, register_request
+from app.assessments.decision_history import for_row, receipts, register_publication, register_request
 from app.backtest.panel import REPORTING_LAG_DAYS
 from app.decision.presentation import house_view
 from app.models.accountability import ResearchEvidence
@@ -170,8 +170,8 @@ async def read_run(db, ticker, key):
     run = await db.get(AssessmentRun, key)
     if not run or run.ticker != ticker:
         return None
-    rows = await db.scalars(select(AssessmentReport).where(AssessmentReport.run_id == key)
-                            .order_by(AssessmentReport.event_at, AssessmentReport.id))
+    rows = (await db.scalars(select(AssessmentReport).where(AssessmentReport.run_id == key)
+                             .order_by(AssessmentReport.event_at, AssessmentReport.id))).all()
     from app.assessments.differences import differences
     result = {**run_info(run), "evidence": (await db.get(ResearchEvidence, run.evidence_id)).payload,
             "reports": [{**report_info(r), "body": r.body,
@@ -180,6 +180,19 @@ async def read_run(db, ticker, key):
                          if r.author == "house" and r.status == "published" else None}
                         for r in rows]}
     result["house_only"] = result["evidence"].get("coverage_mode") in HOUSE_SCOPES
+    # Read the issued entry decision rather than inferring permission from the
+    # rating or a price. The archived report body is returned verbatim.
+    published = {r.author: r for r in rows if r.status == "published"}
+    if "house" in published and run.origin != "archived_vintage":
+        from app.assessments.performance import distribution_review, issued_forecast
+        house = published["house"]
+        detail = next(r for r in result["reports"] if r["id"] == house.id)
+        _, publications = await receipts(db, [key])
+        decision = for_row(publications.get(house.id))
+        if decision and detail["house_view"]:
+            detail["house_view"]["entry"] = decision["entry"]
+        if (forecast := issued_forecast(house)) and not distribution_review(published):
+            detail["conditional_forecast"] = forecast
     from app.valuation_model.notice import valuation_notice
     for report in result["reports"]:
         if report["author"] == "house" and report["status"] == "published" and not report["body"].get("targets"):

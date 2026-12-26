@@ -53,6 +53,7 @@ function Rating({ value }: { value?: string | null }) {
 function Summary({ report, expanded, onToggle }: { report: Report; expanded: boolean; onToggle: () => void }) {
   const body = report.body;
   const target = body.targets?.at(-1);
+  const forecast = report.conditional_forecast;
   const near = body.outlook_12m;
   const annual = report.author === 'opus_12m' || (report.author === 'house' && (body.targets?.length ?? 0) < 2);
   const rating = report.house_view?.label ?? report.verdict;
@@ -60,14 +61,18 @@ function Summary({ report, expanded, onToggle }: { report: Report; expanded: boo
     aria-controls={expanded ? 'assessment-reader' : undefined} onClick={onToggle}>
     <span className="assessment-author"><Mark author={report.author}/><strong>{nameOf(report)}</strong></span>
     <span className="assessment-call">
-      <span className="assessment-horizon">{report.author === 'house' && report.house_view?.review ? 'As issued' : annual ? '12-month valuation' : '3-year outlook'}</span>
+      <span className="assessment-horizon">{forecast ? '1–3 year rating' : report.author === 'house' && report.house_view?.review ? 'As issued' : annual ? '12-month valuation' : '3-year outlook'}</span>
       <Rating value={rating}/>
     </span>
     <span className="assessment-value">
       {target ? <><strong>{usd.format(target.usd)}</strong>
         <span>by <time dateTime={target.date}>{calendarDay(target.date)}</time></span></>
-        : <span className="assessment-unpriced">{report.valuation_notice?.title ?? 'No published target'}</span>}
+        : <span className="assessment-unpriced">{forecast ? 'Target withheld' : report.valuation_notice?.title ?? 'No published target'}</span>}
     </span>
+    {forecast && <span className="assessment-near">
+      <span>12m conditional {forecast.kind === 'market' ? 'price' : 'valuation'} · {forecast.confidence} confidence</span>
+      <strong>{usd.format(forecast.usd)}</strong>
+    </span>}
     {near && <span className="assessment-near"><span>12 months</span><Rating value={near.stance}/>
       <strong>{near.target_usd == null ? 'Unpriced' : usd.format(near.target_usd)}</strong></span>}
     <span className="assessment-read">{expanded ? 'Close report' : 'Read report'} <Chevron/></span>
@@ -80,6 +85,7 @@ function Reader({ report, onClose }: { report: Report; onClose: () => void }) {
   const opinion = b.original_verdict;
   const math = b.scenario_calculation;
   const view = report.house_view;
+  const forecast = report.conditional_forecast;
   const reader = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = reader.current;
@@ -92,6 +98,13 @@ function Reader({ report, onClose }: { report: Report; onClose: () => void }) {
     </div>
     <article className="assessment-prose">
       {view && <p className="assessment-note">Ownership · {view.ownership ?? 'Unrated'}{view.review && ' (provisional)'} &nbsp; · &nbsp; Entry · {view.entry}</p>}
+      {forecast && <div className="assessment-note">
+        <strong>Conditional base case for {calendarDay(forecast.date)} · {usd.format(forecast.usd)}</strong>
+        <p>{forecast.method} · {usd.format(forecast.low)}–{usd.format(forecast.high)} · {forecast.confidence} confidence</p>
+        <p>{forecast.condition}</p>
+        {forecast.reason && <p>{forecast.reason}</p>}
+        <small>Only approved targets count toward target accuracy.</small>
+      </div>}
       {report.author === 'house' && b.market_outlook && <details className="assessment-note">
         <summary>Price scenarios at publication</summary>
         <MarketOutlook data={b.market_outlook} recorded/>
@@ -129,7 +142,7 @@ function Comparison({ run }: { run: AssessmentRunDetail }) {
     .sort((a, b) => Object.keys(names).indexOf(a.author) - Object.keys(names).indexOf(b.author));
   const selected = reports.find(r => r.id === active);
   return <>
-    {run.house_only && <p className="assessment-message">Scheduled house review · Run the full pipeline for independent assessments.</p>}
+    {run.house_only && <p className="assessment-message">House-only review · Run the full pipeline for independent assessments.</p>}
     {run.origin === 'archived_vintage' && <p className="assessment-message">Archived filings-only comparison</p>}
     <div className="assessment-grid" ref={grid}>
       {reports.map(r => <Summary key={r.id} report={r} expanded={active === r.id}

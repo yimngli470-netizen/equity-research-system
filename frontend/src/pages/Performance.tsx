@@ -4,7 +4,7 @@ import { useLive } from './ledger';
 import { Fragment, Suspense, lazy, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import Markdown from '../components/primitives/Markdown';
-import type { EventProbabilityReport, HouseView, ReverseDcfTest } from '../api/client';
+import type { ConditionalForecast, EventProbabilityReport, HouseView, ReverseDcfTest } from '../api/client';
 import ReverseDcf from '../components/detail/ReverseDcf';
 import './performance.css';
 import HouseComparison from './HouseComparison';
@@ -49,6 +49,7 @@ type Call = {
   proposal?:{change:string; baseline:number; proposed:number}; outcome_sources?:string[];
   scheduled_entry?:string; scheduled_exit?:string; target_source?:string;
   house_view?:HouseView;
+  conditional_forecast?:ConditionalForecast;
   eps_hold_confirmed?:boolean;
   method_estimates?:Estimate[];
   fundamental_estimate?:Estimate;
@@ -234,11 +235,15 @@ function Registration({r}:{r:Call}) {
 
 function Explanation({r}:{r:Call}) {
   const latest = r.latest_quarter;
+  const forecast = r.conditional_forecast;
   return <div className="perf-detail">
     <div><strong>{r.model || desks[r.author]}</strong> · {new Date(r.issued).toLocaleString('en-US',{timeZone:'America/New_York'})} ET · {r.legacy?'Daily archive':r.key} · {r.attempts} recorded {r.attempts===1?'attempt':'attempts'}</div>
     {r.status==='published' && <>
       <Registration r={r}/>
       {r.house_view && <p><b>Ownership thesis</b> · {r.house_view.ownership || 'Unavailable'}{r.deferred && ' (provisional)'} · <b>New entry</b> · {r.house_view.entry}</p>}
+      {forecast && <p><b>Conditional {forecast.kind==='market'?'price':'valuation'} · {price(forecast.usd)} for {forecast.date}</b>
+        {' · '}{forecast.confidence} confidence · {forecast.method} · {price(forecast.low)}–{price(forecast.high)}
+        <br/>{forecast.condition} {forecast.reason} <small>Excluded from target scoring.</small></p>}
       {r.eps_hold_confirmed
         ? <p><b>EPS verified · Hold, wait to enter</b> · The same-day recheck confirmed the original target and weights. Scoring keeps the initial deferral.</p>
         : r.decision?.abstention ? <p><b>Abstained</b> · {clean(r.decision.abstention)}. The original response was {clean(r.decision.original)}.</p>
@@ -405,6 +410,9 @@ function Fundamentals(){
           <td>{r.legacy?'House · archive':r.author==='house'?'House':r.model?.replace('gpt-','').replace('-astra',' Astra').replace('claude-opus-','Opus ') || desks[r.author]}</td>
           <td title={r.tension?"Check the rating against the target move":undefined} className={r.tension?'perf-red perf-label':'perf-label'}>{r.eps_hold_confirmed ? 'Hold · EPS verified' : r.deferred ? <strong className="perf-pending">{r.decision?.abstention?'Abstained':'Needs review'}</strong> : clean(r.rating)}{r.basis_changed?' · Check revenue':''}{r.tension?' ⚑':''}
             {r.house_view && <small className="perf-view">{r.eps_hold_confirmed ? 'Deferred at issue · Now wait' : r.deferred?'Entry deferred':'Thesis '+(r.house_view.ownership?.toLowerCase() || 'unavailable')+' · Entry '+r.house_view.entry.toLowerCase()}</small>}
+            {r.conditional_forecast && <small className="perf-view">
+              12m conditional {r.conditional_forecast.kind==='market'?'price':'valuation'} · {price(r.conditional_forecast.usd)} · {r.conditional_forecast.confidence} confidence
+            </small>}
             {r.primary && <small className="perf-view">Primary call</small>}
             {r.decision?.revision==='unchanged' && <small className="perf-view">Unchanged</small>}
             {!r.registered_request && <small className="perf-view">Historical</small>}

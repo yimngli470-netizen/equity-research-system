@@ -134,3 +134,20 @@
 .rd-side .rb-status a {display:block;margin:0 0 12px;line-height:1.5}
 .rb-status a span {display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .rd-date {white-space:normal;max-width:14ch}
+.rb-forecast {border-bottom:1px solid var(--border);color:var(--muted);font-size:13px}
+.rb-forecast summary {display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 18px;padding:12px 21px;list-style:none}
+.rb-forecast summary::-webkit-details-marker {display:none}
+.rb-forecast summary:hover {background:var(--color-surface-2)}
+.rb-forecast summary strong {display:flex;align-items:center;gap:10px;color:var(--accent);font-weight:610}
+.rb-forecast summary strong::before {content:"";width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
+.rb-forecast[open] summary strong::before {transform:rotate(45deg);margin-bottom:3px}
+.rb-forecast summary span:last-child {margin-left:auto}
+.rb-forecast p {margin:0 21px 10px;max-width:90ch}
+.rb-forecast b,.rb-forecast-line strong {color:var(--ink)}
+.reading small.rb-forecast-line {display:block;color:var(--muted);margin-top:6px;font-size:12px;font-weight:450;white-space:normal}
+@media(max-width:740px){
+ .rb-forecast summary {padding:10px 12px;font-size:12px}
+ .rb-forecast summary strong {width:100%}
+ .rb-forecast summary span:last-child {margin-left:0}
+ .rb-forecast p {margin:0 12px 10px}
+}

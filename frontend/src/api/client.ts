@@ -92,10 +92,20 @@ export interface AssessmentBody {
   error?: string;
 }
 
+export type ConditionalForecast = {
+  date:string; usd:number; low:number; high:number; confidence:'low'|'moderate';
+  kind:'market'|'valuation'; method:string; condition:string; reason:string; check:string|null;
+  price_at:number; price_date:string; source:'issued'|'reconstructed';
+};
+
 export interface AssessmentRunDetail extends AssessmentRunSummary {
   differences?: string[];
   evidence: Record<string, unknown>;
-  reports: (AssessmentReportSummary & { body: AssessmentBody; valuation_notice?: ValuationNotice | null })[];
+  reports: (AssessmentReportSummary & {
+    body: AssessmentBody;
+    valuation_notice?: ValuationNotice | null;
+    conditional_forecast?: ConditionalForecast | null;
+  })[];
 }
 
 const API_BASE = '/api';

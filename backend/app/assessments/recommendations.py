@@ -286,6 +286,7 @@ def resolution(row, current, periods):
 
 
 async def attach(db, results, runs, reports, evidence, periods, now, packets):
+    from app.assessments.conditional import current_forecast
     from app.monitoring import monitoring_summary
     from app.valuation_model.investigation import investigate
     from app.assessments.position_review import position_context
@@ -363,6 +364,7 @@ async def attach(db, results, runs, reports, evidence, periods, now, packets):
                 c["target_reason"] = driver.strip()
                 if isinstance(trigger, str) and 0 < len(trigger.strip()) <= 350:
                     c["resolution"] = trigger.strip()
+        c["conditional_forecast"] = current_forecast(r, c, run, h, saved, prices.get(t), now.date())
         r.pop("evidence_issue", None)
         if c["rating_basis"]:
             r["issue"] = None

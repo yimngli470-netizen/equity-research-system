@@ -59,6 +59,8 @@ async def publish_decision(db, run_id, decision, target, judge, *, valuation_row
             and dated and not any(f["level"] == "block" for f in body["reconciliation"]["findings"])
             and matches(decision.ticker, target, value)):
         body["fundamental_value"] = value
+    from app.assessments.conditional import forecast
+    body["conditional_forecast"] = forecast(run, body, target, judge, valuation_row, today=run.as_of)
     previous = await db.scalar(select(AssessmentReport.attempt).where(
         AssessmentReport.run_id == run_id, AssessmentReport.author == "house")
         .order_by(AssessmentReport.attempt.desc()).limit(1))
