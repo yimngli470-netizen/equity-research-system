@@ -8,6 +8,7 @@ export interface WatchlistRow {
   latest_price: number | null;
   price_change_pct: number | null;
   composite_score: number | null;
+  trend: number[];
   signal: string | null;
   flag_count: number;
   last_run: string | null;

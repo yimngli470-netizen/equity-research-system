@@ -2,7 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import ChangePct from '../primitives/ChangePct';
 import ScoreBar from '../primitives/ScoreBar';
 import SignalBadge from '../primitives/SignalBadge';
-import Sparkline, { genSparkSeed } from '../primitives/Sparkline';
+import Sparkline from '../primitives/Sparkline';
 import { fmtPrice } from '../primitives/format';
 import type { WatchlistRow } from './rows';
 import EarningsAlertDot from './EarningsAlertDot';
@@ -99,7 +99,7 @@ function GridCard({ s }: { s: WatchlistRow }) {
               (s.price_change_pct ?? 0) >= 0 ? 'var(--color-pos-fg)' : 'var(--color-neg-fg)',
           }}
         >
-          <Sparkline data={genSparkSeed(s.ticker)} width={72} height={28} stroke="currentColor" />
+          <Sparkline data={s.trend} width={72} height={28} stroke="currentColor" />
         </div>
       </div>
 

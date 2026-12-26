@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-dom';
+import { Today } from './pages/Reading';
 import Dashboard from './pages/Dashboard';
 import StockDetail from './pages/StockDetail';
 import TrackRecord from './pages/TrackRecord';
@@ -122,9 +123,11 @@ function useTheme(): { dark: boolean; toggle: () => void } {
   return { dark, toggle: () => setDark((d) => !d) };
 }
 
+const todayHome = import.meta.env.VITE_TODAY_HOME !== 'false';
+
 function TopBar({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }) {
   const location = useLocation();
-  const onCoverage = location.pathname === '/';
+  const onCoverage = location.pathname === '/coverage' || (!todayHome && location.pathname === '/');
   const tickerMatch = location.pathname.match(/^\/stock\/([^/]+)/);
   const ticker = tickerMatch ? tickerMatch[1] : null;
 
@@ -157,8 +160,10 @@ function TopBar({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void 
         </Link>
       </div>
       <nav className="app-nav" style={{ display: 'flex', alignItems: 'center', fontSize: 12 }}>
+        <Link to="/today" aria-current={location.pathname === '/today' || (todayHome && location.pathname === '/') ? 'page' : undefined}
+          style={{color:'var(--color-ink)', fontWeight:600, textDecoration:'none'}}>Today</Link>
         <Link
-          to="/"
+          to="/coverage"
           style={{
             color: onCoverage ? 'var(--color-ink)' : 'var(--color-ink-2)',
             fontWeight: onCoverage ? 500 : 400,
@@ -225,7 +230,9 @@ export default function App() {
         <div className="app-shell">
           <TopBar dark={dark} toggleTheme={toggle} />
           <Routes>
-            <Route path="/" element={<Dashboard />} />
+            <Route path="/" element={todayHome ? <Today /> : <Dashboard />} />
+            <Route path="/today" element={<Today />} />
+            <Route path="/coverage" element={<Dashboard />} />
             <Route path="/stock/:ticker" element={<StockDetail />} />
             <Route path="/universe" element={<Universe />} />
             <Route path="/portfolio" element={<Portfolio />} />

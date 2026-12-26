@@ -29,7 +29,7 @@ export default function DetailHeader({ stock, valuation, onRunPipeline, onRemove
   return (
     <div className="stock-mast">
       <Link
-        to="/"
+        to="/coverage"
         style={{
           fontSize: 12,
           color: 'var(--color-ink-2)',

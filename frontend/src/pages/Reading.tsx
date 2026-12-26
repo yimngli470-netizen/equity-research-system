@@ -13,7 +13,20 @@ const levels = {
 };
 type Level = keyof typeof levels;
 type Risk = {kind: string; day?: string; text: string; note?: string};
+type Publication = {day:string; verdict?:string; target:number|null; run:string; issued:string};
+type Current = {
+  label:string|null; ownership:string|null; entry:string; reason?:string; blocked:string[]; guard?:string;
+  target:number|null; target_day?:string; quote:number|null; quote_day?:string; original_quote:number|null; original_day?:string;
+  expected_close?:string; trend:number[]; change_pct:number|null; requested?:string; run_id?:string; issued?:string;
+  attempts:Record<string,string>; last_valid?:Publication; last_published:Record<string,Publication>;
+  position:string; portfolio_guard:string; street:number|null; forecast_id?:number;
+};
+type Check = {title:string; question:string; finding:string; test:string; basis:string; status:string;
+  checks:{label:string;value:string;detail:string}[]};
+type Health = {status:string;reason?:string;checked_at?:string; changes:{message:string; observed_at:string}[];
+  jobs:Record<string,{status:string}>; feeds:Record<string,{state:string; reason?:string}>};
 type Brief = {
+  current: Current; monitoring: Health; investigation?:Check; distribution:boolean;
   ticker: string; name?: string; day?: string; held: boolean; weight: number | null;
   level: Level; title: string; reason: string; changed?: string; previous?: string; issue?: string;
   thesis?: string; driver?: string; next_test?: string; next_event?: string; period?: string;
@@ -21,15 +34,14 @@ type Brief = {
   metrics: [string,string][]; risks: Risk[]; target: number|null; target_day?: string; reference_only: boolean;
   conditional?: {low: number; base: number; high: number; check: number; dcf: number; spending: number; conflict: boolean};
   implied?: {required: number; modeled: number; years: number; price: number; date: string};
-  independent: {author: string; verdict: string; near: number|null; price: number|null; due?: string; driver?: string; blocked: boolean}[];
+  independent: {issued:string; near_stance?:string; near_due?:string; quote?:number;quote_day?:string; author: string; verdict: string; near: number|null; price: number|null; due?: string; driver?: string; blocked: boolean}[];
   disputes: {title: string; driver?: string; test?: string}[];
 };
-type Queue = {rotation?: string; focus: string[]; rows: Brief[]; as_of: string};
+type Queue = {book:{reason:string; confirmed:boolean}; monitoring:{enabled:boolean; status:string;last_run?:{finished_at?:string; status:string};next_due?:string}; rotation?: string; focus: string[]; rows: Brief[]; as_of: string};
 type Filter = Level | 'priority' | 'all';
 const fmt = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
 const price = (x?:number|null) => x == null ? '—' : fmt.format(x);
 const pct = (x:number|null) => x == null ? '—' : (100*x).toFixed(1)+'%';
-const gapPct = (x:number) => (x > 0 ? '+' : '') + pct(x);
 const day = (v?:string) => v ? new Date(v+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}) : '—';
 const link = (t:string) => '/stock/'+encodeURIComponent(t);
 
@@ -42,11 +54,11 @@ function useBriefs(ticker?:string, membership?:string) {
       if (busy || document.hidden) return;
       busy = true;
       try {
-        const url = '/api/track-record/briefing'+(ticker?'?ticker='+encodeURIComponent(ticker):'');
+        const url = '/api/track-record/briefing'+(ticker?'?ticker='+encodeURIComponent(ticker):'?coverage=true');
         const response = await fetch(url,{signal:ctrl.signal,cache:'no-store'});
         if (!response.ok) throw Error();
         const value = await response.json() as Queue;
-        if (!Array.isArray(value?.rows)) throw Error();
+        if (!Array.isArray(value?.rows) || value.rows.some(r=>!r.current)) throw Error();
         if (!ctrl.signal.aborted) setData({name:ticker,value});
       } catch { if (!ctrl.signal.aborted) setData({name:ticker,value:null}); }
       finally { busy=false; }
@@ -63,7 +75,7 @@ function useBriefs(ticker?:string, membership?:string) {
 export function ReadingList({holdings}:{holdings?:string[]}) {
   const data = useBriefs(undefined, holdings?.join(','));
   const [filter, set] = useState<Filter>('priority');
-  const rows = data?.rows ?? [];
+  const rows = data?.rows.filter(r=>r.held) ?? [];
   const priorities = rows.filter(r => r.level==='attention'||r.level==='investigate');
   const active = filter==='priority' ? priorities : filter==='all' ? rows : rows.filter(r=>r.level===filter);
   const rotated = data?.focus.filter(t=>rows.some(x=>x.ticker===t)) ?? [];
@@ -77,6 +89,7 @@ export function ReadingList({holdings}:{holdings?:string[]}) {
     {!data || !aligned ? <p role="status" className="rd-empty">{data===null || !aligned
       ? 'Reading list unavailable. Check the detailed holdings below.' : 'Checking the latest reports…'}</p> :
     !rows.length ? <p className="rd-empty">Add a holding below to start your reading list.</p> : <>
+      <p className="rb-guard">{data.book.reason} <Link to="/today">Check all coverage →</Link></p>
       <div className="rd-counts" role="group" aria-label="Filter holdings">
         {(Object.keys(levels) as Level[]).map(k=><button key={k} type="button" className={'rd-'+k}
           aria-pressed={filter===k} onClick={()=>set(filter===k?'priority':k)}>
@@ -111,6 +124,7 @@ export function ReadingList({holdings}:{holdings?:string[]}) {
         </aside>
       </div>
     </>}
+    {data && aligned && <Comparison rows={data.rows}/>}
   </section>;
 }
 
@@ -125,14 +139,17 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
   const data = useBriefs(ticker);
   const r = data?.rows.find(x=>x.ticker===ticker);
   if (!r) return <p className="rd-empty" role="status">{data===undefined?'Loading the decision brief…':'Summary unavailable. Open the dated reports below.'}</p>;
-  const v = r.view;
+  const c = r.current;
+  const checkup = r.investigation;
+  const outside = checkup?.checks.find(x=>x.label==='Model limitation');
   const band = r.conditional;
-  const blocked = r.reference_only && !band;
+  const blocked = !c.label;
   // The briefing refreshes independently. Never pair different report dates or targets.
-  const pt = decision?.ticker === ticker && decision.date === r.day ? decision.price_target : null;
+  const pt = decision?.ticker === ticker && decision.date === r.day && c.forecast_id &&
+    c.forecast_id === decision.price_target?.method.scenario_packet?.forecast_id ? decision.price_target : null;
   const eps = pt ? epsNotice(decision) : null;
   const existing = eps && r.issue === 'Adjusted EPS needs comparable issuer figures.' ? null : r.issue;
-  const issue = existing || (eps && pt?.method?.disagreement ? 'The valuation methods still disagree.' : null);
+  const issue = c.reason || existing || (eps && pt?.method?.disagreement ? 'The valuation methods still disagree.' : null);
   const check = pt?.as_of === r.day && pt?.method?.status === 'ready' && !blocked && !band &&
     pt.price_target != null && pt.price_target === r.target && pt.method.target_date === r.target_day
     ? pt.fundamental_value : null;
@@ -140,28 +157,33 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
     check.target_date === r.target_day && check.period === r.period ? check : null;
   const hurdle = r.implied;
   const watch = r.risks.find(x=>x.kind!=='monitor');
-  const test = r.next_test || r.risks[0]?.text;
+  const test = checkup?.test || r.next_test || r.risks[0]?.text;
   const calls = r.independent;
   const same = calls.length===2 && !calls.some(x=>x.blocked) && calls[0].verdict===calls[1].verdict;
   return <section className={'reading rd-company rd-'+r.level} aria-label="Decision brief">
-    <div className="rd-context"><strong><i/>{levels[r.level]}</strong><span>House review · {r.day||'unavailable'}</span>
-      <Link to="/portfolio">{r.held ? (r.weight==null?'In portfolio':pct(r.weight)+' estimated weight'):'Portfolio'} ↗</Link></div>
+    <div className="rd-context"><strong><i/>{levels[r.level]}</strong><span>Research request · {r.day||'none'}</span>
+      <Link to="/portfolio">{r.held ? (r.weight==null?'In portfolio':pct(r.weight)+(c.position==='estimated'?' estimated':' weight')):'Portfolio'} ↗</Link></div>
     <div className={fundamental ? 'rd-verdict rd-paired' : 'rd-verdict'}>
-      <div><span>Ownership · 1–3 years</span><b>{v?.ownership||'Unrated'}</b><small>{blocked?'Provisional':band?'House · '+v?.label:'House thesis'}</small></div>
-      <div><span>New entry</span><b>{blocked?'Deferred':v?.entry||'Unrated'}</b><small>{blocked?'Evidence under review':band?'Target withheld':v?.label||'No rating'}</small></div>
+      <div><span>Ownership · 1–3 years</span><b>{c.ownership||'Unrated'}</b><small>{c.label?'House · '+c.label:'No current rating'}</small></div>
+      <div><span>New entry</span><b>{c.entry}</b><small>Close {price(c.quote)} · {day(c.quote_day)}</small></div>
       {fundamental ? <>
         <div><span>12m fundamental value</span><b>{price(fundamental.value)}</b>
-          <small>Base case · {gapPct(fundamental.upside)}</small></div>
+          <small>Cash model · base case</small></div>
         <div><span>12m market target</span><b>{price(r.target)}</b>
-          <small>Weighted{pt?.upside != null && ' · '+gapPct(pt.upside)}</small></div>
+          <small>Weighted · due {c.target_day}</small></div>
       </> : band ? <div><span>12-month scenarios</span><b>${Math.round(band.low)}–${Math.round(band.high)}</b>
         <small>Unweighted range</small></div> :
-        <div><span>12-month {blocked?'reference':'house target'}</span><b>{price(r.target)}</b><small>{r.target_day?'Due '+r.target_day:'Valuation unavailable'}</small></div>}
+        <div><span>12-month target</span><b>{price(c.target)}</b><small>{c.target_day?'Due '+c.target_day:'Withheld'}</small></div>}
       <div><span>Next check</span><b>{r.next_event?.match(/\d{4}-\d\d-\d\d/)?.[0]|| (r.issue?'Data review':'Next filing')}</b><small>{r.period?'Financials to '+r.period:'Check source dates'}</small></div>
     </div>
-    {fundamental && pt && <FundamentalDetails model={fundamental} target={pt}/>}
+
     {check?.status === 'unavailable' && <p className="rd-notice"><b>Fundamental value unavailable</b> {check.reason}</p>}
-    {(issue || eps) && <div className="rd-notice"><b>Data check</b> {[issue, eps].filter(Boolean).join(' ')}</div>}
+    {issue && <div className="rd-notice"><b>Review</b> {issue}</div>}
+    {(c.original_day || outside) && <div className="rb-basis">
+      {c.original_day && <>House analysis used <b>{price(c.original_quote)}</b> on {c.original_day}. </>}
+      {fundamental && 'The cash estimate tests assumptions. It does not forecast a price decline. '}
+      {outside && <b>The model range excludes a same-date alternative.</b>}
+    </div>}
     <div className="rd-story">
       <div>
         <h3>{r.thesis?'Investment thesis':'What to verify'}</h3>
@@ -176,17 +198,210 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
           <div key={name}><small>{name}</small><strong>{value}</strong></div>)}</div>}
       </div>
       <div className="rd-question">
-        <h3>{r.disputes.length?'What divides the estimates':'What matters most'}</h3>
-        {r.disputes.length ? r.disputes.map((g,i)=><div key={i}><b>{g.title}</b><p>{g.driver}</p></div>)
+        <h3>{checkup ? 'The key question' : r.disputes.length?'What divides the estimates':'What matters most'}</h3>
+        {checkup ? <><b>{checkup.question}</b><p>{checkup.finding}</p></> : r.disputes.length ? r.disputes.map((g,i)=><div key={i}><b>{g.title}</b><p>{g.driver}</p></div>)
           : <p>{r.driver||r.risks[0]?.text||'No same-run disagreement available.'}</p>}
         {test && <><h3>What would change the view</h3><p>{test}</p></>}
+        {checkup && <details className="rb-checks"><summary>{checkup.status==='limited'?'Model limits and evidence':'Assumptions and calculations'}</summary>
+          <p>{checkup.basis}</p>
+          {checkup.checks.map((x,i)=><p key={i}><b>{x.label} · {x.value}</b><br/>{x.detail}</p>)}
+          <p>These checks test assumptions. A value gap does not predict a loss.</p>
+          {r.disputes.map((g,i)=><p key={i}><b>{g.title}</b> {g.driver}</p>)}
+        </details>}
         <Link to={'/track-record?ticker='+encodeURIComponent(ticker)+'#disagreements'}>Inspect the assumptions →</Link>
       </div>
     </div>
+    {fundamental && pt && <FundamentalDetails model={fundamental} target={pt}/>}
+    <Lineage row={r} eps={eps}/>
     {!!calls.length && <div className="rd-independent">
-      <div><h3>Independent views</h3><p>{same?'Same 3-year rating':calls.length===1?'One available view':calls.some(x=>x.blocked)?'Check comparability':'Different 3-year ratings'}</p></div>
+      <div><h3>Independent views · {day(r.day)}</h3><p>{same?'Same 3-year rating':calls.length===1?'One available view':calls.some(x=>x.blocked)?'Check comparability':'Different 3-year ratings'}</p></div>
       {calls.map(a=><div key={a.author}><b>{a.author==='opus'?'Opus':'Astra'} · {a.verdict}</b>
         <span>{a.blocked?'Price comparison withheld':'12m '+price(a.near)+'  /  3y '+price(a.price)}</span><p>{a.driver}</p></div>)}
     </div>}
+  </section>;
+}
+
+export async function coverageRows() {
+  const response = await fetch('/api/track-record/briefing?coverage=true', {cache:'no-store'});
+  if (!response.ok) throw Error('The latest coverage check failed. Ratings are hidden.');
+  const data = await response.json() as Queue;
+  return new Map(data.rows.map(r => [r.ticker, r]));
+}
+
+const at = (iso?:string) => iso ? new Date(iso).toLocaleString('en-US',{
+  month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/New_York'
+})+' ET' : 'unconfirmed';
+const nameOf = (a:string) => ({house:'House',opus:'Opus',astra:'Astra'}[a] ?? a);
+const pretty = (s:string) => s.replaceAll('_',' ');
+
+function Lineage({row:r,eps}:{row:Brief;eps?:string|null}) {
+  const c = r.current;
+  const m = r.monitoring;
+  const last = c.last_valid;
+  return <details className="rb-lineage">
+    <summary>Evidence and research history · {m.status==='unknown'?'Monitoring unconfirmed':pretty(m.status)}</summary>
+    <p>{r.held ? 'Held' : c.position==='unheld'?'No recorded shares':'Unconfirmed'} · {c.portfolio_guard}</p>
+    {eps && <p>{eps}</p>}
+    <p>Request {at(c.requested)} · Original quote {price(c.original_quote)} on {c.original_day||'unknown date'} · Latest close {price(c.quote)} on {c.quote_day||'unknown date'}</p>
+    <p>Last data check {at(m.checked_at)} · {m.reason || pretty(m.status)}</p>
+    {Object.entries(m.feeds).filter(([,f])=>f.state!=='ok').map(([name,f])=>
+      <p key={name}>{pretty(name)} · {pretty(f.state)} {f.reason}</p>)}
+    {c.blocked.map(note=><p key={note}>{note}</p>)}
+    {Object.entries(c.attempts).map(([a,state])=>{
+      const prior = c.last_published[a];
+      return <p key={a}><b>{nameOf(a)}</b> · {pretty(m.jobs[a]?.status || state)}
+        {prior && <> · {prior.run===c.run_id?'Published':'Prior publication'} {prior.day} · {at(prior.issued)}</>}</p>;
+    })}
+    {last && (!c.label || last.run!==c.run_id) && <p>Prior reviewed target · {last.day} · {price(last.target)}. Historical only.</p>}
+    {c.run_id && <small>Request ID · {c.run_id}</small>}
+  </details>;
+}
+
+function Comparison({rows}:{rows:Brief[]}) {
+  const [years,setYears] = useState(false);
+  const [held,setHeld] = useState(false);
+  const sorted = rows.filter(r=>!held || r.held).sort((a,b)=>a.ticker.localeCompare(b.ticker));
+  return <details className="rb-compare">
+    <summary>Compare forecasts <span>{rows.length} companies · House, Street, Opus and Astra</span></summary>
+    <div className="rb-filters">
+      <button aria-pressed={!years} onClick={()=>setYears(false)}>12 months</button>
+      <button aria-pressed={years} onClick={()=>setYears(true)}>3 years</button>
+      <label><input type="checkbox" checked={held} onChange={e=>setHeld(e.target.checked)}/> Holdings only</label>
+    </div>
+    <p>Each row uses one request. {years?'Only the independent analysts issue comparable 3-year forecasts.':'House ratings cover 1–3 years. Street is the consensus stored with the valuation.'} Missing or incomparable prices stay blank.</p>
+    <div className="rb-scroll" tabIndex={0} role="region" aria-label="Dated forecasts">
+      <table><thead><tr><th>Company</th><th>Requested</th>{!years && <><th>House</th><th>Entry</th><th>Street</th></>}
+        <th>Opus</th><th>Astra</th></tr></thead>
+        <tbody>{sorted.map(r=> <tr key={r.ticker}>
+          <th><Link to={link(r.ticker)}>{r.ticker}</Link><small>{r.held?'Holding':'Watchlist'}</small></th><td>{r.day||'—'}</td>
+          {!years && <><td>{price(r.current.target)}<small>{r.current.label||'Withheld'}</small></td>
+            <td>{r.current.entry}</td><td>{price(r.current.street)}</td></>}
+          {['opus','astra'].map(a=>{
+            const item = r.independent.find(x=>x.author===a);
+            return <td key={a}>{price(years?item?.price:item?.near)}<small>
+              {item?.blocked?'Withheld':item?(years?item.verdict:item.near_stance):pretty(r.current.attempts[a])}</small></td>;
+          })}
+        </tr>)}</tbody>
+      </table>
+    </div>
+  </details>;
+}
+
+type Selection = {ticker:string; reason:string; held:boolean; eligible:boolean; entry:string; house?:string};
+type Screen = {selected:string[];eligible:string[];simple:string[];rows:Selection[];day:string};
+type Outcome = {months:number;status:string;primary:boolean;missing?:string[];start?:string;end?:string;
+  selected:number|null;eligible:number|null;simple:number|null;spy:number|null};
+type Archive = Screen & {week:string;at:string;outcomes:Outcome[];later_entries:Record<string,string>};
+type Discovery = {preview:Screen;history:Archive[];enabled:boolean;scheduled:boolean;fee:number};
+function Opportunities() {
+  const [data,set] = useState<Discovery|null>();
+  useEffect(()=>{
+    const ctrl = new AbortController();
+    if (location.hash==='#opportunities') document.getElementById('opportunities')?.scrollIntoView();
+    async function load() {
+      try {
+        const result = await fetch('/api/track-record/opportunities',{signal:ctrl.signal,cache:'no-store'});
+        if(!result.ok) throw Error();
+        const d = await result.json();
+        if(!ctrl.signal.aborted) set(d);
+      } catch { if (!ctrl.signal.aborted) set(null); }
+    }
+    void load();
+    const timer = window.setInterval(()=>{if(!document.hidden) void load();},120000);
+    document.addEventListener('visibilitychange',load);
+    return ()=>{ctrl.abort(); clearInterval(timer); document.removeEventListener('visibilitychange',load);};
+  },[]);
+  const preview = data?.preview;
+  return <section className="rd-list rb-opportunities" id="opportunities">
+    <div className="rd-list-head"><h2>Research shortlist</h2><span>Watchlist · {day(preview?.day)}</span></div>
+    {!preview||!data?<p className="rd-empty">{data===null?'Screen unavailable.':'Checking eligibility…'}</p>:
+    <>
+      {preview.selected.length===0 && <p className="rd-empty">No names qualify in the current preview. {preview.eligible.length} passed the data checks.</p>}
+      {preview.selected.map(t=>{
+        const r = preview.rows.find(x=>x.ticker===t)!;
+        return <Link to={link(t)} key={t} className="rd-row"><b>{t}</b><span>{r.reason}</span><span>{r.house} · {r.entry} →</span></Link>;
+      })}
+      <details className="rb-lineage">
+        <summary>Screen rules and exclusions · {preview.rows.filter(x=>!x.held).length} tracked names outside the portfolio</summary>
+        <p>For research only. The first three by annual sales growth must have rising sales, positive free cash flow, stable or rising positive operating margins, a current House Buy or Hold and a recent data check. Cyclical companies need positive cash generation across five years.</p>
+        {preview.rows.filter(x=>!preview.selected.includes(x.ticker)&&!x.held).map(x=>
+          <p key={x.ticker}><Link to={link(x.ticker)}>{x.ticker}</Link> · {x.reason}</p>)}
+      </details>
+      <details className="rb-lineage">
+        <summary>Weekly results · {data.history.length} recorded</summary>
+        <p>{data.enabled && data.scheduled?'The first scheduled trading-day check each week saves the list, including empty weeks.':'Scheduled shortlist recording is off.'} The preview can change until then.</p>
+        <p>Equal weights from the next session’s close. Adjusted returns after {Math.round(data.fee*10000)} basis points each way. Controls use all eligible companies, the three fastest sales growers and SPY. Missing names stay unresolved.</p>
+        {data.history.map(s=><details key={s.week}><summary>Week of {s.week} · {s.selected.join(', ')||'Empty'}</summary>
+          <p>Saved {at(s.at)} · Eligible {s.eligible.join(', ')||'none'} · Growth screen {s.simple.join(', ')||'none'}</p>
+          {s.outcomes.map(o=><p key={o.months}><b>{o.months}m</b> · {o.start} – {o.end} · {o.status}
+            {o.status==='complete' && <> · List {pct(o.selected)} · Eligible {pct(o.eligible)} · Growth {pct(o.simple)} · SPY {pct(o.spy)}</>}
+            {o.missing && ' · Missing '+o.missing.join(', ')} {o.primary?' · Primary':o.start&&o.end&&s.selected.length?' · Overlapping':''}</p>)}
+          {Object.entries(s.later_entries).map(([t,when])=><p key={t}>{t} · Subsequent eligible House rating {at(when)}</p>)}
+        </details>)}
+      </details>
+    </>}
+  </section>;
+}
+
+function PriorityRow({r}:{r:Brief}) {
+  const warning = r.risks.find(x=>x.kind!=='monitor');
+  const question = r.investigation?.question;
+  const why = r.monitoring.changes[0]?.message || (warning?r.reason:r.changed||r.current.reason||r.reason);
+  return <Link className={'rd-row rd-'+r.level} to={link(r.ticker)}>
+    <div><b>{r.ticker}</b><small>{r.held?(r.weight==null?'Held':pct(r.weight)+(r.current.position==='estimated'?' est.':'')):'Watchlist'}</small></div>
+    <div><strong><i/>{!warning && !r.changed && !r.monitoring.changes.length && question && r.current.issued ? question : r.title}</strong>
+      <p>{why}</p><small className="rb-inline-label">{r.current.label||'Withheld'} · {day(r.day)}</small></div>
+    <div className="rd-date">{r.current.label||'Withheld'}<small>{day(r.day)} →</small></div>
+  </Link>;
+}
+
+export function Today() {
+  const data = useBriefs();
+  const [scope,set] = useState('all');
+  if(!data) return <p className="rd-empty" role="status">{data===null?'Today is unavailable. Current recommendations are hidden.':'Reviewing the latest evidence…'}</p>;
+  const rows = data.rows.filter(r=>scope==='all' || r.held===(scope==='held'));
+  const held = data.rows.filter(r=>r.held);
+  const monitored = rows.filter(r=>r.monitoring.status==='current'||r.monitoring.status==='degraded');
+  const alert = rows.filter(r=>r.level==='attention');
+  const pending = rows.filter(r=>r.level==='investigate').sort((a,b)=>
+    Number(!!b.monitoring.changes.length)-Number(!!a.monitoring.changes.length) || Number(b.held)-Number(a.held));
+  const first = [...alert,...pending.slice(0,Math.max(0,3-alert.length))];
+  const rest = pending.filter(r=>!first.includes(r));
+  const system = rows.filter(r=>r.level==='system');
+  const quiet = rows.filter(r=>r.level==='quiet');
+  const monitoring = data.monitoring;
+  const incomplete = rows.filter(r=>Object.values(r.monitoring.jobs).some(x=>x.status!=='published'));
+  return <section aria-label="Today" className="reading rb-today">
+    <header className="rd-top"><div><div className="rd-kicker">{data.as_of} · New York</div><h1>Today</h1></div>
+      <Link to="/track-record">Track record ↗</Link></header>
+    <div className="rb-filters" role="group" aria-label="Review scope">
+      {[['all','All coverage',data.rows.length],['held','Portfolio',held.length],['watch','Watchlist',data.rows.length-held.length]].map(([key,text,n])=>
+        <button key={key} aria-pressed={scope===key} onClick={()=>set(String(key))}>{text} · {n}</button>)}
+    </div>
+    <div className="rd-split">
+      <section className="rd-list">
+        <div className="rd-list-head"><h2>Review first</h2><span>{alert.length} triggered · {pending.length} to investigate</span></div>
+        {!first.length && <p className="rd-empty">{monitored.length===rows.length&&rows.length?'No priority items in the checked reports.':'No priority items reported. Monitoring is incomplete.'}</p>}
+        {first.map(r=><PriorityRow key={r.ticker} r={r}/>)}
+        {([[rest,'More to investigate'],[system,'Data and model issues'],[quiet,'No change flagged']] as const).map(([items,title])=>
+          items.length>0 && <details className="rb-group" key={title}><summary>{title}<span>{items.length}</span></summary>
+            {items.map(r=><PriorityRow key={r.ticker} r={r}/>)}</details>)}
+      </section>
+      <aside className="rd-side">
+        <h3>Evidence check</h3><h2>{monitored.length} of {rows.length} checked</h2>
+        <p>{rows.filter(r=>r.current.label).length} current House ratings · {rows.filter(r=>r.current.entry==='Eligible').length} eligible entries</p>
+        <p>{monitored.filter(r=>r.monitoring.status==='degraded').length} partial checks · {rows.length-monitored.length} unconfirmed or blocked</p>
+        <p>{monitoring.last_run?'Last refresh '+at(monitoring.last_run.finished_at)+' · '+monitoring.last_run.status:'No completed refresh recorded yet.'}</p>
+        <p>{monitoring.enabled?'Next check '+at(monitoring.next_due):'Daily monitoring off'}</p>
+        <details><summary>Research jobs · {incomplete.length} incomplete</summary>
+          {incomplete.map(r=><p key={r.ticker}><Link to={link(r.ticker)}>{r.ticker}</Link> · {Object.entries(r.monitoring.jobs).filter(([,j])=>j.status!=='published').map(([a,j])=>nameOf(a)+' '+j.status).join(' · ')}</p>)}
+          {!incomplete.length && <p>No outstanding recorded attempts.</p>}
+        </details>
+        <div className="rd-weight"><p>{data.book.reason}</p></div>
+        <Link to="/portfolio">Portfolio and exposure →</Link>
+      </aside>
+    </div>
+    <Opportunities/>
+    <Comparison rows={rows}/>
   </section>;
 }

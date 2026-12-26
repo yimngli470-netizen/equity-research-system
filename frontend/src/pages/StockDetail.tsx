@@ -136,7 +136,7 @@ export default function StockDetail() {
   async function handleRemove() {
     if (!ticker || !window.confirm(`Remove ${ticker} from your watchlist?`)) return;
     await api.stocks.remove(ticker);
-    navigate('/');
+    navigate('/coverage');
   }
 
   if (loading || (stock && stock.ticker !== ticker)) {
@@ -230,7 +230,7 @@ export default function StockDetail() {
       <ErrorBoundary label="Current research snapshot">
         <CompanyBrief key={ticker+':'+dataRefreshKey} ticker={ticker} decision={decision}/>
         <details className="research-fold">
-          <summary><span>Valuation and model checks</span><small>Scenarios and paper context</small></summary>
+          <summary><span>Dated model checks</span><small>Scenarios and paper context</small></summary>
           <ResearchBrief ticker={ticker} decision={decision} />
         </details>
         {(tripped > 0 || near > 0 || signals === null) &&
@@ -252,18 +252,22 @@ export default function StockDetail() {
 
       {decision && <ErrorBoundary label="House valuation">
         <details className="research-fold">
-          <summary><span>House reasoning &amp; valuation</span><small>{decision.date}</small></summary>
+          <summary><span>Archived House reasoning &amp; valuation</span><small>{decision.date}</small></summary>
           <div className="fold-body">
-            <DecisionPanel decision={decision} />
+            <p className="rd-foot">Original research record. See the decision brief for current eligibility.</p>
+            <DecisionPanel decision={{...decision, position_sizing:null}} />
           </div>
         </details>
       </ErrorBoundary>}
+      <details className="research-fold">
+        <summary><span>Valuation history and model tests</span><small>Historical estimates</small></summary>
       <ErrorBoundary label="Valuation history">
         <ValuationHistory key={ticker + ':' + dataRefreshKey} ticker={ticker} />
       </ErrorBoundary>
       <ErrorBoundary label="Model test">
         <ScenarioTest pt={decision?.price_target}/>
       </ErrorBoundary>
+      </details>
       <details className="research-fold">
         <summary><span>Price history</span><small>1 month to 5 years</small></summary>
         <div className="fold-body">

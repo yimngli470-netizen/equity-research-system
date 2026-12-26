@@ -77,3 +77,51 @@
 @media(max-width:740px){.rd-counts,.rd-verdict{grid-template-columns:repeat(2,minmax(0,1fr))}.rd-counts button:nth-child(3),.rd-verdict>div:nth-child(3){border-left:0}.rd-counts button:nth-child(n+3),.rd-verdict>div:nth-child(n+3){border-top:1px solid var(--border)}.rd-story{grid-template-columns:1fr;gap:17px;padding:16px}.rd-question{padding:15px 0 0;border-left:none;border-top:1px solid var(--border)}.rd-context{gap:6px 12px;padding:12px 15px}.rd-context a{margin-left:0}.rd-independent{padding:15px}.rd-independent span{display:block;margin:4px 0}.rd-list-head{padding:13px 15px}.reading a.rd-row{padding:15px;grid-template-columns:66px 1fr;gap:6px 9px}.rd-date{display:none}.rd-row small{white-space:normal}.rd-top h1{font-size:25px}.rd-counts button,.rd-verdict>div{font-size:12px;padding:12px}.rd-counts strong{font-size:23px}.rd-verdict b{font-size:18px}.rd-thesis{font-size:15px}.rd-verdict small{font-size:11px}.rd-side{display:block;padding:16px}.rd-side .rd-weight,.rd-side details{margin:14px 0}.rd-top>a{font-size:12px;padding:8px}.rd-notice{padding:11px 15px}.rd-metrics{display:grid;grid-template-columns:1fr 1fr}.rd-split,.rd-counts{margin-bottom:14px}.rd-split{gap:14px}.rd-top{margin-bottom:15px}.rd-foot{padding:11px 15px}.reading h2{font-size:16px}}
 
 .rd-weight strong{white-space:nowrap}.rd-counts button:focus-visible{outline-offset:-3px}
+
+/* The research desk shares the brief's theme and prioritizes actual triggers. */
+.rb-today .rd-list-head span,.rb-compare p,.rb-compare summary span,.rb-guard,.rb-compare small {
+  color:var(--muted);font-size:12px;font-weight:450
+}
+.reading .rb-guard{margin:-6px 0 18px}
+.rb-filters{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 18px}
+.rb-filters button{padding:7px 12px;border-radius:7px;font-size:13px;color:var(--muted);border:1px solid var(--border)}
+.rb-filters button[aria-pressed=true]{background:var(--wash);color:var(--accent);border-color:var(--accent)}
+.rb-filters label{margin-left:auto;font-size:13px;display:flex;gap:6px;align-items:center}
+.rb-group,.rb-lineage{border-top:1px solid var(--border)}
+.rb-group>summary,.rb-lineage>summary,.rb-compare>summary{padding:14px 21px;font-weight:580}
+.rb-group>summary span{float:right;color:var(--muted);font-size:13px}
+.rb-lineage p,.rb-lineage small,.rb-lineage details,.rb-checks p{display:block;margin:0 21px 14px;color:var(--muted);font-size:13px}
+.rd-question .rb-checks{margin:12px 0;font-size:13px;color:var(--accent)}
+.rd-question .rb-checks p{margin:8px 0}
+.rb-opportunities,.rb-compare{margin-top:20px}
+.rb-compare{border:1px solid var(--border);border-radius:13px;background:var(--surface);overflow:hidden}
+.rb-compare summary span{margin-left:10px}
+.rb-compare .rb-filters,.rb-compare>p{margin:5px 21px 16px}
+.rb-scroll{max-height:560px;overflow:auto}
+.rb-scroll table{width:100%;font-size:13px;white-space:nowrap;border-collapse:separate;border-spacing:0}
+.rb-scroll td,.rb-scroll th{padding:11px 17px;text-align:right;border-top:1px solid var(--border)}
+.rb-scroll tr>:first-child{position:sticky;left:0;background:var(--surface);text-align:left}
+.rb-scroll thead th{background:var(--surface);position:sticky;top:0;z-index:1}
+.rb-scroll thead th:first-child{z-index:2}
+.rb-scroll small{display:block;margin-top:2px}
+.reading :focus-visible,.rb-scroll:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+@media(max-width:620px){
+ .rb-today .rd-list-head{align-items:start;flex-direction:column;gap:4px}
+ .rb-filters button{padding:7px 8px;font-size:12px}
+ .rb-filters label{margin-left:0}
+ .rb-compare summary span{display:block;margin:4px 0 0}
+ .rb-scroll td,.rb-scroll th{padding:10px 12px}
+ .rb-today .rd-top>a{padding:7px 9px}
+}
+
+.rb-basis{padding:11px 21px;color:var(--muted);font-size:12px;border-bottom:1px solid var(--border)}
+.rd-row small.rb-inline-label{display:none}
+@media(max-width:720px){
+ .app-shell .app-nav{flex-wrap:wrap;gap:0 14px;overflow:visible}
+ .app-shell .app-nav a{font-size:12px}
+ .app-shell .app-nav .nav-placeholder{display:none}
+ .rd-row small.rb-inline-label{display:block}
+ .rb-today .rd-date{display:none}
+ .rb-today .rd-row{grid-template-columns:65px minmax(0,1fr)}
+ .rb-today .rd-split .rd-side{order:2}
+}

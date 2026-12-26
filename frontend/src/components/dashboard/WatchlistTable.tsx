@@ -2,7 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import ChangePct from '../primitives/ChangePct';
 import ScoreBar from '../primitives/ScoreBar';
 import SignalBadge from '../primitives/SignalBadge';
-import Sparkline, { genSparkSeed } from '../primitives/Sparkline';
+import Sparkline from '../primitives/Sparkline';
 import { fmtPrice } from '../primitives/format';
 import type { WatchlistRow } from './rows';
 import EarningsAlertDot from './EarningsAlertDot';
@@ -132,7 +132,7 @@ export default function WatchlistTable({ rows }: Props) {
                       (s.price_change_pct ?? 0) >= 0 ? 'var(--color-pos-fg)' : 'var(--color-neg-fg)',
                   }}
                 >
-                  <Sparkline data={genSparkSeed(s.ticker)} width={80} height={22} stroke="currentColor" />
+                  <Sparkline data={s.trend} width={80} height={22} stroke="currentColor" />
                 </td>
                 <td style={{ padding: pad }}>
                   {s.composite_score != null ? (

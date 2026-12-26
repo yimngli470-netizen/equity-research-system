@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { coverageRows } from './Reading';
 import { api } from '../api/client';
 import type { Stock } from '../api/client';
 import DashboardHeader from '../components/dashboard/DashboardHeader';
@@ -62,6 +63,7 @@ export default function Dashboard() {
   async function loadAll() {
     try {
       setLoading(true);
+      setError(null);
       const data = await api.stocks.list();
       setStocks(data);
 
@@ -70,24 +72,22 @@ export default function Dashboard() {
       const alerts = await api.earningsAlerts().catch(() => []);
       const alertBy = new Map(alerts.filter((a) => a.stale).map((a) => [a.ticker, a]));
 
-      // For each stock, fetch latest score + decision in parallel.
-      // N+1 query — acceptable for a personal watchlist of ~10 stocks.
+      const records = await coverageRows();
       const enriched = await Promise.all(
         data.map(async (s): Promise<WatchlistRow> => {
-          const [score, decision] = await Promise.all([
-            api.scores.latest(s.ticker).catch(() => null),
-            api.decision.latest(s.ticker).catch(() => null),
-          ]);
+          const r = records.get(s.ticker);
+          const score = await api.scores.latest(s.ticker).catch(() => null);
           return {
             ticker: s.ticker,
             name: s.name,
             archetype: s.archetype,
-            latest_price: s.latest_price,
-            price_change_pct: s.price_change_pct,
-            composite_score: score ? score.composite_score : null,
-            signal: decision?.house_view?.review ? 'NEEDS_REVIEW' : decision ? decision.final_signal : score ? score.signal : null,
-            flag_count: decision ? decision.risk_flags.length : 0,
-            last_run: fmtRelativeTime(decision?.created_at ?? decision?.date ?? score?.date ?? null),
+            latest_price: r?.current.quote_day === r?.current.expected_close ? r?.current.quote ?? null : null,
+            price_change_pct: r?.current.change_pct ?? null,
+            trend: r?.current.trend ?? [],
+            composite_score: score?.date === r?.day ? score?.composite_score ?? null : null,
+            signal: r?.current.label?.toUpperCase().replaceAll(' ', '_') ?? null,
+            flag_count: r?.risks.filter(x=>x.kind !== 'monitor').length ?? 0,
+            last_run: fmtRelativeTime(r?.current.requested ?? null),
             earnings_alert: (() => {
               const a = alertBy.get(s.ticker);
               return a && a.severity !== 'ok'
@@ -99,6 +99,7 @@ export default function Dashboard() {
       );
       setRows(enriched);
     } catch (err) {
+      setRows([]);
       setError(err instanceof Error ? err.message : 'Failed to load watchlist');
     } finally {
       setLoading(false);
@@ -175,6 +176,7 @@ export default function Dashboard() {
   return (
     <div>
       <DashboardHeader rows={rows} />
+      <p className="rd-foot">Only current, linked House ratings appear here. Open the company to see entry conditions and any missing evidence.</p>
 
       <WatchlistToolbar
         query={query}

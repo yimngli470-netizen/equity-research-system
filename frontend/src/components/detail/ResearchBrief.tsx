@@ -99,17 +99,10 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
     : (view?.review && reasons[view.review])
     || (pt?.method?.disagreement && reasons.method_disagreement) || pt?.notice?.reason;
   const reason = [issue, eps].filter(Boolean).join(' ');
-  return <section className="research-brief" aria-label="Current research snapshot">
+  return <section className="research-brief" aria-label="Dated model checks">
     <div className="brief-data">
-      <div>
-        <span>Ownership · 1–3 years</span>
-        <strong>{view?.ownership ?? 'Unrated'}</strong>
-        <small>{view?.review ? 'Provisional' : 'House'} {decision?.date}</small>
-      </div>
-      <div><span>New entry</span>
-        <strong>{view?.entry ?? 'Unrated'}</strong>
-        <small>{view?.review ? 'Review pending' : view?.label ? 'House · '+view.label : 'No current view'}</small>
-      </div>
+      <div><span>Original model date</span><strong>{decision?.date || 'Unavailable'}</strong>
+        <small>Reference only</small></div>
       <div><span>{pt?.horizon_months || 12}-month {market ? 'market' : 'house'} {pricing ? 'DCF value' : ready && pt.method?.disagreement ? 'reference' : 'target'}</span>
         <strong>{ready ? usd.format(pt.price_target!) : test ? 'Test only' : pt?.notice ? 'Withheld' : 'Unavailable'}</strong>
         <small>{ready && pt.method?.disagreement ? 'Entry deferred' : pricing ? 'Market price path unknown' : ready ? (pt.method.target_date ? 'Due '+pt.method.target_date : 'Published') : test?.historical ? 'Historical inputs' : test ? test.model : pt?.as_of ? 'Reviewed '+pt.as_of : 'No estimate'}</small>
