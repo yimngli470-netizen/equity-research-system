@@ -132,6 +132,8 @@ async def get_latest_decision(ticker: str, db: AsyncSession = Depends(get_db)):
         }
 
     target = await latest_price_target(db, decision.ticker)
+    if target and target.get("as_of") != str(decision.date):
+        target = None  # Never present a different day's price as part of this decision.
     view = current_view(decision.final_signal, decision.judge_leaning, decision.reasoning, decision.date, target)
     if target:
         from app.valuation_model.fundamental import display
@@ -151,7 +153,7 @@ async def get_latest_decision(ticker: str, db: AsyncSession = Depends(get_db)):
         scores=scores,
         judge_leaning=decision.judge_leaning,
         judge_conviction=decision.judge_conviction,
-        position_sizing=None if view and view["review"] else decision.position_sizing,
+        position_sizing=None,  # A dated sizing calculation cannot describe an unconfirmed live book.
         price_target=target,
     )
 

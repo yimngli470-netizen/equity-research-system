@@ -25,8 +25,14 @@ from contextlib import contextmanager
 def exclusive(root):
     root.mkdir(parents=True, exist_ok=True)
     with (root / "writer.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            # A live writer owns this exact delivery. Leave it pending and
+            # continue draining other jobs, without declaring a failed attempt.
+            yield False
+        else:
+            yield True
 
 
 logger = logging.getLogger(__name__)
@@ -61,6 +67,13 @@ def opus_result(directory, job):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return None
+        if not finished.exists() and (directory / "started.json").exists():
+            # We hold the lock so the original child cannot still be writing.
+            # Preserve the ambiguous attempt without dispatching another process.
+            interrupted = {"job_id": digest(job), "at": now(),
+                           "error": "Opus was interrupted after starting. Its outcome is unknown."}
+            publish(finished, interrupted)
+            return interrupted
         if not finished.exists():
             # Pass the locked open file description through exec. Otherwise a slow
             # Python startup lets every poll launch another waiting interpreter.
@@ -76,12 +89,16 @@ def astra_result(root, job):
         raise RuntimeError("The live-web ChatGPT subscription worker is unavailable on this installation.")
     key = digest(job)
     dest = root / "jobs" / key
-    with exclusive(root):
+    with exclusive(root) as acquired:
+        if not acquired:
+            return None
         dest.mkdir(parents=True, exist_ok=True)
         if not (dest / "request.json").exists():
             publish(dest / "request.json", job)
         if load(dest / "request.json") != job:
             raise ValueError("Astra request changed")
+        if (dest / "response.json").exists() and (dest / "failure.json").exists():
+            raise ValueError("Conflicting Astra receipts require review")
         for filename in ("response.json", "failure.json"):
             if (dest / filename).exists():
                 receipt = load(dest / filename)
@@ -94,6 +111,12 @@ def astra_result(root, job):
                 return {"at": receipt["received_at"], "job_id": key, "response": receipt}
         signal = root / "inbox" / (key + ".job")
         if not signal.exists():
+            if (dest / "started.json").exists():
+                # Host removes the signal only after publishing the result. Check
+                # again to avoid a race on the handoff from the host.
+                if any((dest / name).exists() for name in ("response.json", "failure.json")):
+                    return None
+                raise ValueError("Astra was interrupted after starting. Its outcome is unknown.")
             signal.touch()
     return None
 
@@ -104,7 +127,9 @@ def collect(proposed):
     directory = receipts / proposed["run_id"] / proposed["author"]
     if proposed.get("attempt", 1) > 1:
         directory /= f"attempt-{proposed['attempt']}"
-    with exclusive(directory):
+    with exclusive(directory) as acquired:
+        if not acquired:
+            return None
         job = frozen_request(directory, proposed)
         try:
             result = opus_result(directory, job) if job["author"] == "opus" else astra_result(root, job)
@@ -151,7 +176,7 @@ def report_from_response(job, result):
 async def collect_and_save(job):
     try:
         report = await asyncio.to_thread(collect, job)
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
         # A bad receipt or storage failure belongs to this analyst and company.
         # Preserve the diagnostic and allow the next queued company to proceed.
         report = {"model": job["model"], "status": "failed", "verdict": None,

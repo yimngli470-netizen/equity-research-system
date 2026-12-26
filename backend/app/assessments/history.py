@@ -8,6 +8,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import defer
 
 from app.accountability.store import lock, save_evidence, utcnow
+from app.assessments.decision_history import register_publication, register_request
 from app.backtest.panel import REPORTING_LAG_DAYS
 from app.decision.presentation import house_view
 from app.models.accountability import ResearchEvidence
@@ -98,6 +99,7 @@ async def begin_run(db, ticker: str, request_id: UUID, origin="company_pipeline"
     row = AssessmentRun(id=key, ticker=ticker, origin=origin, event_at=now, as_of=day, evidence_id=evidence.id)
     db.add(row)
     await db.flush()
+    await register_request(db, row)
     return row
 
 
@@ -129,6 +131,7 @@ async def record_report(db, run_id, author, *, status, model, verdict, event_at,
     row = AssessmentReport(id=str(uuid4()), run_id=run_id, author=author, attempt=attempt, **values)
     db.add(row)
     await db.flush()
+    await register_publication(db, row)
     if author == "house":
         from app.house_review.registry import capture_after_report
 

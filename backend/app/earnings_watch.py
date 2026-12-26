@@ -110,6 +110,8 @@ async def earnings_alerts(db: AsyncSession, tickers: list[str] | None = None) ->
             # Report predates fingerprinting, or was written by an older schema — can't prove it
             # covers the current quarter, so don't claim it's stale either.
             reason = f"last run {run_date} (no fingerprint to compare)"
+        elif period < analyzed:
+            reason = f"latest saved statement {period} predates the analysis input {analyzed}"
         elif period > analyzed:
             stale = True
             reason = f"reported {period}; analysis covers {analyzed}"
@@ -127,6 +129,8 @@ async def earnings_alerts(db: AsyncSession, tickers: list[str] | None = None) ->
 
         out.append({
             "ticker": ticker,
+            "coverage": ("unknown" if not period or not analyzed or period < analyzed else
+                         "behind" if stale or transcript_new else "current"),
             "stale": stale or transcript_new,
             "severity": "reported" if stale else ("transcript" if transcript_new else "ok"),
             "reason": reason,

@@ -103,6 +103,9 @@ async def ingest_prices(
         },
     )
     await db.execute(stmt)
+    if lookback_days >= 1200:
+        from app.assessments.decision_grades import capture_returns
+        await capture_returns(db, ticker, rows)
     await db.commit()
 
     logger.info("Upserted %d price rows for %s", len(rows), ticker)

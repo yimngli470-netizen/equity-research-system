@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models.score import StockScore
 from app.models.stock import Stock
+from app.universe.screen import checks
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,10 @@ class ScreenRow(BaseModel):
     total: int
     archetype_rank: int
     archetype_total: int
+    screen_note: str | None
+    close_day: date | None
+    checked_on: date
+    active: bool
 
 
 @router.get("/screen", response_model=list[ScreenRow])
@@ -78,6 +83,7 @@ async def screen(
         )
     ).all()
 
+    eligibility = await checks(db, rows, datetime.now(timezone.utc))
     scored = sorted(
         ({"stock": s, "score": sc} for s, sc in rows),
         key=lambda r: r["score"].composite_score, reverse=True,
@@ -97,14 +103,16 @@ async def screen(
         arch_seen[a] = arch_seen.get(a, 0) + 1
         if archetype and a != archetype:
             continue
-        if tier and s.coverage_tier != tier:
+        current_tier = "watchlist" if s.active else s.coverage_tier
+        if tier and current_tier != tier:
             continue
         out.append(ScreenRow(
             ticker=s.ticker, name=s.name, sector=s.sector, archetype=a,
-            archetype_source=s.archetype_source, coverage_tier=s.coverage_tier,
+            archetype_source=s.archetype_source, coverage_tier=current_tier,
             composite_score=round(sc.composite_score, 4), signal=sc.signal, as_of=str(sc.date),
             rank=i + 1, total=total,
             archetype_rank=arch_seen[a], archetype_total=arch_counts[a],
+            **eligibility[s.ticker],
         ))
         if len(out) >= limit:
             break
@@ -117,9 +125,9 @@ async def status(db: AsyncSession = Depends(get_db)):
     """Universe coverage counts + the current/last refresh job + any in-flight promotions."""
     total = (await db.execute(select(func.count()).select_from(Stock))).scalar() or 0
     watchlist = (await db.execute(
-        select(func.count()).select_from(Stock).where(Stock.coverage_tier == "watchlist"))).scalar() or 0
+        select(func.count()).select_from(Stock).where(Stock.active.is_(True)))).scalar() or 0
     universe = (await db.execute(
-        select(func.count()).select_from(Stock).where(Stock.coverage_tier == "universe"))).scalar() or 0
+        select(func.count()).select_from(Stock).where(Stock.active.is_(False), Stock.coverage_tier == "universe"))).scalar() or 0
     scored = (await db.execute(
         select(func.count(func.distinct(StockScore.ticker))))).scalar() or 0
 
@@ -171,6 +179,8 @@ async def refresh(req: RefreshRequest):
     """Kick off a tier-1 batch ingest over the universe (background). One run at a time."""
     if _refresh_job["running"]:
         raise HTTPException(409, "A universe refresh is already running.")
+    _refresh_job.update(running=True, started_at=datetime.now(timezone.utc).isoformat(),
+                        finished_at=None, summary=None, error_count=0)
     asyncio.create_task(_run_refresh(req))
     return {"status": "started",
             "note": f"Tier-1 ingest started (skip_fresh_days={req.skip_fresh_days}). "
@@ -196,8 +206,18 @@ async def _run_promote(ticker: str) -> None:
 async def promote(ticker: str, db: AsyncSession = Depends(get_db)):
     """Promote a universe name to the watchlist + run the full LLM pipeline (background)."""
     ticker = ticker.upper()
-    if _promotions.get(ticker, {}).get("running"):
-        raise HTTPException(409, f"{ticker} is already being promoted.")
+    pair = (await db.execute(select(Stock, StockScore).join(StockScore, StockScore.ticker == Stock.ticker)
+                            .where(Stock.ticker == ticker).order_by(StockScore.date.desc()).limit(1))).first()
+    if not pair or pair[0].coverage_tier != "universe" or pair[0].active:
+        raise HTTPException(409, "Select an uncovered, screened company.")
+    check = (await checks(db, [pair], datetime.now(timezone.utc)))[ticker]
+    if check["screen_note"]:
+        raise HTTPException(409, check["screen_note"])
+    if _refresh_job["running"] or _promotions.get(ticker, {}).get("running"):
+        raise HTTPException(409, "A refresh or promotion is already running.")
+    # Reserve before yielding so simultaneous explicit clicks cannot enqueue twice.
+    _promotions[ticker] = {"running": True, "steps": None,
+                           "started_at": datetime.now(timezone.utc).isoformat(), "finished_at": None}
     asyncio.create_task(_run_promote(ticker))
     return {"status": "started", "ticker": ticker,
             "note": "Full pipeline running (ingest → LLM archetype → agents → score → decision). "

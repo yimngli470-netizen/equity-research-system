@@ -106,6 +106,7 @@ class Settings(BaseSettings):
     # is to keep filings/prices current so post-earnings staleness can be DETECTED; running the
     # analysis stays a manual click (see ingestion/daily_job.py and earnings_watch.py).
     # Set DAILY_DATA_JOB=false to turn it off entirely.
+    discovery_enabled: bool = True
     daily_data_job: bool = True
     daily_data_job_hour: int = 7
     daily_data_job_timezone: str = "America/New_York"

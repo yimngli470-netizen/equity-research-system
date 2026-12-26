@@ -426,12 +426,13 @@ def _check_net_revenue(facts, selected):
                                         f"noninterest income totaling {expected} on {key[2]} in {key[0]}.")
 
 
-def extract_quarters(ticker: str, limit: int | None = None) -> list[EdgarQuarter]:
+def extract_quarters(ticker: str, limit: int | None = None, *, facts: dict | None = None) -> list[EdgarQuarter]:
     """Build the full quarterly financial history for a ticker from EDGAR."""
     cik = get_cik(ticker)
     if cik is None:
         raise ValueError(f"No CIK for ticker {ticker}")
-    facts = fetch_companyfacts(cik)["facts"]
+    if facts is None:
+        facts = fetch_companyfacts(cik)["facts"]
 
     # Banks can report fee revenue under the customer-contracts tag. Use
     # filed total net revenue on its own basis for the entire fiscal year.
@@ -587,7 +588,8 @@ async def ingest_financials_edgar(db: AsyncSession, ticker: str) -> int:
     cik = get_cik(ticker)
     if cik is None:
         raise ValueError(f"No SEC CIK for ticker {ticker}")
-    quarters = await asyncio.to_thread(extract_quarters, ticker)
+    facts = (await asyncio.to_thread(fetch_companyfacts, cik))["facts"]
+    quarters = await asyncio.to_thread(extract_quarters, ticker, facts=facts)
     if not quarters:
         raise ValueError(f"EDGAR returned no quarters for {ticker}")
 
@@ -620,6 +622,8 @@ async def ingest_financials_edgar(db: AsyncSession, ticker: str) -> int:
             Financial.source.is_distinct_from("edgar"),
         )
     )
+    from app.assessments.decision_actuals import capture_actuals
+    await capture_actuals(db, ticker, facts, url)
     await db.commit()
     logger.info("[edgar] upserted %d quarterly financials for %s", len(rows), ticker)
     return len(rows)

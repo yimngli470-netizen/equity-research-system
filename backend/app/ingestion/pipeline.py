@@ -125,6 +125,8 @@ async def ingest_ticker(ticker: str, *, data_only: bool = False) -> IngestionRes
             await ingest_benchmark_prices(db)
         except Exception as e:
             logger.warning("Benchmark (SPY) ingestion failed: %s", e)
+            if data_only:
+                result.warnings.append("benchmark: SPY unavailable")
 
         # Quarterly financials — EDGAR (authoritative filed XBRL, full history) is the
         # source of truth; yfinance is the fallback if EDGAR is unavailable (no CIK,
@@ -135,11 +137,23 @@ async def ingest_ticker(ticker: str, *, data_only: bool = False) -> IngestionRes
             raise
         except Exception as e:
             logger.warning("EDGAR financials failed for %s (%s); falling back to yfinance", ticker, e)
+            if data_only:
+                result.warnings.append("edgar: primary source unavailable")
             try:
                 result.financials = await ingest_financials(db, ticker)
             except Exception as e2:
                 logger.exception("Financials ingestion failed for %s", ticker)
                 result.errors.append(f"financials: {e2}")
+
+        # Full reviews collect disclosures during orchestration. The daily sweep
+        # skips those agents, so check the SEC feed here on the data-only path.
+        if data_only:
+            try:
+                from app.ingestion.earnings_disclosures import ingest_disclosures
+                await ingest_disclosures(db, ticker)
+            except Exception as exc:
+                await db.rollback()
+                result.warnings.append(f"SEC earnings release lookup: {exc}")
 
         # Business-model archetype (roadmap 1.1) — grounded-LLM label computed from the EDGAR
         # financials just ingested. Idempotent: the LLM call only fires once per ticker (or on

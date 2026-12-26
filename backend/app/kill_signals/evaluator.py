@@ -273,6 +273,20 @@ async def evaluate_kill_signals(db: AsyncSession, ticker: str, force: bool = Fal
     if not rows:
         return 0
 
+    from app.kill_signals.observations import archive_evaluations, guidance_only
+    confirmed = []
+    for row in rows:
+        if row["verdict"] != "tripped":
+            continue
+        sig = by_id[row["signal_id"]]
+        if guidance_only(sig.signal, row):
+            row["verdict"] = "approaching"
+        elif not (row["evidence_quote"] or "").strip():
+            row.update(verdict="undetermined", evidence_quote=None, source="unknown", source_url=None)
+        else:
+            confirmed.append(sig.id)
+    tripped_now = [(sig, ev) for sig, ev in tripped_now if sig.id in confirmed]
+    await archive_evaluations(db, ticker, by_id, rows, evidence)
     stmt = insert(KillSignalEvaluation).values(rows)
     stmt = stmt.on_conflict_do_update(
         constraint="uq_kill_eval_signal_period",

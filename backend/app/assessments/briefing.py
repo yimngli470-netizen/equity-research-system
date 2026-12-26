@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 
 from app.assessments.differences import differences
 from app.assessments.history import NY
+from app.assessments.recommendations import attach, members
 from app.assessments.investigation import analyst_reason, investigations
 from app.assessments.performance import distribution_review
 from app.decision.current import current_view, latest_price_target
@@ -23,8 +24,6 @@ from app.models.stock import Stock
 from app.reconciliation.audit import iso, numeric
 
 PRIORITY = ("attention", "investigate", "system", "quiet")
-GUIDANCE = re.compile(r"\b(?:guidance|guides?|guided|outlook|forecasts?|projects?|projected)\b", re.I)
-GUIDANCE_TEST = re.compile(r"\b(?:guidance|outlook|forecast)\b", re.I)
 CASH_CLAIM = re.compile(r"(?:latest reading|currently|actual|current reading)\s+(?:of\s+)?(\d+(?:\.\d+)?)%", re.I)
 
 
@@ -89,8 +88,8 @@ def signal_read(signal):
     quote = latest.get("evidence_quote")
     text = signal["signal"]
     # Warnings about guidance remain watch items. Never silently call them realized breaches.
-    forecast = (not GUIDANCE_TEST.search(text) and bool(GUIDANCE.search(
-        (quote or "") + " " + (latest.get("reasoning") or ""))))
+    from app.kill_signals.observations import guidance_only
+    forecast = guidance_only(text, latest)
     if signal["status"] == "tripped":
         kind = "breach" if quote and latest.get("verdict") == "tripped" and not forecast else "check"
     elif latest.get("verdict") == "approaching":
@@ -283,11 +282,11 @@ async def portfolio_weights(db, today):
     return {t: value / total for t, value in values.items()} if isfinite(total) and total > 0 else stated
 
 
-async def briefing(db, ticker=None):
+async def briefing(db, ticker=None, *, coverage=False):
     """One batch of reads for a portfolio or a single issuer, including failed latest runs."""
     now = datetime.now(NY)
     held = await portfolio_weights(db, now.date())
-    names = [ticker] if ticker else list(held)
+    names = [ticker] if ticker else sorted(set(held) | (await members(db) if coverage else set()))
     labels = dict((await db.execute(select(Stock.ticker, Stock.name).where(Stock.ticker.in_(names)))).all())
     ranked = select(Run.id, func.row_number().over(partition_by=Run.ticker,
         order_by=(Run.event_at.desc(), Run.recorded_at.desc(), Run.id.desc())).label("n")).where(
@@ -301,7 +300,9 @@ async def briefing(db, ticker=None):
     for p in await db.scalars(select(Report).where(Report.run_id.in_(evidence.keys()),
             Report.author.in_(("house", "astra", "opus")), Report.event_at <= now, Report.recorded_at <= now)
             .order_by(Report.attempt)):
-        reports[p.run_id][p.author] = p
+        old = reports[p.run_id].get(p.author)
+        if not old or old.status != "published":
+            reports[p.run_id][p.author] = p
     requests = {}
     for t, rr in runs.items():
         row = rr[0]
@@ -319,8 +320,10 @@ async def briefing(db, ticker=None):
     risks = await risk_rows(db, names)
     periods = defaultdict(list)
     for row in (await db.execute(select(Financial.ticker, Financial.period_end_date, Financial.revenue,
-            Financial.operating_income, Financial.free_cash_flow, Financial.net_income)
-            .where(Financial.ticker.in_(names), Financial.filed_date <= now.date(), Financial.period_end_date <= now.date())
+            Financial.operating_income, Financial.free_cash_flow, Financial.net_income, Financial.eps,
+            Financial.operating_cash_flow)
+            .where(Financial.ticker.in_(names), Financial.filed_date <= now.date(), Financial.period_end_date <= now.date(),
+                   Financial.as_of.is_(None) | (Financial.as_of <= now.date()))
             .order_by(Financial.period_end_date.desc()))).mappings():
         if len(periods[row.ticker]) < 5:
             periods[row.ticker].append(row)
@@ -421,10 +424,11 @@ async def briefing(db, ticker=None):
             changed=change, previous=previous.as_of if previous else None, metrics=metric_rows(periods[t]),
             period=dates[0] if dates else None, risks=signals, implied=implied, disputes=checks[:2],
             next_test=test or concise(checkpoint, 220), next_event=None if test else concise(due, 75),
-            independent=delta_summary(reports[key], distribution), house_publication=house_publication(h),
+            distribution=distribution, independent=delta_summary(reports[key], distribution), house_publication=house_publication(h),
             target=target.get("usd") if body.get("status") == "ready" else None,
             target_day=target.get("date"), reference_only=bool(pending or issue), conditional=conditional,
             driver=concise((body.get("assignment") or {}).get("driver"), 180)))
+    context = await attach(db, results, runs, reports, evidence, periods, now)
     # Within a tier, give a twofold increase in estimated exposure enough weight
     # to outrank a lower-exposure item one urgency step up.
     def order(r):
@@ -436,5 +440,5 @@ async def briefing(db, ticker=None):
         ResearchEvidence.payload["kind"].astext == "weekly_portfolio_review",
         ResearchEvidence.payload["week"].astext <= str(now.date()))
         .order_by(ResearchEvidence.payload["week"].astext.desc()).limit(1))
-    return dict(rows=results, as_of=now.date(), rotation=(rotation or {}).get("week"),
+    return dict(**context, rows=results, as_of=now.date(), rotation=(rotation or {}).get("week"),
                 focus=[t for t in (rotation or {}).get("symbols", []) if t in held])

@@ -13,8 +13,15 @@ router = APIRouter(prefix="/api/track-record", tags=["track-record"])
 
 @router.get("/briefing")
 async def reading_list(db: Annotated[object, Depends(get_db)],
-                       ticker: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9.-]{1,10}$")] = None):
-    return await briefing(db, ticker.upper() if ticker else None)
+                       ticker: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9.-]{1,10}$")] = None,
+                       coverage: bool = False):
+    return await briefing(db, ticker.upper() if ticker else None, coverage=coverage)
+
+
+@router.get("/opportunities")
+async def opportunities(db: Annotated[object, Depends(get_db)]):
+    from app.assessments.opportunities import read_shortlists
+    return await read_shortlists(db)
 
 
 @router.get("/strategies")

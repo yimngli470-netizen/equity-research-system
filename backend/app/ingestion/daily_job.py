@@ -19,7 +19,10 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+
+from app.accountability.store import save_evidence
+from app.monitoring import SWEEP, record_check
 
 from app.config import settings
 from app.database import async_session
@@ -39,35 +42,59 @@ def get_last_run() -> dict | None:
     return _last_run
 
 
-async def run_daily_data_refresh() -> dict:
-    """Refresh market/filing data for every active ticker. ZERO LLM calls by construction."""
+async def run_daily_data_refresh(*, scheduled=False) -> dict:
+    """Only one concurrent sweep, including simultaneous API and scheduled triggers."""
+    # Transaction lock on a dedicated connection. A process exit releases the lock,
+    # while the start receipt and each committed check survive.
+    async with async_session.begin() as guard:
+        acquired = await guard.scalar(text(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended('research:daily-refresh', 0))"))
+        if not acquired:
+            return {"status": "busy"}
+        return await _refresh(scheduled)
+
+
+async def _refresh(scheduled):
     global _last_run
     started = datetime.now(timezone.utc)
-
-    async with async_session() as db:
-        tickers = [
-            t for (t,) in (
-                await db.execute(select(Stock.ticker).where(Stock.active.is_(True)))
-            ).all()
-        ]
+    async with async_session.begin() as db:
+        tickers = list(await db.scalars(
+            select(Stock.ticker).where(Stock.active.is_(True)).order_by(Stock.ticker)))
+        start = dict(kind=SWEEP, status="running", scheduled=scheduled, started_at=started.isoformat(),
+                     tickers=len(tickers), symbols=tickers)
+        run_id = (await save_evidence(db, start)).id
 
     logger.info("[daily] data-only refresh starting for %d ticker(s) — no LLM calls", len(tickers))
 
     from app.ingestion.pipeline import ingest_ticker
 
-    ok, failed = 0, []
+    ok, failed, degraded = 0, [], []
     for ticker in tickers:
+        result = None
         try:
             result = await ingest_ticker(ticker, data_only=True)
-            if result.errors:
-                logger.warning("[daily] %s finished with errors: %s", ticker, "; ".join(result.errors))
-            ok += 1
         except Exception:
-            # One bad ticker must never stop the sweep.
             logger.exception("[daily] refresh failed for %s", ticker)
+        try:
+            async with async_session.begin() as db:
+                receipt = await record_check(db, run_id, ticker, result, scheduled=scheduled)
+            if receipt["status"] == "current":
+                ok += 1
+            else:
+                (failed if receipt["status"] == "blocked" else degraded).append(ticker)
+                logger.warning("[daily] %s %s: %s", ticker, receipt["status"], receipt["reason"])
+        except Exception:
+            # Never count a monitoring failure as healthy or discard earlier observations.
+            logger.exception("[daily] failed to record %s", ticker)
             failed.append(ticker)
+            try:
+                async with async_session.begin() as db:
+                    await record_check(db, run_id, ticker, None, scheduled=scheduled)
+            except Exception:
+                logger.exception("[daily] failed to record outage for %s", ticker)
         await asyncio.sleep(_PAUSE_BETWEEN_TICKERS)
 
+    alert_status = "ok"
     # Report what newly went stale, so the reason for a badge appearing is in the logs.
     try:
         from app.earnings_watch import earnings_alerts
@@ -81,20 +108,26 @@ async def run_daily_data_refresh() -> dict:
     except Exception:
         logger.exception("[daily] earnings-alert summary failed")
         alerts = []
+        alert_status = "unavailable"
 
     finished = datetime.now(timezone.utc)
-    _last_run = {
-        "started_at": started.isoformat(),
-        "finished_at": finished.isoformat(),
-        "tickers": len(tickers),
-        "ok": ok,
-        "failed": failed,
-        "stale_after": [a["ticker"] for a in alerts],
-    }
-    logger.info(
-        "[daily] data-only refresh done in %.0fs — %d ok, %d failed",
-        (finished - started).total_seconds(), ok, len(failed),
-    )
+    status = ("blocked" if failed or alert_status != "ok" else
+              "degraded" if degraded else "current" if tickers else "unknown")
+    summary = dict(start, status=status, run_id=run_id, finished_at=finished.isoformat(), ok=ok,
+                   failed=failed, degraded=degraded, alert_status=alert_status,
+                   stale_after=[a["ticker"] for a in alerts] if alert_status == "ok" else None)
+    async with async_session.begin() as db:
+        await save_evidence(db, summary)
+    _last_run = summary
+    logger.info("[daily] refresh done in %.0fs — %d ok, %d degraded, %d failed",
+                (finished - started).total_seconds(), ok, len(degraded), len(failed))
+
+    if scheduled:
+        try:
+            from app.assessments.opportunities import capture_close
+            await capture_close()
+        except Exception:
+            logger.exception("[daily] could not capture the weekly opportunity list")
     return _last_run
 
 
@@ -136,7 +169,7 @@ def start_scheduler() -> None:
     _scheduler.add_job(
         run_daily_data_refresh,
         CronTrigger(hour=settings.daily_data_job_hour, minute=0, timezone=settings.daily_data_job_timezone),
-        id="daily_data_refresh",
+        id="daily_data_refresh", kwargs={"scheduled": True},
         # If the container was down at the trigger time, run once on the next opportunity rather
         # than firing a backlog of missed runs.
         misfire_grace_time=3600,

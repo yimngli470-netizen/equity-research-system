@@ -27,11 +27,13 @@ _MIN_CORR_OVERLAP = 40  # trading days of common history before a correlation is
 
 
 # ── CRUD ───────────────────────────────────────────────────────────────────────────────────────
-async def get_account(db: AsyncSession) -> PortfolioAccount:
+async def get_account(db: AsyncSession, *, create=True) -> PortfolioAccount:
     """The cash singleton — created on first access (cash 0)."""
     acct = (await db.execute(select(PortfolioAccount).order_by(PortfolioAccount.id).limit(1))).scalar_one_or_none()
     if acct is None:
         acct = PortfolioAccount(cash=0.0, label="default")
+        if not create:
+            return acct
         db.add(acct)
         await db.commit()
         await db.refresh(acct)
@@ -166,7 +168,7 @@ class BookView:
 async def compute_book(db: AsyncSession, with_correlations: bool = True) -> BookView:
     """The full computed book: weights, sector exposure, P&L, portfolio beta, holding correlations."""
     positions = await list_positions(db)
-    acct = await get_account(db)
+    acct = await get_account(db, create=False)
     cash = float(acct.cash or 0.0)
 
     views: list[PositionView] = []

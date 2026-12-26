@@ -9,6 +9,10 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
+from app.assessments.decision_history import DIRECTION, POLICY, for_row, receipts
+from app.assessments.decision_grades import (frozen_grade, next_close, publication_day, return_receipts,
+                                            scorecard, select_primary)
+from app.assessments.decision_actuals import component_summary
 from app.assessments.history import LINKED_HOUSE_SINCE, requested_authors
 from app.decision.presentation import house_view
 from app.models.accountability import ResearchEvidence
@@ -21,9 +25,8 @@ from app.models.price_target import PriceTarget
 
 NY = ZoneInfo("America/New_York")
 AUTHORS = ("house", "opus", "astra")
-BAND = 0.05
-TOLERANCE = 0.10
-DIRECTION = {"STRONG BUY": 1, "BUY": 1, "HOLD": 0, "REDUCE": -1, "SELL": -1, "STRONG SELL": -1}
+BAND = POLICY["band"]
+TOLERANCE = POLICY["target_tolerance"]
 
 
 def after(day, months):
@@ -235,7 +238,7 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all", *, an
     cutoff = local.date() if local.hour >= 16 else local.date() - timedelta(days=1)
     held = set(await db.scalars(select(PortfolioPosition.ticker)))
     def include(name):
-        return (not ticker or name == ticker.upper()) and (scope == "all" or name in held)
+        return not ticker or name == ticker.upper()
     rows, captured = [], set()
     results = await db.execute(select(AssessmentRun, ResearchEvidence.payload, AssessmentReport)
         .join(ResearchEvidence, ResearchEvidence.id == AssessmentRun.evidence_id)
@@ -261,6 +264,7 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all", *, an
                    AssessmentReport.event_at <= now,
                    ResearchEvidence.payload["request"]["prompt"]["outlook_date"].as_string().is_not(None))))
     from app.assessments.differences import differences
+    requests, publications = await receipts(db, groups.keys())
     reviews = {}
     for run, facts, reports in groups.values():
         if annual and run.id not in annual_runs and not any(
@@ -280,15 +284,24 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all", *, an
         for author in requested_authors(facts):
             p = reports.get(author)
             # Old independent-only releases never requested a linked house publication.
-            if not p and author == "house" and run.as_of < LINKED_HOUSE_SINCE:
+            if not p and author == "house" and run.as_of < LINKED_HOUSE_SINCE and run.id not in requests:
                 continue
             row = row_for(run, p, author, facts, now, annual=annual)
+            request = requests.get(run.id)
+            decision = for_row(publications.get(p.id), annual=annual) if p else None
+            if request:
+                row.update(registered_request=True, held_at_issue=request["held"], decision=decision)
+            if decision:
+                row.update(held_at_issue=decision["held"], day=publication_day(decision),
+                           deferred=bool(decision["abstention"]), rating=decision["original"])
+                if row.get("house_view"):
+                    row["house_view"]["entry"] = decision["entry"]
             row["differences"] = [d for d in notices if not annual or not d.startswith("36-month")]
             if needs_review:
                 row["distribution_review"] = True
             rows.append(row)
     await _show_eps_rechecks(db, rows, groups, now)
-    if vintage == "all" and not annual:
+    if vintage == "all" and not annual and scope == "all":
         old = await db.execute(select(StockDecision, PriceTarget).outerjoin(PriceTarget,
             (StockDecision.ticker == PriceTarget.ticker) & (StockDecision.date == PriceTarget.as_of))
             .where(StockDecision.created_at <= now))
@@ -305,11 +318,22 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all", *, an
                 target=pt.price_target if usable else None, target_day=day_of(method.get("target_date")),
                 reference=pt.price_at if pt else None, reference_day=day_of(method.get("price_date")),
                 attempts=1, issues=method.get("issues") or []))
+    # Select before presentation filters. A change in membership, model or data
+    # availability cannot promote an overlapping or previously ungraded call.
+    for row in rows:
+        if row.get("decision"):
+            row.update(due=after(row["day"], months),
+                       scheduled_entry=next_close(row["day"] + timedelta(days=1)),
+                       scheduled_exit=next_close(after(row["day"], months)))
+    select_primary(rows)
+    if scope == "book":
+        rows = [r for r in rows if r.get("held_at_issue")]
     if vintage == "current":
         keys = {r["key"] for r in rows if r["author"] == "astra" and (
             r["model"] == "gpt-6.3-astra" or not r["model"] and r["day"] >= date(2026, 12, 11))}
         rows = [r for r in rows if r["key"] in keys]
     names = {r["ticker"] for r in rows}
+    frozen = await return_receipts(db, names) if any(r.get("decision") for r in rows) else {}
     bars = defaultdict(dict)
     prices = await db.execute(select(DailyPrice.ticker, DailyPrice.date, DailyPrice.close, DailyPrice.adj_close)
         .where(DailyPrice.ticker.in_(names | {"SPY"}), DailyPrice.date <= cutoff,
@@ -331,6 +355,8 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all", *, an
             continue
         bars_for = bars[r["ticker"]]
         r.update(grade(r, bars_for, bars["SPY"], sessions, months))
+        if r.get("decision"):
+            frozen_grade(r, frozen, cutoff, months)
         financials = quarters[r["ticker"]]
         r["latest_quarter"] = next(iter(financials), None)
         original = day_of(r.get("original_quarter"))
@@ -372,6 +398,11 @@ async def performance(db, months=3, scope="all", ticker="", vintage="all", *, an
             if result.get("restored_notice"):
                 row["differences"].insert(0, result["restored_notice"])
     from .method_scores import score_methods
-    return dict(rows=rows, investigations=research, method_scores=score_methods(rows,groups,bars,sessions),
+    from app.monitoring import monitoring_metrics
+    prospective = scorecard(rows, AUTHORS, cutoff)
+    prospective["components"] = await component_summary(db, rows, cutoff)
+    prospective["monitoring"] = await monitoring_metrics(db, [ticker.upper()] if ticker else None)
+    historical = summarize([r for r in rows if not r.get("registered_request")])
+    return dict(rows=rows, prospective=prospective, historical_summary=historical, investigations=research, method_scores=score_methods(rows,groups,bars,sessions),
                 summary=summarize(rows), months=months, as_of=sessions[-1] if sessions else None,
                 built_at=now, portfolio=sorted(held), band=BAND, tolerance=TOLERANCE)

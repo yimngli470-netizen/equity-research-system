@@ -1,6 +1,7 @@
-from fastapi import APIRouter, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Depends
 from pydantic import BaseModel
 
+from app.database import get_db
 from app.ingestion.pipeline import run_full_ingestion
 
 router = APIRouter(prefix="/api/ingestion", tags=["ingestion"])
@@ -67,8 +68,12 @@ async def daily_refresh(background: BackgroundTasks):
 
 
 @router.get("/daily-refresh/status")
-async def daily_refresh_status():
-    """Result of the most recent daily data refresh, or null if none has run this process."""
-    from app.ingestion.daily_job import get_last_run
+async def daily_refresh_status(db=Depends(get_db)):
+    """Preserve the original summary fields and recover the durable result after a restart."""
+    from app.monitoring import last_refresh, monitoring_summary
 
-    return get_last_run()
+    last = await last_refresh(db)
+    if last is None:
+        return None
+    summary = await monitoring_summary(db)
+    return dict(last, monitoring=summary)

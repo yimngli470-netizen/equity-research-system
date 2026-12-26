@@ -72,7 +72,7 @@ async def delete_position(ticker: str, db: AsyncSession = Depends(get_db)):
 
 @router.get("/cash")
 async def get_cash(db: AsyncSession = Depends(get_db)):
-    acct = await service.get_account(db)
+    acct = await service.get_account(db, create=False)
     return {"cash": acct.cash, "label": acct.label}
 
 
