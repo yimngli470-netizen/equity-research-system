@@ -41,6 +41,7 @@ NORMALIZED_TAX_RATE = .21
 def scenario_summary(scenarios: dict | None) -> dict:
     return {name: {
         "dcf": (s.get("dcf") or {}).get("price_at_horizon"),
+        **({"annual_sbc_ratio": (s.get("dcf") or {}).get("stock_comp_ratio")} if s.get("annual_compensation") else {}),
         **({"check_price": s["check_price"]} if "check_price" in s else {}),
         "dcf_today": (s.get("dcf") or {}).get("fair_value_per_share"),
         "implied_forward_pe": round(s["blended"] / s["eps_at_horizon"], 2)
@@ -356,9 +357,13 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         elif conv is None:
             raise ValueError(conv_meta["reason"])
         compensation_rows = fins[:8]
-        from .compensation import supplement as compensation_supplement
+        from .compensation import annual_basis, supplement as compensation_supplement
         calculation_rows, compensation_proof = compensation_supplement(ticker, compensation_rows, at)
-        sbc_ratio = _stock_comp_ratio(calculation_rows)
+        annual = None if compensation_proof else annual_basis(ticker, fins, at)
+        if annual:
+            compensation_proof, sbc_ratio = annual, annual["ratio"]
+        else:
+            sbc_ratio = _stock_comp_ratio(calculation_rows)
         if compensation_proof:
             method["compensation_evidence"] = compensation_proof
         method["share_funding"] = {"opening_shares": shares, "stock_comp_ratio": sbc_ratio, "reference_price": px.close,
@@ -367,6 +372,10 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             "start": compensation_rows[-1].period_end_date.isoformat(), "end": compensation_rows[0].period_end_date.isoformat(),
             "assumption": "Repurchases are capped at modeled quarterly FCF, with unmet share retirements carried as additional dilution in EPS and DCF. Funding uses a constant reference price. Cash reserves and financing proceeds cannot fund repurchases.",
             "adjustments_by_scenario": {}}
+        if annual:
+            first_year, last_year = sorted(annual["filing"]["annual"])
+            method["share_funding"].update(start=f"{first_year}-01-01", end=f"{last_year}-12-31", source=annual["basis"])
+            method["warnings"].append(annual["basis"])
         e = forecast_economics(stock, f.projections.get("base") or {}, at, cap, debt)
         if e is None:
             raise ValueError("Forecast must cover the next 24 months with complete revenue and earnings data.")
@@ -595,6 +604,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 "revenue_growth": economics.revenue_growth, "operating_margin": economics.operating_margin,
                 "policy": sp.to_dict(), "forecast_adjustments": proj.get("adjustments", []),
                 "funding_adjustments": funding_adjustments, "funded_quarters": qs}
+            if annual:
+                scenarios[name]["annual_compensation"] = True
         if funding_notes:
             method["warnings"].append("Cash-limited buybacks increase ending shares versus the requested path ("
                 + ", ".join(funding_notes) + "). EPS and both valuation legs include this additional dilution.")

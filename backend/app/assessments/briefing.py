@@ -315,13 +315,13 @@ async def briefing(db, ticker=None, *, coverage=False):
     gaps = await investigations(db, requests)
     judge_ids = [r["house"].evidence_id for _, r, _, _ in requests.values()
                  if "house" in r and r["house"].status == "published"]
-    judges = dict((await db.execute(select(ResearchEvidence.id, ResearchEvidence.payload["judge"])
+    packets = dict((await db.execute(select(ResearchEvidence.id, ResearchEvidence.payload)
                                     .where(ResearchEvidence.id.in_(judge_ids)))).all())
     risks = await risk_rows(db, names)
     periods = defaultdict(list)
     for row in (await db.execute(select(Financial.ticker, Financial.period_end_date, Financial.revenue,
             Financial.operating_income, Financial.free_cash_flow, Financial.net_income, Financial.eps,
-            Financial.operating_cash_flow)
+            Financial.operating_cash_flow, Financial.stock_based_comp)
             .where(Financial.ticker.in_(names), Financial.filed_date <= now.date(), Financial.period_end_date <= now.date(),
                    Financial.as_of.is_(None) | (Financial.as_of <= now.date()))
             .order_by(Financial.period_end_date.desc()))).mappings():
@@ -340,12 +340,16 @@ async def briefing(db, ticker=None, *, coverage=False):
             view = current_view(h.verdict, h.body.get("judge_leaning"), h.body.get("report_markdown"),
                                 day, await latest_price_target(db, t))
         body = h.body if h and h.status == "published" else {}
-        judge = (judges.get(h.evidence_id) or {}) if h else {}
+        saved = packets.get(h.evidence_id) if h else None
+        judge = (saved or {}).get("judge") or {}
         if view and view["review"] == "adjusted_eps" and body.get("status") == "ready":
             from app.models.decision import StockDecision
             current = await db.scalar(select(StockDecision).where(
                 StockDecision.ticker == t, StockDecision.date == day))
             view = matching_hold(h, judge, current, await latest_price_target(db, t)) or view
+        if view and view["review"] == "adjusted_eps" and (saved or {}).get("starting_evidence") == run.evidence_id:
+            from app.assessments.eps_recheck import review_hold
+            view = await review_hold(db, t, h, judge, day, diagnose=True) or view
         previous = history[1] if len(history) > 1 else None
         previous_view = dated_view(reports[previous.id].get("house")) if previous else None
         change = compare_views(previous_view, view)
@@ -368,6 +372,7 @@ async def briefing(db, ticker=None, *, coverage=False):
             issue = "A distribution affects the price comparison. Check the share basis."
         if not issue and day and (now.date() - day).days > 35:
             issue = "House research is over 35 days old."
+        evidence_issue = issue
         conditional = challenged_prices(body, judge, view) if t == "GOOGL" and not issue else None
         if conditional:
             checks.insert(0, dict(title="Cash after capital spending",
@@ -423,12 +428,12 @@ async def briefing(db, ticker=None, *, coverage=False):
             reason=reason, urgency=urgency, day=day, key=key, thesis=thesis, view=view, issue=issue,
             changed=change, previous=previous.as_of if previous else None, metrics=metric_rows(periods[t]),
             period=dates[0] if dates else None, risks=signals, implied=implied, disputes=checks[:2],
-            next_test=test or concise(checkpoint, 220), next_event=None if test else concise(due, 75),
+            evidence_issue=evidence_issue, next_test=test or concise(checkpoint, 220), next_event=None if test else concise(due, 75),
             distribution=distribution, independent=delta_summary(reports[key], distribution), house_publication=house_publication(h),
             target=target.get("usd") if body.get("status") == "ready" else None,
             target_day=target.get("date"), reference_only=bool(pending or issue), conditional=conditional,
             driver=concise((body.get("assignment") or {}).get("driver"), 180)))
-    context = await attach(db, results, runs, reports, evidence, periods, now)
+    context = await attach(db, results, runs, reports, evidence, periods, now, packets)
     # Within a tier, give a twofold increase in estimated exposure enough weight
     # to outrank a lower-exposure item one urgency step up.
     def order(r):

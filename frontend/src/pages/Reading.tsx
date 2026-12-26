@@ -15,6 +15,8 @@ type Level = keyof typeof levels;
 type Risk = {kind: string; day?: string; text: string; note?: string};
 type Publication = {day:string; verdict?:string; target:number|null; run:string; issued:string};
 type Current = {
+  pricing?:'rated_only'|'priced'|'withheld'; rating_basis?:string; target_reason?:string;
+  recheck?:string; resolution?:string; eps_diagnostic?:string;
   label:string|null; ownership:string|null; entry:string; reason?:string; blocked:string[]; guard?:string;
   target:number|null; target_day?:string; quote:number|null; quote_day?:string; original_quote:number|null; original_day?:string;
   expected_close?:string; trend:number[]; change_pct:number|null; requested?:string; run_id?:string; issued?:string;
@@ -30,7 +32,7 @@ type Brief = {
   ticker: string; name?: string; day?: string; held: boolean; weight: number | null;
   level: Level; title: string; reason: string; changed?: string; previous?: string; issue?: string;
   thesis?: string; driver?: string; next_test?: string; next_event?: string; period?: string;
-  view?: {label: string; ownership?: string; entry: string; review?: string};
+  view?: {eps_url?:string; eps_filed?:string; label: string; ownership?: string; entry: string; review?: string};
   metrics: [string,string][]; risks: Risk[]; target: number|null; target_day?: string; reference_only: boolean;
   conditional?: {low: number; base: number; high: number; check: number; dcf: number; spending: number; conflict: boolean};
   implied?: {required: number; modeled: number; years: number; price: number; date: string};
@@ -116,6 +118,7 @@ export function ReadingList({holdings}:{holdings?:string[]}) {
           {largest.length===3 && <div className="rd-weight"><strong>{pct(largest.reduce((a,r)=>a+r.weight!,0))}</strong>
             <p>Estimated in {largest.map(x=>x.ticker).join(', ')}. Check shared risks together.</p>
           </div>}
+          <CoverageStatus rows={rows}/>
           <details><summary>Seven-hour reading plan</summary>
             <dl>{[['Scan for changes','40 min'],['One industry theme','90 min'],['Four company reviews','180 min'],
               ['Two disagreements','80 min'],['Risk and strategy','30 min']].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
@@ -147,7 +150,7 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
   // The briefing refreshes independently. Never pair different report dates or targets.
   const pt = decision?.ticker === ticker && decision.date === r.day && c.forecast_id &&
     c.forecast_id === decision.price_target?.method.scenario_packet?.forecast_id ? decision.price_target : null;
-  const eps = pt ? epsNotice(decision) : null;
+  const eps = pt && !c.recheck ? epsNotice(decision) : null;
   const existing = eps && r.issue === 'Adjusted EPS needs comparable issuer figures.' ? null : r.issue;
   const issue = c.reason || existing || (eps && pt?.method?.disagreement ? 'The valuation methods still disagree.' : null);
   const check = pt?.as_of === r.day && pt?.method?.status === 'ready' && !blocked && !band &&
@@ -157,14 +160,14 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
     check.target_date === r.target_day && check.period === r.period ? check : null;
   const hurdle = r.implied;
   const watch = r.risks.find(x=>x.kind!=='monitor');
-  const test = checkup?.test || r.next_test || r.risks[0]?.text;
+  const test = c.resolution || checkup?.test || r.next_test || r.risks[0]?.text;
   const calls = r.independent;
   const same = calls.length===2 && !calls.some(x=>x.blocked) && calls[0].verdict===calls[1].verdict;
   return <section className={'reading rd-company rd-'+r.level} aria-label="Decision brief">
     <div className="rd-context"><strong><i/>{levels[r.level]}</strong><span>Research request · {r.day||'none'}</span>
       <Link to="/portfolio">{r.held ? (r.weight==null?'In portfolio':pct(r.weight)+(c.position==='estimated'?' estimated':' weight')):'Portfolio'} ↗</Link></div>
     <div className={fundamental ? 'rd-verdict rd-paired' : 'rd-verdict'}>
-      <div><span>Ownership · 1–3 years</span><b>{c.ownership||'Unrated'}</b><small>{c.label?'House · '+c.label:'No current rating'}</small></div>
+      <div><span>Ownership · 1–3 years</span><b>{blocked ? 'Under review' : c.ownership||'Unrated'}</b><small>{c.label?'House · '+c.label:'No current rating'}</small></div>
       <div><span>New entry</span><b>{c.entry}</b><small>Close {price(c.quote)} · {day(c.quote_day)}</small></div>
       {fundamental ? <>
         <div><span>12m fundamental value</span><b>{price(fundamental.value)}</b>
@@ -172,13 +175,24 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
         <div><span>12m market target</span><b>{price(r.target)}</b>
           <small>Weighted · due {c.target_day}</small></div>
       </> : band ? <div><span>12-month scenarios</span><b>${Math.round(band.low)}–${Math.round(band.high)}</b>
-        <small>Unweighted range</small></div> :
+        <small>Reference only · target withheld</small></div> :
         <div><span>12-month target</span><b>{price(c.target)}</b><small>{c.target_day?'Due '+c.target_day:'Withheld'}</small></div>}
       <div><span>Next check</span><b>{r.next_event?.match(/\d{4}-\d\d-\d\d/)?.[0]|| (r.issue?'Data review':'Next filing')}</b><small>{r.period?'Financials to '+r.period:'Check source dates'}</small></div>
     </div>
 
     {check?.status === 'unavailable' && <p className="rd-notice"><b>Fundamental value unavailable</b> {check.reason}</p>}
     {issue && <div className="rd-notice"><b>Review</b> {issue}</div>}
+    {c.rating_basis && <div className="rb-explain">
+      <b>Rating only</b> {c.rating_basis} {c.target_reason}
+    </div>}
+    {c.eps_diagnostic && issue!==c.eps_diagnostic && <div className="rb-explain">
+      <b>EPS evidence</b> {c.eps_diagnostic}
+    </div>}
+    {c.recheck && <div className="rb-explain">
+      <b>EPS rechecked</b> {c.recheck} The original report is unchanged.{' '}
+      {r.view?.eps_url?.startsWith('https://www.sec.gov/Archives/edgar/data/') &&
+        <a href={r.view.eps_url} target="_blank" rel="noreferrer">Filing · {r.view.eps_filed} ↗</a>}
+    </div>}
     {(c.original_day || outside) && <div className="rb-basis">
       {c.original_day && <>House analysis used <b>{price(c.original_quote)}</b> on {c.original_day}. </>}
       {fundamental && 'The cash estimate tests assumptions. It does not forecast a price decline. '}
@@ -188,7 +202,7 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
       <div>
         <h3>{r.thesis?'Investment thesis':'What to verify'}</h3>
         <p className="rd-thesis">{r.thesis||r.driver||'No linked house thesis. The full research history is below.'}</p>
-        {r.changed && <div className="rd-change"><b>Since {day(r.previous)}</b> {r.changed}</div>}
+        {r.changed && !c.recheck && <div className="rd-change"><b>Since {day(r.previous)}</b> {r.changed}</div>}
         {watch && !r.issue?.includes('cash') && <RiskWatch risk={watch}/>}
         {hurdle && !r.issue && <section className="rd-hurdle">
           <h3>What the price assumes</h3>
@@ -201,7 +215,7 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
         <h3>{checkup ? 'The key question' : r.disputes.length?'What divides the estimates':'What matters most'}</h3>
         {checkup ? <><b>{checkup.question}</b><p>{checkup.finding}</p></> : r.disputes.length ? r.disputes.map((g,i)=><div key={i}><b>{g.title}</b><p>{g.driver}</p></div>)
           : <p>{r.driver||r.risks[0]?.text||'No same-run disagreement available.'}</p>}
-        {test && <><h3>What would change the view</h3><p>{test}</p></>}
+        {test && <><h3>{c.resolution ? 'What needs to clear' : 'What would change the view'}</h3><p>{test}</p></>}
         {checkup && <details className="rb-checks"><summary>{checkup.status==='limited'?'Model limits and evidence':'Assumptions and calculations'}</summary>
           <p>{checkup.basis}</p>
           {checkup.checks.map((x,i)=><p key={i}><b>{x.label} · {x.value}</b><br/>{x.detail}</p>)}
@@ -274,7 +288,7 @@ function Comparison({rows}:{rows:Brief[]}) {
         <th>Opus</th><th>Astra</th></tr></thead>
         <tbody>{sorted.map(r=> <tr key={r.ticker}>
           <th><Link to={link(r.ticker)}>{r.ticker}</Link><small>{r.held?'Holding':'Watchlist'}</small></th><td>{r.day||'—'}</td>
-          {!years && <><td>{price(r.current.target)}<small>{r.current.label||'Withheld'}</small></td>
+          {!years && <><td>{price(r.current.target)}<small>{houseLabel(r.current)}</small></td>
             <td>{r.current.entry}</td><td>{price(r.current.street)}</td></>}
           {['opus','astra'].map(a=>{
             const item = r.independent.find(x=>x.author===a);
@@ -343,15 +357,38 @@ function Opportunities() {
   </section>;
 }
 
+function houseLabel(c:Current) {
+  if (!c.label) return 'Withheld';
+  if (c.pricing==='rated_only') return c.label+' · rating only';
+  return c.label+(c.recheck?' · EPS rechecked':'');
+}
+
+function CoverageStatus({rows}:{rows:Brief[]}) {
+  const heldBack = rows.filter(r=>!r.current.label);
+  const opinions = rows.filter(r=>r.current.label && r.current.target==null);
+  const targets = rows.filter(r=>r.current.label && r.current.target!=null);
+  return <div className="rb-status">
+    <p><strong>{targets.length + opinions.length} House ratings</strong> · {targets.length} with targets · {rows.filter(r=>r.current.entry==='Eligible').length} eligible entries</p>
+    {([['Ratings withheld',heldBack],['Ratings without targets',opinions]] as const).map(([title,items])=>
+      items.length>0 && <details key={title}>
+        <summary>{title} <b>{items.length}</b></summary>
+        {items.map(r=><Link key={r.ticker} to={link(r.ticker)}>
+          <strong>{r.ticker}{r.current.label && ' · '+r.current.label} ↗</strong>
+          <span>{r.current.label ? r.current.target_reason : r.current.reason}</span>
+        </Link>)}
+      </details>)}
+  </div>;
+}
+
 function PriorityRow({r}:{r:Brief}) {
   const warning = r.risks.find(x=>x.kind!=='monitor');
   const question = r.investigation?.question;
-  const why = r.monitoring.changes[0]?.message || (warning?r.reason:r.changed||r.current.reason||r.reason);
+  const why = r.monitoring.changes[0]?.message || (warning?r.reason:r.current.reason||r.current.target_reason||r.changed||r.reason);
   return <Link className={'rd-row rd-'+r.level} to={link(r.ticker)}>
     <div><b>{r.ticker}</b><small>{r.held?(r.weight==null?'Held':pct(r.weight)+(r.current.position==='estimated'?' est.':'')):'Watchlist'}</small></div>
     <div><strong><i/>{!warning && !r.changed && !r.monitoring.changes.length && question && r.current.issued ? question : r.title}</strong>
-      <p>{why}</p><small className="rb-inline-label">{r.current.label||'Withheld'} · {day(r.day)}</small></div>
-    <div className="rd-date">{r.current.label||'Withheld'}<small>{day(r.day)} →</small></div>
+      <p>{why}</p><small className="rb-inline-label">{houseLabel(r.current)} · {day(r.day)}</small></div>
+    <div className="rd-date">{houseLabel(r.current)}<small>{day(r.day)} →</small></div>
   </Link>;
 }
 
@@ -389,7 +426,7 @@ export function Today() {
       </section>
       <aside className="rd-side">
         <h3>Evidence check</h3><h2>{monitored.length} of {rows.length} checked</h2>
-        <p>{rows.filter(r=>r.current.label).length} current House ratings · {rows.filter(r=>r.current.entry==='Eligible').length} eligible entries</p>
+        <CoverageStatus rows={rows}/>
         <p>{monitored.filter(r=>r.monitoring.status==='degraded').length} partial checks · {rows.length-monitored.length} unconfirmed or blocked</p>
         <p>{monitoring.last_run?'Last refresh '+at(monitoring.last_run.finished_at)+' · '+monitoring.last_run.status:'No completed refresh recorded yet.'}</p>
         <p>{monitoring.enabled?'Next check '+at(monitoring.next_due):'Daily monitoring off'}</p>

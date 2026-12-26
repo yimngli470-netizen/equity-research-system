@@ -125,3 +125,12 @@
  .rb-today .rd-row{grid-template-columns:65px minmax(0,1fr)}
  .rb-today .rd-split .rd-side{order:2}
 }
+.rb-explain {padding:12px 20px;font-size:13px;line-height:1.6;background:var(--surface);border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.rb-explain b {margin-right:6px;color:var(--accent)}
+.rb-status {grid-column:1/-1;min-width:0}
+.rd-side .rb-status details {margin:0;border-bottom:1px solid var(--border)}
+.rb-status summary {cursor:pointer;padding:10px 0}
+.rb-status summary b {float:right;font-variant-numeric:tabular-nums}
+.rd-side .rb-status a {display:block;margin:0 0 12px;line-height:1.5}
+.rb-status a span {display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.rd-date {white-space:normal;max-width:14ch}

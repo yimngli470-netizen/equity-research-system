@@ -199,6 +199,25 @@ def peer_check(audit, method, cases, packet):
         audit.compare("peer_pe", name+" multiple price", c["multiple"], c["eps_at_horizon"]*adjusted, .00501)
 
 
+def annual_compensation_check(audit, method, cases, packet):
+    from app.valuation_model.compensation import ANNUAL_POLICY, annual_ratio
+    proof = method.get("compensation_evidence") or {}
+    reviewed = packet.get("compensation_evidence") or {}
+    if (ANNUAL_POLICY not in (proof.get("policy"), reviewed.get("policy"))
+            and not any("annual_sbc_ratio" in c for c in cases.values())):
+        return
+    ratio = annual_ratio(proof)
+    data = proof["filing"]
+    if (proof != reviewed or proof["source"] != data["source"] or proof["captured"] != data["captured"]
+            or data["through"] != method["financial_end"] or iso(data["captured"]) > iso(method["valuation_date"])
+            or (iso(method["valuation_date"]) - iso(data["through"])).days > 150):
+        raise ValueError("Annual award expense differs from reviewed filing or forecast date")
+    audit.compare("annual_sbc", "Reviewed award expense / sales", proof["ratio"], ratio, 1e-10)
+    audit.compare("annual_sbc", "Funding expense / sales", method["share_funding"]["stock_comp_ratio"], ratio, 1e-10)
+    for name, case in cases.items():
+        audit.compare("annual_sbc", name + " DCF award expense / sales", case["annual_sbc_ratio"], ratio, 1e-10)
+
+
 def pricing(audit, value, judge):
     method = value.get("method") or {}
     ready = method.get("status") == "ready"
@@ -214,6 +233,7 @@ def pricing(audit, value, judge):
         audit.add("block", "cases", "Missing a complete set of scenario prices.")
         return
     try:
+        annual_compensation_check(audit, method, cases, packet)
         peer_check(audit, method, cases, packet)
         if method.get("operating_check") or packet.get("operating_check"):
             evidence = method["operating_check"]

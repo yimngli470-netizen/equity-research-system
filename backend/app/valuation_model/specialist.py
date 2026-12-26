@@ -219,3 +219,36 @@ async def specialist_check(db, ticker, route, today=None):
         # Never expose private paths or raw input records through validation messages.
         detail = str(exc) if type(exc) is ValueError and str(exc).endswith(".") else "Check the dated source inputs."
         return dict(title="Specialist check unavailable", summary=detail, unavailable=True)
+
+
+def instrument_basis(reference, ticker, route, today):
+    """Describe verified source dates separately from any illustrative price cases."""
+    if not reference or reference.get("unavailable"):
+        return None
+    kind = "foreign" if route.get("reporting_currency") else route.get("profile")
+    if kind not in ("fund", "bank", "foreign"):
+        return None
+    outlook = reference.get("outlook") or {}
+    assumptions = outlook.get("assumptions") or {}
+    through = date.fromisoformat(reference["through"])
+    # A dated concentration observation can still describe an ETF's holdings
+    # even when a more recent exchange close has made its NAV premium historical.
+    basis = dict(ticker=ticker, kind=kind, through=str(through), captured=reference.get("captured"),
+                 source=reference.get("source_hash"), plan=outlook.get("inputs_hash"),
+                 historical=outlook.get("historical", True), period=assumptions.get("period"),
+                 latest_close=outlook.get("latest_close"), valid=False)
+    if (outlook.get("role") != "sensitivity_only" or assumptions.get("ticker") != ticker
+            or assumptions.get("kind") != kind or not basis["source"] or not basis["plan"]
+            or not basis["period"] or not 0 <= (today-through).days <= 31):
+        return basis
+    period = date.fromisoformat(basis["period"])
+    if kind == "fund":
+        weight = reference.get("top_two_weight")
+        if (reference.get("weights_date") != str(period) or not 0 <= (today-period).days <= 120
+                or not weight or not 0 < weight <= 1):
+            return basis
+        basis["concentration"] = weight
+    elif not 0 <= (today-period).days <= 150 or basis["historical"]:
+        return basis
+    basis["valid"] = True
+    return basis

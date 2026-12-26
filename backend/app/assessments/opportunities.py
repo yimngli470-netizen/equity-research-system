@@ -47,6 +47,8 @@ def screen(row, quarters, profile):
                 period=row["period"], house=c["label"], entry=c["entry"])
     if row["held"]:
         return dict(base, reason="Already held. Review in Portfolio.")
+    if c.get("rating_basis") or c.get("recheck"):
+        return dict(base, reason="A research-only opinion cannot qualify this name for the shortlist.")
     if row.get("distribution"):
         return dict(base, reason="Distribution needs a verified share basis.")
     if row["monitoring"]["status"] not in ("current", "degraded"):

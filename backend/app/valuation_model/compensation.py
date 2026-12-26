@@ -1,7 +1,8 @@
 """Optional dated filing evidence for gaps in cash-flow SBC.
 
-The alternative expense tag is NOT interchangeable in general. Require two
-reconciled annual bridges and discrete quarterly confirmation. Keep the original
+Quarterly substitution requires two reconciled annual bridges and discrete
+quarterly confirmation. A separate reviewed annual forecast proxy never
+substitutes a quarterly expense. Keep the original
 statement rows intact, and use the evidence only after the observation date.
 """
 from datetime import date, timedelta
@@ -140,6 +141,8 @@ def evidence_marker(ticker):
     if not re.fullmatch(r"[A-Z0-9.-]{1,15}", ticker):
         return None
     path = ROOT / (ticker + ".compensation.json")
+    if not path.is_file() and ticker in ANNUAL_DIGESTS:
+        path = ROOT / (ticker + ".annual.json")
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
@@ -159,3 +162,67 @@ def supplement(ticker, rows, at):
     except (KeyError, TypeError, AttributeError, OSError, ValueError) as exc:
         raise ValueError("Refresh and reconcile the dated stock-compensation evidence.") from exc
     return adjusted, dict(proof, sha256=hashlib.sha256(raw).hexdigest())
+
+
+# Exception for issuers reporting only award-type annual expense. A new filing
+# requires independent review of whether award types still exhaust the note.
+ANNUAL_DIGESTS = {"ETN": "0f441655a73d485e854d84bfc69b31cf3cc37557dd60dc04d725bdf75cb151d4"}
+ANNUAL_POLICY = "annual-sbc-1"
+
+
+def annual_ratio(proof):
+    """Recompute the annual expense assumption from the original reviewed filing packet."""
+    data = proof["filing"]
+    canonical = (json.dumps(data, sort_keys=True, indent=2) + "\n").encode()
+    digest = hashlib.sha256(canonical).hexdigest()
+    if (proof["policy"] != ANNUAL_POLICY or digest != proof["sha256"]
+            or digest != ANNUAL_DIGESTS.get(data["ticker"])):
+        raise ValueError("Unreviewed annual compensation evidence.")
+    sales, expense, ids = 0, 0, set()
+    for year in data["annual"].values():
+        if len(year["awards"]) != 3 or (number(year["sales"]) or 0) <= 0:
+            raise ValueError("Incomplete annual compensation note.")
+        sales += year["sales"]
+        for award in year["awards"].values():
+            if (number(award["expense"]) or 0) <= 0 or award["fact"] in ids:
+                raise ValueError("Invalid or repeated award expense.")
+            expense += award["expense"]
+            ids.add(award["fact"])
+    if len(ids) != 6 or not 0 < expense < sales:
+        raise ValueError("Annual compensation bridge requires two complete years.")
+    return expense / sales
+
+
+def annual_basis(ticker, rows, at):
+    """Use a dated two-year sales-weighted forecast assumption only for a complete disclosure gap."""
+    if ticker not in ANNUAL_DIGESTS or len(rows) < 11 or any(
+            r.stock_based_comp is not None for r in rows[:11]):
+        return None
+    path = ROOT / (ticker + ".annual.json")
+    if not path.is_file():
+        return None
+    try:
+        raw = path.read_bytes()
+        data = json.loads(raw)
+        proof = dict(policy=ANNUAL_POLICY, filing=data, sha256=hashlib.sha256(raw).hexdigest())
+        ratio = annual_ratio(proof)
+        through, captured = date.fromisoformat(data["through"]), date.fromisoformat(data["captured"])
+        if (ticker != data["ticker"] or not through <= captured <= at or (at - through).days > 150
+                or through != rows[0].period_end_date or str(rows[0].filed_date) != "2026-11-03"
+                or str(rows[3].filed_date) != data["filed"]):
+            raise ValueError("Review the annual compensation evidence date.")
+        for i, r in enumerate(rows[:11]):
+            fy, q = 2024 + (10-i)//4, (10-i)%4 + 1
+            if (r.ticker != ticker or r.source != "edgar"
+                    or r.source_url != "https://data.sec.gov/api/xbrl/companyfacts/CIK0001551182.json"
+                    or r.period != f"Q{q} FY{fy}" or r.period_end_date != date(fy, q*3, 31 if q in (1, 4) else 30)
+                    or not r.period_end_date <= r.filed_date <= captured or (number(r.revenue) or 0) <= 0):
+                raise ValueError("Annual stock compensation requires the same issuer and consecutive fiscal disclosures.")
+        for fy, start in (("2025", 3), ("2024", 7)):
+            if sum(r.revenue for r in rows[start:start+4]) != data["annual"][fy]["sales"]:
+                raise ValueError("Annual sales differ from the filed quarters.")
+        return dict(proof, ratio=ratio, source=data["source"], captured=str(captured),
+                    basis=f"FY2024–25 award expense / sales ({ratio:.3%}) from 10-K Note 14. "
+                          "Forecast proxy only. Quarterly expense is unavailable.")
+    except (KeyError, TypeError, AttributeError, OSError, ValueError) as exc:
+        raise ValueError("Refresh and reconcile annual stock-compensation evidence.") from exc

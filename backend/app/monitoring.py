@@ -58,7 +58,7 @@ def _error_code(message):
     return "unavailable"
 
 
-def feed_health(result, checked, price_day, quarter, previous):
+def feed_health(result, checked, price_day, quarter, previous, *, fund_basis=None):
     """A cached row, zero required rows or an optional 402 is never a successful sweep."""
     at = checked.astimezone(NY)
     day = completed(checked)
@@ -106,6 +106,22 @@ def feed_health(result, checked, price_day, quarter, previous):
         feeds[key] = dict(required=required, state=state, rows=counts.get(key), last_success_at=success)
         if key in failures:
             feeds[key]["reason"] = (f"Last verified {success[:10]}." if success else "No verified check yet.")
+    if fund_basis is not None:
+        # Validate the fund snapshot independently on every sweep. No issuer
+        # earnings feed is a substitute for holdings, sponsor NAV or fees.
+        ok = bool(result is not None and fund_basis.get("valid")
+                  and fund_basis.get("kind") == "fund" and day
+                  and fund_basis.get("latest_close") == day.isoformat())
+        key = "fund_holdings"
+        feeds[key] = dict(required=True, state="ok" if ok else "unverified", rows=int(ok),
+                          last_success_at=checked.isoformat() if ok else previous.get(key, {}).get("last_success_at"),
+                          as_of=fund_basis.get("period"), nav_date=fund_basis.get("through"))
+        if ok:
+            # Keep a missing earnings feed visible as degraded. Price, FX and
+            # disclosure failures remain binding even on a non-operating fund.
+            feeds["financials"]["required"] = False
+        else:
+            failures[key] = "unverified"
     required_errors = [k for k in failures if feeds[k]["required"]]
     status = "blocked" if required_errors else "degraded" if failures else "current"
     errors = required_errors or list(failures)
@@ -126,6 +142,9 @@ def evidence_changes(old, new):
     if old is None:
         return []
     items = []
+    if new.get("fund_inputs") and old.get("fund_inputs") != new["fund_inputs"]:
+        items.append(dict(kind="fund_inputs", period=new["fund_inputs"]["period"],
+                          message="Fund holdings, NAV reference or scenario inputs changed. Recheck the fund thesis."))
     earlier, current = _quarters(old), _quarters(new)
     if earlier and current and max(current) < max(earlier):
         items.append(dict(kind="correction", period=max(earlier),
@@ -193,21 +212,33 @@ async def record_check(db, run_id, ticker, result, *, checked=None, scheduled=Fa
         packet = await starting_evidence(db, stock, checked.astimezone(NY).date())
     financials = [{k: v for k, v in q.items() if k != "as_of"} for q in packet.get("financials", [])]
     period = financials[0]["period_end_date"] if financials else None
-    status, reason, feeds = feed_health(result, checked, price_day, period, previous.get("feeds", {}))
+    from app.valuation_model.routes import route_for
+    route = route_for(ticker) or {}
+    fund_basis = None
+    if route.get("profile") == "fund":
+        from app.valuation_model.specialist import instrument_basis, specialist_check
+        today = checked.astimezone(NY).date()
+        ref = await specialist_check(db, ticker, route, today) if result is not None else None
+        fund_basis = instrument_basis(ref, ticker, route, today) or {}
+    status, reason, feeds = feed_health(result, checked, price_day, period, previous.get("feeds", {}),
+                                        fund_basis=fund_basis)
+    verified = feeds["fund_holdings" if fund_basis is not None else "financials"]["state"] == "ok"
     new_changes, readings = [], {}
     pending = previous.get("pending", [])
     # Financial observations remain useful during a quote outage. A failed financial
     # refresh must never replace the last complete financial observation.
-    if feeds["financials"]["state"] == "ok":
+    if verified:
         snapshot = dict(kind=OBSERVATION, ticker=ticker, financials=financials,
                         issuer_disclosures=await house_disclosures(db, ticker, checked.astimezone(NY).date()),
                         conditions=await observed_conditions(db, ticker))
+        if fund_basis is not None:
+            snapshot["fund_inputs"] = {k: fund_basis[k] for k in ("period", "source", "plan", "through")}
         observation_id = (await save_evidence(db, snapshot)).id
         readings = _readings(snapshot)
         if observation_id != prior_id:
             new_changes = [dict(item, observed_at=checked.isoformat()) for item in evidence_changes(old, snapshot)]
         pending = new_changes + pending
-    if pending and feeds["financials"]["state"] == "ok":
+    if pending and verified:
         latest = (await _published(db, [ticker], checked)).get(ticker)
         pending = _unresolved(pending, latest, financials)
     held = await db.scalar(select(PortfolioPosition.id).where(PortfolioPosition.ticker == ticker)) is not None

@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 from functools import lru_cache
 
 import httpx
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -581,6 +581,53 @@ def capture_day(at: datetime) -> date:
     return at.astimezone(ZoneInfo("America/New_York")).date()
 
 
+def _fetch_inline(cik, facts, previous, end, today):
+    """Read only the SEC's identified primary accession. No redirects or vendor fallback."""
+    from app.ingestion.edgar_inline import MAX_BYTES, filing, reconcile
+    with httpx.Client(headers={"User-Agent": SEC_UA}, timeout=25, follow_redirects=False) as client:
+        submissions = client.get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json").raise_for_status().json()
+        if int(submissions["cik"]) != cik:
+            raise ValueError("Wrong issuer in the SEC submissions response.")
+        found = filing(submissions["filings"]["recent"], cik, end, today)
+        if not found:
+            return None
+        filed, url = found
+        time.sleep(0.2)
+        xml = bytearray()
+        with client.stream("GET", url) as response:
+            response.raise_for_status()
+            for chunk in response.iter_bytes(chunk_size=65536):
+                if len(xml) + len(chunk) > MAX_BYTES:
+                    raise ValueError("Inline statement exceeds size limit.")
+                xml.extend(chunk)
+    data = reconcile(bytes(xml), cik, facts, previous, end)
+    return EdgarQuarter(period_end_date=end, filed_date=filed, **data), url
+
+
+async def _next_inline_quarter(db, ticker, cik, facts, previous, today):
+    """Attempt a single missing interim when an issuer release proves a reporting gap."""
+    if previous.fp not in ("Q1", "Q2") or (today - previous.period_end_date).days < 80:
+        return None
+    from app.ingestion.earnings_disclosures import earnings_evidence
+    try:
+        docs = await earnings_evidence(db, ticker, today)
+        ends = {date.fromisoformat(d["period_end"]) for d in docs if d.get("kind") == "earnings_release"
+                and d.get("period_end") and (d.get("source_url") or "").startswith(
+                    f"https://www.sec.gov/Archives/edgar/data/{cik}/")
+                and previous.period_end_date < date.fromisoformat(d["period_end"])
+                <= date.fromisoformat(d["date"]) <= today}
+        if len(ends) != 1:
+            return None
+        end = ends.pop()
+        if not 80 <= (end - previous.period_end_date).days <= 101:
+            return None
+        return await asyncio.to_thread(_fetch_inline, cik, facts, previous, end, today)
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, ArithmeticError, AttributeError) as exc:
+        # Do not prevent verified historical data from refreshing or mark the gap complete.
+        logger.warning("[edgar] %s next inline statement unverified (%s)", ticker, type(exc).__name__)
+        return None
+
+
 async def ingest_financials_edgar(db: AsyncSession, ticker: str) -> int:
     """Upsert the full EDGAR quarterly history into `financials` with provenance,
     then remove any stale non-EDGAR (yfinance) rows for the ticker so the ~2-day
@@ -588,7 +635,8 @@ async def ingest_financials_edgar(db: AsyncSession, ticker: str) -> int:
     cik = get_cik(ticker)
     if cik is None:
         raise ValueError(f"No SEC CIK for ticker {ticker}")
-    facts = (await asyncio.to_thread(fetch_companyfacts, cik))["facts"]
+    company = await asyncio.to_thread(fetch_companyfacts, cik)
+    facts = company["facts"]
     quarters = await asyncio.to_thread(extract_quarters, ticker, facts=facts)
     if not quarters:
         raise ValueError(f"EDGAR returned no quarters for {ticker}")
@@ -609,11 +657,33 @@ async def ingest_financials_edgar(db: AsyncSession, ticker: str) -> int:
         for q in quarters
     ]
 
+    # Company Facts can lag a joint filer's original 10-Q for months. Bridge
+    # only an absent row. Never patch a partial quarter or the raw facts archive.
+    extra = None
+    if str(company.get("cik", "")).lstrip("0") == str(cik):
+        last = max(quarters, key=lambda item: item.period_end_date)
+        if last.fp in ("Q1", "Q2") and (today - last.period_end_date).days >= 80:
+            existing = await db.scalar(select(Financial.id).where(
+                Financial.ticker == ticker, Financial.source == "edgar",
+                Financial.period_end_date > last.period_end_date).limit(1))
+            if not existing:
+                extra = await _next_inline_quarter(db, ticker, cik, facts, last, today)
+
     stmt = insert(Financial).values(rows)
     update_cols = {c: getattr(stmt.excluded, c) for c in
                    ("period", "filed_date", *_EDGAR_FIELDS, "source", "source_url", "as_of")}
     stmt = stmt.on_conflict_do_update(constraint="uq_fin_ticker_period", set_=update_cols)
     await db.execute(stmt)
+    added = 0
+    if extra:
+        q, filing_url = extra
+        single = insert(Financial).values(ticker=ticker, period=q.label, period_end_date=q.period_end_date,
+                   filed_date=q.filed_date, source="edgar", source_url=filing_url, as_of=today,
+                   **{f: getattr(q, f) for f in _EDGAR_FIELDS})
+        # A concurrent ingest wins. Never upsert an alternative interpretation of an existing period.
+        result = await db.scalar(single.on_conflict_do_nothing(constraint="uq_fin_ticker_period")
+                                 .returning(Financial.id))
+        added = int(result is not None)
 
     # Drop stale rows from the previous source (date offset means they won't have conflicted).
     await db.execute(
@@ -625,5 +695,5 @@ async def ingest_financials_edgar(db: AsyncSession, ticker: str) -> int:
     from app.assessments.decision_actuals import capture_actuals
     await capture_actuals(db, ticker, facts, url)
     await db.commit()
-    logger.info("[edgar] upserted %d quarterly financials for %s", len(rows), ticker)
-    return len(rows)
+    logger.info("[edgar] upserted %d quarterly financials for %s", len(rows) + added, ticker)
+    return len(rows) + added

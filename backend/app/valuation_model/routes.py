@@ -77,8 +77,11 @@ def directions(route):
                       "competitive share and pricing. The maturity margin applies to that future scale.")
         else:
             extra += (" For DCF, sales at maturity use the three annual sales forecasts grown to maturity "
-                      "at the stable growth rate, then averaged. For the P/E check use the same historical "
-                      "cycle margin on both sides.")
+                      "at the stable growth rate, then averaged. The mid-cycle P/E "
+                      + ("is primary" if profile == "cycle" else "is a cross-check")
+                      + ". It is equivalent to historical price/sales because the same margin cancels. "
+                      "Explain whether target-year revenue represents sustainable volumes and prices "
+                      "and when an inventory or pricing reversal would affect cash generation.")
     return (base + " For EACH scenario include a valuation_inputs object with maturity_year "
             "(integer 5–12 counting from forecast start), basis (specific evidence and rationale "
             "for the persistence or erosion of excess growth and margins)." + extra +

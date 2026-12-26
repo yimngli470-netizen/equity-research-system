@@ -5,6 +5,8 @@ from math import isclose
 
 from sqlalchemy import select
 
+from app.assessments.opinion import opinion_basis, target_problem
+from app.assessments.specialist_review import specialist_review
 from app.assessments.history import LINKED_HOUSE_SINCE, requested_authors
 from app.assessments.performance import after, day_of, distribution_review, positive
 from app.decision.presentation import house_view
@@ -109,7 +111,8 @@ async def publications(db, names, now):
     return result, last_valid
 
 
-def recommendation(row, *, run, facts, reports, periods, price, quote, expected, now, health, scope):
+def recommendation(row, *, run, facts, reports, periods, price, quote, expected, now, health, scope,
+                   basis=None, specialist=None, reviewed_packet=None):
     view = row.get("view") or {}
     h = reports.get("house")
     body = h.body if h and h.status == "published" else {}
@@ -132,15 +135,23 @@ def recommendation(row, *, run, facts, reports, periods, price, quote, expected,
             reasons.append("The published inputs did not reconcile.")
         if not view.get("ownership"):
             reasons.append("The report has no supported ownership thesis.")
-        if row["issue"]:
-            reasons.append(row["issue"])
+        fund_basis = bool(basis and specialist and specialist["current_basis"])
+        # A model exception and an evidence conflict have different scopes.
+        # Suppress only the generic missing-company test for an evidenced fund.
+        evidence_issue = row.get("evidence_issue", row.get("issue"))
+        if evidence_issue and not (fund_basis and evidence_issue == "No current filed financials to compare."):
+            if specialist and evidence_issue == "No current filed financials to compare.":
+                reasons.append(specialist["reason"])
+            else:
+                reasons.append(evidence_issue)
+        if row.get("distribution"):
+            reasons.append("A distribution affects the price comparison. Check the share basis.")
         if revised := _revision(facts, periods):
             reasons.append(revised)
-        if not periods or (now.date() - periods[0]["period_end_date"]).days > 150:
+        if not fund_basis and (not periods or (now.date() - periods[0]["period_end_date"]).days > 150):
             reasons.append("Recent quarterly evidence is missing.")
         if body.get("status") != "ready" or body.get("method_disagreement"):
-            target_error = ("The valuation methods disagree." if body.get("method_disagreement")
-                            else "The House withheld the valuation.")
+            target_error = specialist["reason"] if specialist else target_problem(body)
         elif not linked(body, day, price):
             target_error = "The 12-month target does not match this report's date, quote or forecast."
         else:
@@ -151,8 +162,21 @@ def recommendation(row, *, run, facts, reports, periods, price, quote, expected,
             elif method.get("disagreement") or any(f.get("level") == "block"
                     for f in (method.get("reconciliation") or {}).get("findings", [])):
                 target_error = "The current model checks block this comparison."
-        if view.get("review") or target_error:
-            reasons.append(target_error or "The House deferred this decision for review.")
+        if view.get("review"):
+            review = {"adjusted_eps": "Adjusted EPS needs comparable issuer figures.",
+                      "method_disagreement": "The valuation methods disagree.",
+                      "financial_reconciliation": "The forecast did not reconcile.",
+                      "valuation": "The positive thesis lacks a reviewed price for entry."}
+            note = view.get("eps_diagnostic") or {}
+            if view["review"] == "adjusted_eps" and body.get("method_disagreement"):
+                reasons.append(target_problem(body))
+            if not note.get("resolved") or not body.get("method_disagreement"):
+                reasons.append(note.get("detail") or review.get(view["review"], "The House deferred this decision for review."))
+        if target_error and not basis:
+            reasons.append(target_error)
+        if view.get("eps_explanation") and body.get("status") == "ready" and (
+                not price or (price.method or {}).get("scenario_packet") != reviewed_packet):
+            reasons.append("The calculation changed since the EPS review.")
     if not scope:
         reasons.append("Outside active coverage and holdings.")
     if not quote or quote.date != expected or not positive(quote.close):
@@ -180,21 +204,46 @@ def recommendation(row, *, run, facts, reports, periods, price, quote, expected,
         if gate:
             entry = "Deferred"
     reason = next(iter(reasons), None) or gate
-    return dict(policy="covered-v1", status="current" if opinion else "withheld", label=opinion,
+    if opinion and basis:
+        entry = "Deferred" if opinion == "Hold" else "Avoid"
+    return dict(policy="covered-v2", status="current" if opinion else "withheld", label=opinion,
+                rating_basis=basis if opinion else None, recheck=view.get("eps_explanation") if opinion else None,
+                pricing="rated_only" if basis and opinion else "priced" if opinion else "withheld",
                 ownership=view.get("ownership"), entry=entry, blocked=reasons, reason=reason,
                 guard=gate, quote=quote.close if quote and positive(quote.close) else None,
                 quote_day=quote.date if quote else None, expected_close=expected,
                 original_quote=body.get("price_at"), original_day=body.get("price_date"),
                 target=row["target"] if opinion and not target_error else None,
                 target_day=row["target_day"] if opinion and not target_error else None,
-                target_reason=target_error, run_id=row["key"], requested=run.event_at if run else None,
+                target_reason=target_error, eps_diagnostic=(view.get("eps_diagnostic") or {}).get("detail"),
+                run_id=row["key"], requested=run.event_at if run else None,
                 evidence_id=run.evidence_id if run else None, issued=h.event_at if body else None,
                 report_id=h.id if body else None, attempts=status, as_of=day,
                 change=row["changed"], next_test=row["next_test"], financials_through=row["period"],
                 risk_review=bool(risk), portfolio_action=None)
 
 
-async def attach(db, results, runs, reports, evidence, periods, now):
+def resolution(row, current, periods):
+    """What has to change before the next review can clear this particular block?"""
+    state = current["attempts"]["house"]
+    if state in ("no_request", "not_requested"):
+        return "A full company review must publish a linked House decision before it can be evaluated."
+    if state != "published":
+        return None
+    if current.get("instrument"):
+        return current["next_test"]
+    if (row.get("evidence_issue") or "").startswith("New financials through") and periods:
+        msg = f"Rebuild the forecast and judge review from the {periods[0]['period_end_date']} statements."
+        if all(p.get("stock_based_comp") is None for p in periods):
+            msg += " Separate cash-settled awards from share issuance before estimating dilution."
+        return msg
+    card = row.get("investigation") or {}
+    if current["target_reason"] and not current["target"]:
+        return card.get("test") or row.get("next_test")
+    return None
+
+
+async def attach(db, results, runs, reports, evidence, periods, now, packets):
     from app.monitoring import monitoring_summary
     from app.valuation_model.investigation import investigate
     from app.assessments.position_review import position_context
@@ -224,15 +273,40 @@ async def attach(db, results, runs, reports, evidence, periods, now):
         t, key = r["ticker"], r["key"]
         m = health["tickers"].get(t) or dict(status="unknown", changes=[], jobs={})
         history = histories[t]
-        current_body = reports[key]["house"].body if reports[key].get("house") else {}
+        current_body = (reports[key]["house"].body or {}) if reports[key].get("house") else {}
         original = day_of(current_body.get("price_date"))
-        if original and positive(current_body.get("price_at")) and current_body.get("status") == "ready":
+        if original and positive(current_body.get("price_at")):
             prior = next((p.close for p in history if p.date == original), None)
             if not prior or abs(prior/current_body["price_at"]-1) > .005:
-                r["issue"] = r["issue"] or "Verify the original close and share basis against the saved quote."
-        c = recommendation(r, run=runs[t][0] if runs[t] else None, facts=evidence.get(key, {}),
+                r["evidence_issue"] = "Verify the original close and share basis against the saved quote."
+                r["issue"] = r["issue"] or r["evidence_issue"]
+        run = runs[t][0] if runs[t] else None
+        h = reports[key].get("house")
+        saved = packets.get(h.evidence_id) if h else None
+        facts = evidence.get(key, {})
+        r["investigation"] = checks.get(t)
+        special = specialist_review(t, r, facts, current_body, expected)
+        basis = await opinion_basis(db, r, run, h, saved, prices.get(t), facts, special, now.date())
+        if special:
+            r["next_test"] = special["next_test"]
+            if r["investigation"]:
+                r["investigation"]["checks"].extend(special["checks"])
+        c = recommendation(r, run=run, facts=facts, basis=basis, specialist=special,
+            reviewed_packet=((saved or {}).get("judge") or {}).get("reviewed_scenarios"),
             reports=reports[key], periods=periods[t], price=prices.get(t), quote=quotes.get(t),
             expected=expected, now=now, health=m, scope=t in covered or t in positions)
+        if special:
+            c["instrument"] = special["kind"]
+        if c.get("rating_basis") and (r.get("investigation") or {}).get("compensation_ready"):
+            c["target_reason"] = "The original forecast lacked dilution inputs. A filing estimate is now available."
+        c["resolution"] = resolution(r, c, periods[t])
+        r.pop("evidence_issue", None)
+        if c["rating_basis"]:
+            r["issue"] = None
+            if r["level"] == "system":
+                r.update(level="investigate", reason=c["target_reason"], title="House rating only")
+        elif special and not c["label"] and r["level"] == "system":
+            r.update(issue=special["reason"], reason=special["reason"], title="Evidence needed")
         trend = [p.adj_close for p in history] if len(history) >= 2 and history[-1].date == expected else []
         change = None
         if trend:
