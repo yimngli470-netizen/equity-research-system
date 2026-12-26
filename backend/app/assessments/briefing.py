@@ -436,7 +436,12 @@ async def briefing(db, ticker=None, *, coverage=False):
                       "case assumes it falls next year.")
         if issue and "cash" in issue.lower():
             thesis = None  # The preserved text can repeat the superseded figure.
-        results.append(dict(ticker=t, name=labels.get(t), weight=weight, held=t in held, level=level, title=title,
+        review_test = None
+        assignment = body.get("assignment") or {}
+        if (not evidence_issue and not code and view and (assignment.get("price_model") in ("etn-cycle-2", "amat-equipment-1")
+                or assignment.get("cash_policy") == "2026q3-calendar-v2")):
+            review_test = concise((judge.get("investment_action") or {}).get("review_trigger"), 300)
+        results.append(dict(ticker=t, review_test=review_test, name=labels.get(t), weight=weight, held=t in held, level=level, title=title,
             reason=reason, urgency=urgency, day=day, key=key, thesis=thesis, view=view, issue=issue,
             changed=change, previous=previous.as_of if previous else None, metrics=metric_rows(periods[t]),
             period=dates[0] if dates else None, risks=signals, implied=implied, disputes=checks[:2],

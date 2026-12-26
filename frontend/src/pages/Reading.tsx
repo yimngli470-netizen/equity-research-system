@@ -31,7 +31,7 @@ type Brief = {
   current: Current; monitoring: Health; investigation?:Check; distribution:boolean;
   ticker: string; name?: string; day?: string; held: boolean; weight: number | null;
   level: Level; title: string; reason: string; changed?: string; previous?: string; issue?: string;
-  thesis?: string; driver?: string; next_test?: string; next_event?: string; period?: string;
+  thesis?: string; driver?: string; review_test?: string; next_test?: string; next_event?: string; period?: string;
   view?: {eps_url?:string; eps_filed?:string; label: string; ownership?: string; entry: string; review?: string};
   metrics: [string,string][]; risks: Risk[]; target: number|null; target_day?: string; reference_only: boolean;
   conditional?: {low: number; base: number; high: number; check: number; dcf: number; spending: number; conflict: boolean;
@@ -165,8 +165,9 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
   const watch = r.risks.find(x=>x.kind!=='monitor');
   const funding = band?.funding;
   const model = pt?.method.market_model;
-  const eaton = model?.version === 'etn-cycle-2' && (band || check || pt?.price_target === r.target) && !blocked ? model : null;
-  const test = funding ? 'Check the next spending outlook, operating cash flow and the mix of debt and new shares needed to fund the gap.'
+  const eaton = pt && model?.version === 'etn-cycle-2' && pt.as_of === r.day && pt.price_target === r.target &&
+    !blocked && !issue && (pt.method.status === 'ready' || pt.method.status === 'review_required') ? model : null;
+  const test = !blocked && !issue && r.review_test ? r.review_test : funding ? 'Check the next spending outlook, operating cash flow and the mix of debt and new shares needed to fund the gap.'
     : c.resolution || checkup?.test || r.next_test || r.risks[0]?.text;
   // A historical change in the analyst's entry view must not contradict the live entry guard.
   const reportChange = r.changed?.split(' · ').filter(part =>
@@ -194,6 +195,8 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
     {issue && <div className="rd-notice"><b>Review</b> {issue}</div>}
     {c.rating_basis && <div className="rb-explain">
       {funding ? <><b>Target withheld</b> The base case spends ${funding.shortfall.toFixed(1)}B more than operations generate in the target year. Both market estimates use figures before capital spending.</>
+        : eaton && c.target_reason === 'The judge challenged the modeled scenario range.'
+        ? <><b>Target withheld</b> The base case depends on a higher valuation multiple. The downside case includes years when Eaton owned different businesses.</>
         : <><b>Rating only</b> {c.rating_basis} {c.target_reason}</>}
     </div>}
     {c.eps_diagnostic && issue!==c.eps_diagnostic && <div className="rb-explain">
@@ -230,8 +233,8 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
           <p>At ${band.spending.toFixed(0)}B of assumed 2027 spending, the base case needs ${funding.equity.toFixed(1)}B over three years.
           That would mean {funding.shares.toFixed(0)} million new shares at the modeled 30% discount. Financing is unconfirmed.</p></>
         : eaton ? <><b>How much depends on investors paying a higher multiple?</b>
-          <p>The base case is {price(eaton.cases.base.primary)} at {eaton.cash.median.toFixed(1)}× operating cash flow.
-            At the current {eaton.current_multiple.toFixed(1)}×, it falls to {price(eaton.cases.base.no_rerating)}.
+          <p>The base scenario implies {price(eaton.cases.base.primary)} at {eaton.cash.median.toFixed(1)}× operating cash flow.
+            At the report’s {eaton.current_multiple.toFixed(1)}×, the same cash flow implies {price(eaton.cases.base.no_rerating)}.
             The gross profit check gives {price(eaton.cases.base.check)} after net debt.</p></>
         : checkup ? <><b>{checkup.question}</b><p>{checkup.finding}</p></> : r.disputes.length ? r.disputes.map((g,i)=><div key={i}><b>{g.title}</b><p>{g.driver}</p></div>)
           : <p>{r.driver||r.risks[0]?.text||'No same-run disagreement available.'}</p>}
