@@ -3,6 +3,10 @@ from collections import defaultdict
 
 # The sealed price model identifies both the issuer and the two market legs.
 _WEIGHTED_MODELS = {
+    "etn-cycle-2": ("ETN", "Price / operating cash flow", "EV / gross profit"),
+    "etn-cash-1": ("ETN", "Price / operating cash flow", "EV / gross profit"),
+    "amat-equipment-1": ("AMAT", "Equipment price / sales", "Equipment EV / operating income"),
+    "googl-operating-1": ("GOOGL", "Price / operating cash flow", "EV / EBITDA"),
     "nvda-operating-2": ("NVDA", "Operating P/E", "EV / gross profit"),
     "msft-operating-1": ("MSFT", "Operating P/E", "EV / gross profit"),
     "now-cash-1": ("NOW", "EV / gross profit", "P / operating cash flow"),
@@ -10,7 +14,6 @@ _WEIGHTED_MODELS = {
 _MARKET_TICKERS = {
     **{model: spec[0] for model, spec in _WEIGHTED_MODELS.items()},
     "amzn-segments-1": "AMZN",
-    "googl-operating-1": "GOOGL",
 }
 _FUNDAMENTAL = "Fundamental base"
 
@@ -85,6 +88,9 @@ def score_methods(rows, groups, bars, sessions):
             continue
         model = (b.get("assignment") or {}).get("price_model")
         weighted = isinstance(model, str) and model in _WEIGHTED_MODELS
+        if model == "googl-operating-1" and (b.get("assignment") or {}).get("cash_policy") != "2026q3-calendar-v2":
+            # Preserve grading for archived contracts with the old fiscal window.
+            weighted = False
         if weighted:
             ticker, primary, check = _WEIGHTED_MODELS[model]
             if row["ticker"] != ticker:

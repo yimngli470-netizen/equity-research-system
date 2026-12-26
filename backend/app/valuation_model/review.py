@@ -81,7 +81,7 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                            dcf_cash_basis=dcf.get("cash_flow_basis"),
                            dcf_conversion_path=[f.get("cash_conversion") for f in dcf.get("cash_flows", [])
                                                 if f.get("phase") == "cash_settled_tail"])
-        if s.get("cash_budget") and dcf.get("cash_flows"):
+        if (s.get("cash_budget") or method.get("equipment_cash")) and dcf.get("cash_flows"):
             cases[name]["cash_phases"] = cash_phases(s, dcf, method["target_date"])
             if (s.get("operating_reserve") or {}).get("policy") == ceg_cash.POLICY:
                 cases[name]["reserve_restoration"] = ceg_cash.restoration(s["funded_quarters"], method["valuation_date"])
@@ -94,7 +94,7 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                  "inputs": sorted([{k: p[k] for k in ("ticker", "price_date", "forecast_as_of", "eps",
                                      "price", "weight", "pe", "revenue_growth", "operating_margin")}
                                    for p in anchor["constituents"]], key=lambda p: p["ticker"])}
-    return dict(**{k: method[k] for k in ("cash_plan", "financing", "earnings_reference") if method.get(k)},
+    return dict(**{k: method[k] for k in ("cash_plan", "financing", "earnings_reference", "equipment_cash") if method.get(k)},
                 **({"market_model": method["market_model"]} if method.get("market_model") else {}),
                 **({"operating_check": method["operating_check"]} if method.get("operating_check") else {}),
                 **({"reverse_dcf": hurdle} if hurdle else {}),

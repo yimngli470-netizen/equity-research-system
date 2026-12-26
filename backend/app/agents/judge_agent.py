@@ -80,6 +80,31 @@ State top-level leaning. Keep answers concise and JSON valid. Avoid embedded dou
 """
             context += guidance((packet.get("cases", {}).get("base", {}).get("dcf_conversion_window") or {}).get("end"),
                                 date.today())
+        elif ticker in ("ETN", "AMAT") and packet.get("market_model"):
+            context += """
+Review the three actual 12-month prices, cross-checks, implied P/Es and funding before assigning
+weights. Historical multiples describe past pricing, never probabilities. Quantify reliance on
+multiple expansion or compression. Evaluate the ownership and entry question separately with
+after-capex cash and DCF. Explain what operating evidence would change your assessment.
+"""
+            if ticker == "ETN":
+                context += """
+Check price to operating cash flow against EV to gross profit after net debt. Challenge whether
+cash conversion can support historical multiples given acquisition costs, leverage and backlog.
+Assess the Mobility split sensitivity as a stress. No assumed proceeds or share retirement.
+Distinguish the guided seasonal Q4 midpoint from future assumptions and examine after-capex cash.
+For etn-cycle-2, explicitly compare keeping the current cash multiple, the post-disposal median
+and the eight-observation median. The decade downside includes an earlier business mix and
+is a stress. Inspect the discrepancy with the gross-profit price and leverage. Challenge scenarios
+whose implied pricing is unsupported. There is no requirement to assign weights.
+"""
+            else:
+                context += """
+Check price to sales against EV to operating income after net debt. Evaluate the persistence of
+the equipment cycle, customer collection times, normalized margin, working capital and expansion
+capex. The cash plan assumes no automatic reversal of the receivables build. Challenge high
+sales or profit assumptions even when the historical multiples agree.
+"""
         elif ticker == "GOOGL" and packet.get("market_model"):
             market = packet["market_model"]
             spending = {name: round(case["fy2027_capex"]/1000, 2) for name, case in market["cases"].items()}
@@ -92,6 +117,19 @@ cross-check before assigning any weights. Treat both as conditional market price
 overstate value when capital intensity rises. Check Search and Cloud margins, cash conversion,
 depreciation, dilution, the pricing stress and the effect of excluding investment gains.
 Historical stress percentiles are not probabilities. Challenge the cases if unsupported.
+Use after_depreciation as a separate EV/EBIT stress and after_capex as first-year cash
+before repurchases. Do not average them with the market target. Do not assign probabilities
+based on the reference quote. The funding test excludes later note proceeds. Where
+needs_corporate_bonds is true, the tighter cash and government bond test fails and new entry
+is deferred. Evaluate the actual economics and distinguish scenario risk from missing inputs.
+If external_equity is true, prices depend on an UNCOMMITTED common equity stress. Each
+case's new_capital and new_shares are totals over 12 forecast quarters in millions.
+Hypothetical shares at 70% of the reference close net of costs cover the residual quarterly
+shortfalls. They dilute earnings and value. No ATM capacity, extra debt or investment
+liquidation is credited. Evaluate explicitly whether financing is plausible. Require
+confirmation before entry. Accept prices only as conditional if justified. Never portray
+this stress as management's plan. Purchase buffers cover the year from the filing, whereas
+to_target multiples use the twelve months ending on the price target date.
 Check the liquidity assumptions. The October 28 issuer call maintained $195–205B of 2026 capex
 and indicated a significant increase in 2027 without a numeric guide. Compare each fy2027_capex
 with that direction. The forecast is conditional. FY2027 dollar stresses are illustrations.

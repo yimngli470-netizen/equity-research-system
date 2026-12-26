@@ -21,12 +21,12 @@ def conversion_history(rows, *, operating_tax=None):
 
 
 def stress_cash(quarters, conversion, rate, policy, at, due, shares, price, sbc, normalized,
-                reserve_limit, base, history, *, sales_path=None, financing=None, prefund=False):
+                reserve_limit, base, history, *, sales_path=None, financing=None, prefund=False, issue_price=None):
     """Hold sales, earnings and duration fixed. Fund repurchases from the changed cash path."""
     explicit = "capex_margin" in quarters[0]
     values = []
 
-    def trial(label, discount=rate, shift=0., historical=None, plan=financing, next_capex=None):
+    def trial(label, discount=rate, shift=0., historical=None, plan=financing, next_capex=None, issue=issue_price):
         test = dict(test=label, rate=discount)
         try:
             q = quarters
@@ -55,10 +55,10 @@ def stress_cash(quarters, conversion, rate, policy, at, due, shares, price, sbc,
             if not 0 < ratio <= 3 and not explicit:
                 raise ValueError("Cash conversion outside the supported range")
             funded, changes = funded_share_path(q, shares, conversion=ratio, reference_price=price,
-                                                stock_comp_ratio=sbc, reserve_limit=reserve_limit,
+                                                stock_comp_ratio=sbc, issue_price=issue, reserve_limit=0. if issue else reserve_limit,
                                                 retain_cash=bool(plan), prefund=prefund)
             result = equity_dcf(funded, ratio, discount, policy, at, due, shares, normalized_income=normalized, sales_path=sales_path,
-                                financing=plan,
+                                financing=plan, issue_price=issue,
                                 reference_price=price, stock_comp_ratio=sbc)
             target = result["price_at_horizon"]
             if number(target) is None or target <= 0:
@@ -74,6 +74,9 @@ def stress_cash(quarters, conversion, rate, policy, at, due, shares, price, sbc,
         raise ValueError("Base cash path fails independent funding replay")
     trial("cost of equity -150 bp", rate - .015)
     trial("cost of equity +150 bp", rate + .015)
+    if issue_price:
+        trial("Issue at half the quote", issue=price*.5)
+        trial("Issue at the quote", issue=price)
     if explicit:
         trial("capex/sales -1 pp", shift=-.01)
         trial("capex/sales +1 pp", shift=.01)
@@ -113,7 +116,7 @@ def saved_cash_test(pt, method):
             q["shares"] = q.pop("requested_shares", q["shares"])
             if "requested_eps" in q:
                 q["eps"] = q.pop("requested_eps")
-            for key in ("funding_carry_shares", "reserve_change", "reserve_drawn", "set_aside", "earmarked"):
+            for key in ("funding_carry_shares", "reserve_change", "reserve_drawn", "set_aside", "earmarked", "issue_price", "issue_shares", "new_capital"):
                 q.pop(key, None)
             requested.append(q)
         opening = rows[0]["shares"] - dcf["cash_flows"][0]["net_share_change"]
@@ -123,7 +126,7 @@ def saved_cash_test(pt, method):
             ValuationPolicy(**case["policy"]), pt.as_of, date.fromisoformat(method["target_date"]),
             opening, pt.price_at, dcf["stock_comp_ratio"], normalized,
             (case.get("operating_reserve") or {}).get("limit",0.), dcf, [], sales_path=path,
-            financing=(dcf.get("financing") or {}).get("inputs"), prefund="set_aside" in rows[0])
+            issue_price=rows[0].get("issue_price"), financing=(dcf.get("financing") or {}).get("inputs"), prefund="set_aside" in rows[0])
         if abs(stress["tests"][0]["end_shares"] - rows[-1]["shares"]) > .0001:
             return None
         return dict(stress, retrospective=True)

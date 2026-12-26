@@ -133,7 +133,9 @@ def entry_support(target):
         if (measures.get("market_cases") != 3 or not numeric(cash_value)
                 or cash_value != target.get("fair_value")):
             return None
-        if method["market_model"].get("capital_conflict") or cash_value <= quote:
+        if (method["market_model"].get("capital_conflict") or cash_value <= quote
+                or method["market_model"].get("external_equity")
+                or method["market_model"].get("needs_corporate_bonds")):
             return False
     return price > quote and upside > 0
 
@@ -191,6 +193,7 @@ def investment_view(raw, flags, judge, confidence, target):
     if signal in ("REDUCE", "SELL"):
         impairment = action.get("exit_basis") == "business_impairment" and action.get("verified_source")
         overpriced = (action.get("exit_basis") == "valuation" and target_ready
+                      and not (target["method"].get("market_model") or {}).get("external_equity")
                       and target.get("upside") is not None and target["upside"] < 0)
         if mechanism and (impairment or overpriced):
             reasons.append(mechanism)
@@ -216,6 +219,11 @@ def investment_view(raw, flags, judge, confidence, target):
             if (target["method"].get("market_model") or {}).get("capital_conflict"):
                 reasons.append("The base case assumes lower spending than the issuer expects next year. "
                                "Wait for evidence that the additional investment can be funded.")
+            elif (target["method"].get("market_model") or {}).get("external_equity"):
+                reasons.append("Wait for evidence that the investment program can be financed. "
+                               "The market prices assume hypothetical new shares to cover cash shortfalls.")
+            elif (target["method"].get("market_model") or {}).get("needs_corporate_bonds"):
+                reasons.append("Wait for confirmation that spending can be funded without selling corporate bonds.")
             elif target.get("upside", 0) > 0 and target["method"].get("market_model"):
                 reasons.append("The market target suggests upside, but projected cash after reinvestment "
                                "does not cover the current price at the modeled cost of equity. Wait before adding.")

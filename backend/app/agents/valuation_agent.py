@@ -106,6 +106,9 @@ class ValuationAgent(BaseAgent):
             preview = await compute_price_target(db, ticker, None, persist=False)
             extra["specialist_id"] = preview.method["scenario_packet"].get("specialist_id")
             f = None
+        if ticker == "AMAT" and profile == "equipment":
+            from app.valuation_model.amat_cash import POLICY
+            extra["equipment_cash"] = POLICY
         if ticker == "CEG":
             extra["comparability"] = "calpine-first-full-quarter-2026Q2"
         supplement = evidence_marker(ticker)

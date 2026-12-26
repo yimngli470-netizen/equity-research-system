@@ -31,6 +31,36 @@ def liquidity():
                       "the spending budget. No incremental financing assumed. This is a liquidity scenario.")
 
 
+CALENDAR = "fy27-rolling-reconciled-v2"
+ISSUE_FRACTION = .70  # Net proceeds vs report close, an explicit stress rather than a commitment.
+
+
+def conditional_price(rows, price, reserve):
+    """Avoid treating persistent external funding as a temporary reserve draw."""
+    from itertools import accumulate
+    flows = [r["revenue"]*(r["operating_cash_margin"]-r["capex_margin"]) for r in rows]
+    cumulative = list(accumulate(flows))
+    buffer = purchase_buffer(sum(r["revenue"]*r["capex_margin"] for r in rows[:4])/1e6)
+    # In the last forecast year the starting reserve must already have been restored.
+    if (min(cumulative) < -(reserve["limit"] - buffer) or min(cumulative[7:]) < 0):
+        return ISSUE_FRACTION * price
+    return None
+EXTENDED = "googl-marketable-debt-2026q3"
+
+
+def available_assets():
+    """An additional stress tier, identified in note 3 separately from cash equivalents."""
+    base = liquidity()
+    bonds = 27054e6
+    return dict(base, policy=EXTENDED, corporate_bonds=bonds, corporate_fraction=.50,
+                government_only=base["limit"], limit=base["limit"] + .50*bonds,
+                basis=base["basis"] + " Also test access to half the separately reported marketable "
+                "corporate debt securities at September 30. Exclude mortgage and equity exposures, "
+                "credit facilities and later note proceeds. Do not add maturities again. "
+                "The smaller limit is the stress without these corporate bonds. "
+                "Availability is uncertain. Restore liquidity before buybacks.")
+
+
 def qualify(budget, latest, day, at):
     history = budget["history"]
     guide = guidance()
@@ -43,12 +73,17 @@ def qualify(budget, latest, day, at):
     if ("capex_margin" in budget["guidance"] and budget["guidance"]["capex_margin"] != guide):
         raise ValueError("Reconcile the newer Alphabet capex disclosure before using the October range.")
     budget["guidance"]["capex_margin"] = guide
+    budget["calendar_capex"] = CALENDAR
+    budget["basis"] = (budget.get("basis", "") + " Alphabet FY2027 overrides rolling capex ratios. "
+                       "Allocate one independently estimated annual amount by quarterly revenue. "
+                       "Delivery dates and funding peaks can differ from this assumption.")
 
 
 def verified(reserve):
-    if not isinstance(reserve, dict) or reserve.get("policy") != POLICY:
+    if not isinstance(reserve, dict) or reserve.get("policy") not in (POLICY, EXTENDED):
         return False
-    return all(reserve.get(k) == v for k, v in liquidity().items())
+    inputs = available_assets() if reserve["policy"] == EXTENDED else liquidity()
+    return set(reserve) <= set(inputs) | {"peak"} and all(reserve.get(k) == v for k, v in inputs.items())
 
 
 def purchase_buffer(capex_millions):
@@ -68,9 +103,9 @@ def reviewed_liquidity(packet):
                 and set(draws) == {"bear", "base", "bull"}
                 and all(verified(r) and 0 <= r["peak"] <= r["limit"]
                         and isclose(r["peak"], model["cases"][name]["reserve_peak"]*1e6, abs_tol=.01)
-                        and isclose(purchase_buffer(model["cases"][name]["capex"]),
+                        and isclose(purchase_buffer(model["cases"][name].get("commitment_capex", model["cases"][name]["capex"])),
                                     model["cases"][name]["purchase_buffer"]*1e6, abs_tol=.01)
-                        and r["peak"] + purchase_buffer(model["cases"][name]["capex"]) <= r["limit"]
+                        and r["peak"] + purchase_buffer(model["cases"][name].get("commitment_capex", model["cases"][name]["capex"])) <= r["limit"]
                         for name, r in draws.items()))
     except (KeyError, TypeError, AttributeError, ArithmeticError):
         return False

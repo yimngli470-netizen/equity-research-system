@@ -202,7 +202,17 @@ def challenged_prices(body, judge, view):
         values.append(price)
     if values != sorted(values):
         return None
-    return dict(low=values[0], base=values[1], high=values[2], check=cases["base"]["check"],
+    funding = {}
+    if market.get("external_equity"):
+        base = cases["base"]
+        if (market.get("window") != "to_target"
+                or not all(numeric(base.get(k)) for k in ("after_capex", "new_capital", "new_shares"))
+                or min(base["new_capital"], base["new_shares"]) < 0):
+            return None
+        if base["new_capital"] and base["after_capex"] < 0:
+            funding = dict(funding=dict(shortfall=-base["after_capex"]/1000,
+                                         equity=base["new_capital"]/1000, shares=base["new_shares"]))
+    return dict(**funding, low=values[0], base=values[1], high=values[2], check=cases["base"]["check"],
                 dcf=saved["base"]["dcf"], spending=cases["base"]["fy2027_capex"]/1000,
                 conflict=market.get("capital_conflict") is True)
 

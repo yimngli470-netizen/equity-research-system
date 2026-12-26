@@ -10,7 +10,7 @@ from app.assessments.method_scores import score_methods
 DAY = date(2026, 12, 21)
 ENTRY = date(2026, 12, 22)
 DUE = date(2027, 12, 21)
-BARS = {ticker: {DAY: (90, 90), ENTRY: (95, 95), DUE: (100, 100)} for ticker in ("NVDA", "NOW", "MSFT")}
+BARS = {ticker: {DAY: (90, 90), ENTRY: (95, 95), DUE: (100, 100)} for ticker in ("NVDA", "NOW", "MSFT", "GOOGL", "ETN", "AMAT")}
 BARS["SPY"] = {DAY: (500, 500), ENTRY: (510, 510), DUE: (540, 540)}
 
 
@@ -31,6 +31,10 @@ def _score(*runs, sessions=(DAY, ENTRY, DUE)):
 
 @pytest.mark.parametrize("ticker,model,primary,check", [
     ("NVDA", "nvda-operating-2", "Operating P/E", "EV / gross profit"),
+    ("ETN", "etn-cycle-2", "Price / operating cash flow", "EV / gross profit"),
+    ("ETN", "etn-cash-1", "Price / operating cash flow", "EV / gross profit"),
+    ("AMAT", "amat-equipment-1", "Equipment price / sales", "Equipment EV / operating income"),
+    ("GOOGL", "googl-operating-1", "Price / operating cash flow", "EV / EBITDA"),
     ("MSFT", "msft-operating-1", "Operating P/E", "EV / gross profit"),
     ("NOW", "now-cash-1", "EV / gross profit", "P / operating cash flow"),
 ])
@@ -38,6 +42,8 @@ def test_frozen_prices_scored_once_at_the_original_maturity(ticker, model, prima
     row, body = _run()
     row["ticker"] = ticker
     body["assignment"]["price_model"] = model
+    if ticker == "GOOGL":
+        body["assignment"]["cash_policy"] = "2026q3-calendar-v2"
     original = deepcopy(body)
     pending = _score((row, body), sessions=(DAY, ENTRY))
     assert [s["method"] for s in pending] == [primary, check, "DCF"]

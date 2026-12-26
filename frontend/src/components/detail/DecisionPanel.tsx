@@ -88,6 +88,7 @@ function ScenarioLegsTable({
   software,
   operatingCheck,
   specialist,
+  industrial,
 }: {
   scenarios: NonNullable<NonNullable<Decision['price_target']>['scenarios']>;
   probabilities: Record<string, number | string>;
@@ -96,6 +97,7 @@ function ScenarioLegsTable({
   nvidia?: boolean;
   software?: SoftwareMarket;
   operatingCheck?: boolean;
+  industrial?: PriceTargetInfo['method']['assignment'];
   specialist?: PriceTargetInfo['method']['assignment'];
 }) {
   const cols = SCENARIO_ORDER.filter((s) => scenarios[s]);
@@ -109,8 +111,8 @@ function ScenarioLegsTable({
     : op ? scenarios[s]?.multiple_operating : hasCheck ? scenarios[s]?.check_price : scenarios[s]?.multiple;
   const serviceNow = software?.version === 'now-cash-1';
   const operatingPE = nvidia || software?.version === 'msft-operating-1';
-  const comparison = retention ? 'Retained cash per share' : specialist ? specialist.check + ' check' : serviceNow ? 'P/operating cash flow check' : operatingPE ? 'EV/gross profit check' : operatingCheck ? 'Operating P/E check' : alphabet ? 'EV/EBITDA check' : segment ? 'Forward EV/EBITDA check' : 'Multiple value';
-  const targetLabel = specialist ? specialist.primary + ' target' : serviceNow ? 'EV/gross profit target' : operatingPE ? 'Operating P/E target' : alphabet ? 'Operating cash target' : segment ? 'Segment sales target' : 'Scenario target';
+  const comparison = retention ? 'Retained cash per share' : industrial ? industrial.check + ' check' : specialist ? specialist.check + ' check' : serviceNow ? 'P/operating cash flow check' : operatingPE ? 'EV/gross profit check' : operatingCheck ? 'Operating P/E check' : alphabet ? 'EV/EBITDA check' : segment ? 'Forward EV/EBITDA check' : 'Multiple value';
+  const targetLabel = industrial ? industrial.primary + ' target' : specialist ? specialist.primary + ' target' : serviceNow ? 'EV/gross profit target' : operatingPE ? 'Operating P/E target' : alphabet ? 'Operating cash target' : segment ? 'Segment sales target' : 'Scenario target';
   const multipleLabel = serviceNow ? 'Applied EV/gross profit' : 'Applied operating P/E';
   const multiple = (s: typeof cols[number]) => serviceNow ? software.cases[s].gross_multiple
     : software?.version === 'msft-operating-1' ? software.cases[s].pe : scenarios[s].multiple_pe;
@@ -118,7 +120,7 @@ function ScenarioLegsTable({
   const cashLabel = retention ? 'DCF after distributions' : segment ? 'DCF sensitivity' : 'DCF at target date';
   const blendOf = (s: string) => (op ? scenarios[s]?.blended_operating : scenarios[s]?.blended);
   const showBothLegs = !op && cols.some((s) => secondLeg(s) != null);
-  const fmt = (v: number | null | undefined) => (v != null ? `$${v.toFixed(nvidia || software || specialist || retention ? 2 : 0)}` : '—');
+  const fmt = (v: number | null | undefined) => (v != null ? `$${v.toFixed(segment || specialist || retention ? 2 : 0)}` : '—');
   const cell: React.CSSProperties = {
     padding: '2px 10px 2px 0',
     fontFamily: 'var(--font-mono)',
@@ -186,7 +188,7 @@ function ScenarioLegsTable({
               )}
             </div>
             <div className="scenario-comparison-target">
-              <span>{nvidia || software || specialist ? targetLabel : 'Scenario target'}</span>
+              <span>{segment || specialist ? targetLabel : 'Scenario target'}</span>
               <strong>{fmt(blendOf(s))}</strong>
               {!op && scenarios[s].implied_forward_pe != null && <small style={{display:'block'}}>{specialist ? 'P/E (proxy EPS)' : nvidia || software ? 'Implied GAAP P/E' : 'Forward P/E'} {scenarios[s].implied_forward_pe.toFixed(1)}×</small>}
             </div>
@@ -246,6 +248,9 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
     ? pt.method.market_model : undefined;
   const check = pt.method.operating_check;
   const base = google?.cases.base;
+  const eaton = pt.method.market_model?.version === 'etn-cash-1' || pt.method.market_model?.version === 'etn-cycle-2' ? pt.method.market_model : undefined;
+  const applied = pt.method.market_model?.version === 'amat-equipment-1' ? pt.method.market_model : undefined;
+  const industrial = eaton || applied ? pt.method.assignment : undefined;
   const first = plan?.first_quarters.base;
   const policy = pt.method?.financing?.policy;
   const capital = pt.method?.financing?.cases.base;
@@ -298,7 +303,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
       {pt.method?.status === 'review_required' && pt.scenarios && Object.keys(pt.scenarios).length > 0 &&
         pt.probabilities?.source !== 'financial reconciliation required' &&
         <details className="valuation-cases"><summary>Inspect unpublished scenarios</summary>
-          <ScenarioLegsTable scenarios={pt.scenarios} specialist={specialist} alphabet={!!google} nvidia={!!nvda} software={software} operatingCheck={!!check} probabilities={{}} basis="gaap" />
+          <ScenarioLegsTable scenarios={pt.scenarios} specialist={specialist} industrial={industrial} alphabet={!!google} nvidia={!!nvda} software={software} operatingCheck={!!check} probabilities={{}} basis="gaap" />
         </details>}
       <span style={{ color: 'var(--color-ink-3)' }}>Last calculation {pt.as_of} · {specialist ? 'Statements through ' + pt.method.financial_end : 'Forecast ' + (pt.forecast_as_of || 'unavailable')}</span>
     </div>
@@ -324,7 +329,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
             color: 'var(--color-ink-3)',
           }}
         >
-          {basis === 'operating' || pt.pricing_test ? 'DCF value' : conflict ? 'Reference only' : pt.method.market_model ? '12-month market target' : 'Target'} · {pt.method.target_date || `${pt.horizon_months}mo`}
+          {basis === 'operating' || pt.pricing_test ? 'DCF value' : conflict ? 'Reference only' : google?.external_equity ? 'Conditional 12-month target' : pt.method.market_model ? '12-month market target' : 'Target'} · {pt.method.target_date || `${pt.horizon_months}mo`}
         </span>
         <span
           style={{
@@ -383,8 +388,15 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
           {typeof pt.wacc?.cost_of_equity === 'number' ? ` · Cost of equity ${(pt.wacc.cost_of_equity * 100).toFixed(1)}%` : ''}
           {typeof pt.wacc?.beta === 'number' ? ` (β ${(pt.wacc.beta as number).toFixed(2)})` : ''}
         </p>
+        {eaton && <p>Eaton’s base assumes {eaton.cash.median.toFixed(1)}× operating cash flow. At the current {eaton.current_multiple.toFixed(1)}×,
+          the same business forecast gives <b>${eaton.cases.base.no_rerating.toFixed(2)}</b>. After capital spending the forecast leaves {dollars((eaton.cases.base.operating_cash-eaton.cases.base.capex)*1e6)}.</p>}
+        {applied && <p>The base uses {applied.sales.base.toFixed(2)}× equipment sales and checks that price against {applied.earnings.base.toFixed(2)}× operating income adjusted for net debt.
+          Cash available for shareholders depends on collections, inventory and capital spending.</p>}
         {google && base && <p>The base case prices {dollars(base.operating_cash*1e6)} of operating cash at {google.cash.median.toFixed(1)}×.
           After {dollars(base.capex*1e6)} of capital spending, {base.operating_cash < base.capex ? 'the shortfall is' : 'cash left is'} <b>{dollars(Math.abs(base.operating_cash-base.capex)*1e6)}</b>.{' '}
+          {base.after_depreciation != null && <>Using operating income after depreciation gives ${base.after_depreciation.toFixed(2)} as a sensitivity. </>}
+          {google.external_equity && <>Entry depends on confirming funding. The share count assumes new equity at 70% of the reference price where cash falls short. </>}
+          {google.needs_corporate_bonds && <>Funding at least one case requires access to corporate bond holdings. </>}
           {google.capital_conflict
             ? <>Entry is on hold. The model assumes {dollars(base.fy2027_capex*1e6)} of 2027 capex, below management’s expectation of growth from roughly $200B.</>
             : 'The DCF still constrains entry.'}</p>}
@@ -402,7 +414,7 @@ function PriceTargetBlock({ pt, signal }: { pt: NonNullable<Decision['price_targ
         {retained && basis === 'gaap' && <p>
           The price adds cash kept through the target date after capex, funded buybacks and an assumed ${retained.assumed_annual_dividend.toFixed(2)} annual dividend per share.
         </p>}
-        {pt.scenarios && <ScenarioLegsTable scenarios={pt.scenarios} specialist={specialist} alphabet={!!google} nvidia={!!nvda} software={software} operatingCheck={!!check} probabilities={pt.probabilities} basis={basis} />}
+        {pt.scenarios && <ScenarioLegsTable scenarios={pt.scenarios} specialist={specialist} industrial={industrial} alphabet={!!google} nvidia={!!nvda} software={software} operatingCheck={!!check} probabilities={pt.probabilities} basis={basis} />}
         {hasOperating && (
           <p style={{ fontSize: 'var(--text-micro-plus, 10.5px)', color: 'var(--color-ink-3)', margin: '6px 0 0', fontStyle: 'italic' }}>
             {basis === 'operating'

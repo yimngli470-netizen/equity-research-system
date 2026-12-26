@@ -186,9 +186,50 @@ def test_conditional_band_requires_an_actual_hold_and_the_matching_checked_cases
     assert challenged_prices(report, judge, view) == dict(low=200, base=300, high=400, check=301,
                                                            dcf=165, spending=190, conflict=True)
     assert report["targets"] == []
+    conditional = copy.deepcopy(judge)
+    reviewed = conditional["reviewed_scenarios"]["market_model"]
+    reviewed.update(external_equity=True, window="to_target")
+    assert challenged_prices(report, conditional, view) is None
+    reviewed["cases"]["base"].update(after_capex=-45000., new_capital=68000., new_shares=330.)
+    assert challenged_prices(report, conditional, view)["funding"] == dict(shortfall=45., equity=68., shares=330.)
+    assert report["targets"] == []
     for key, change in (("forecast_id", 8), ("price_at", 290), ("targets", [123]), ("status", "ready")):
         assert challenged_prices(dict(report, **{key:change}), judge, view) is None
     assert challenged_prices(report, judge, dict(view,review="valuation")) is None
     assert challenged_prices(report, judge, dict(view,label="Buy")) is None
     report["reconciliation"]["findings"].append(dict(level="block", code="bad_cash"))
     assert challenged_prices(report, judge, view) is None
+
+
+def test_calendar_spending_does_not_reset_at_q4_or_change_old_plans():
+    from app.valuation_model.cash_budget import allocate
+    rows = [dict(revenue=(120+i*4)*1e9, end_approx=f"{2026+(i+3)//4}-{((i+3)%4+1)*3:02d}-30")
+            for i in range(12)]
+    terms = dict(operating_cash_margin=[.37]*3, capex_margin=[.42, .22, .18], fy2027_capex_usd=230e9)
+    budget = dict(next_quarter=4, guidance=dict(capex_margin=source.guidance()),
+                  weights={"capex_margin": [1., 2., 3., 1.]})
+    legacy = allocate(rows, terms, budget)
+    current = allocate(rows, terms, dict(budget, calendar_capex="fy27-sales-weighted-v1"))
+    assert current[0] == legacy[0] and current[5:] == legacy[5:]
+    assert len({r["capex_margin"] for r in current[1:5]}) == 1
+    assert current[4]["capex_margin"] != legacy[4]["capex_margin"]
+    for path in (legacy, current):
+        assert sum(q["capex_margin"]*q["revenue"] for q in path[1:5]) == pytest.approx(230e9)
+    with pytest.raises(ValueError):
+        allocate(rows, terms, dict(budget, calendar_capex="typo"))
+
+
+def test_corporate_bond_tier_is_independent_of_price_and_cannot_enable_entry():
+    from app.decision.engine import entry_support
+    assets = source.available_assets()
+    assert source.verified(assets) and source.verified(source.liquidity())
+    assert assets["limit"] - source.liquidity()["limit"] == 27054e6 / 2
+    assert not source.verified(dict(assets, corporate_fraction=.7))
+    assert not source.verified(dict(source.liquidity(), corporate_bonds=1e9))
+    m = dict(version=house.MODEL, needs_corporate_bonds=True)
+    target = dict(price_at=300., price_target=360., upside=.2, fair_value=350.,
+                  method=dict(status="ready", market_model=m, reconciliation=dict(
+                      measures=dict(market_cases=3, fair_value=350., weighted_target=360.))))
+    assert entry_support(target) is False
+    m["needs_corporate_bonds"] = False
+    assert entry_support(target) is True

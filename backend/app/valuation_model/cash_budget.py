@@ -11,6 +11,9 @@ from .economics import number, window_total
 from .routes import cash_path
 
 METRICS = ("operating_cash_margin", "capex_margin")
+CALENDAR_V1 = "fy27-sales-weighted-v1"
+CALENDAR_V2 = "fy27-rolling-reconciled-v2"
+
 # Narrow on purpose. Do not turn a quarterly outlook, a capex run-rate, a
 # segment number, net investment or a prior-year comparison into a cash plan.
 _GUIDE = re.compile(
@@ -102,7 +105,7 @@ def cash_inputs(fins, sources, at):
 
 
 def allocate(rows, terms, budget, *, name=None):
-    """Keep unguided quarters at their seasonal allocations. No forced catch-up next FY."""
+    """Use seasonal allocations, with explicit overrides for dated cash assumptions."""
     path = cash_path(rows, terms)
     for key in METRICS:
         pattern = budget["weights"].get(key, [1.]*4)
@@ -136,8 +139,31 @@ def allocate(rows, terms, budget, *, name=None):
             subtotal = sum(q["revenue"]*q[key] for q in year)
             if subtotal <= 0:
                 raise ValueError("Missing FY2027 capital spending weights.")
-            for q in year:
-                q[key] *= annual / subtotal
+            # A rolling margin reset in October must not change the shape of a calendar
+            # budget. Replay older saved plans with their original seasonal convention.
+            policy = budget.get("calendar_capex")
+            if policy in (CALENDAR_V1, CALENDAR_V2):
+                calendar_sales = sum(q["revenue"] for q in year)
+                for q in year:
+                    q[key] = annual / calendar_sales
+                if policy == CALENDAR_V2:
+                    # Dec 2027 belongs to FY27 and to rolling year two. Allocate only
+                    # the latter's residual to Mar–Sep 2028, preserving seasonality.
+                    if [str(q["end_approx"])[:7] for q in path[5:8]] != ["2028-03", "2028-06", "2028-09"]:
+                        raise ValueError("Check Alphabet's rolling year two forecast periods.")
+                    rolling = terms[key][1] * sum(q["revenue"] for q in path[4:8])
+                    residual = rolling - path[4]["revenue"] * path[4][key]
+                    remaining = path[5:8]
+                    seasonal = sum(q["revenue"] * q[key] for q in remaining)
+                    if not 0 < residual < math.inf or not 0 < seasonal < math.inf:
+                        raise ValueError("Alphabet's FY2027 capex conflicts with the rolling year two budget.")
+                    for q in remaining:
+                        q[key] *= residual / seasonal
+            elif "calendar_capex" not in budget:
+                for q in year:
+                    q[key] *= annual / subtotal
+            else:
+                raise ValueError("Unknown calendar spending policy.")
         if any(not 0 <= q[key] <= 1 for q in path):
             raise ValueError("Reconciled cash margin is outside the supported range.")
     return path

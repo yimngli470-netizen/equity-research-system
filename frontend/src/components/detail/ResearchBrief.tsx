@@ -105,7 +105,7 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
         <small>Reference only</small></div>
       <div><span>{pt?.horizon_months || 12}-month {market ? 'market' : 'house'} {pricing ? 'DCF value' : ready && pt.method?.disagreement ? 'reference' : 'target'}</span>
         <strong>{ready ? usd.format(pt.price_target!) : test ? 'Test only' : pt?.notice ? 'Withheld' : 'Unavailable'}</strong>
-        <small>{ready && pt.method?.disagreement ? 'Entry deferred' : pricing ? 'Market price path unknown' : ready ? (pt.method.target_date ? 'Due '+pt.method.target_date : 'Published') : test?.historical ? 'Historical inputs' : test ? test.model : pt?.as_of ? 'Reviewed '+pt.as_of : 'No estimate'}</small>
+        <small>{ready && market?.version === 'googl-operating-1' && market.external_equity ? 'Conditional on funding' : ready && pt.method?.disagreement ? 'Entry deferred' : pricing ? 'Market price path unknown' : ready ? (pt.method.target_date ? 'Due '+pt.method.target_date : 'Published') : test?.historical ? 'Historical inputs' : test ? test.model : pt?.as_of ? 'Reviewed '+pt.as_of : 'No estimate'}</small>
       </div>
       <PaperRead key={ticker} ticker={ticker}/>
     </div>
@@ -135,7 +135,25 @@ export default function ResearchBrief({decision,ticker}:{decision:Decision|null;
         <p>{ready ? 'Only operating P/E sets the weighted market price.' : 'These scenarios have no published target.'}
           {' '}New entry also requires discounted cash flows to support paying {usd.format(market.spot)} today.</p>
       </>}
+      {market?.version === 'amat-equipment-1' && <>
+        <p>At {market.sales.base.toFixed(2)}× sales, the base case is <b>{usd.format(market.cases.base.primary)}</b>.
+          At {market.earnings.base.toFixed(2)}× operating income, the debt-adjusted check gives {usd.format(market.cases.base.check)}.</p>
+        <p>Both use 20 quarterly observations. The cash test separately accounts for factory investment and cash tied up in growth.</p>
+      </>}
+      {(market?.version === 'etn-cash-1' || market?.version === 'etn-cycle-2') && <>
+        <p>The base assumes {market.cash.median.toFixed(1)}× operating cash flow for <b>{usd.format(market.cases.base.primary)}</b>.
+          The gross profit check gives {usd.format(market.cases.base.check)} after net debt.</p>
+        <p>At today’s {market.current_multiple.toFixed(1)}× the same cash flow implies {usd.format(market.cases.base.no_rerating)}.
+          {market.cases.base.post_disposal != null && <> Pricing that cash flow at the 2021–25 annual median gives {usd.format(market.cases.base.post_disposal)}. </>}
+          Removing Mobility’s sales share of cash flow alone gives {usd.format(market.cases.base.split_sensitivity)} at the historical multiple.
+          These are separate sensitivities. Actual exchange terms could change shares and debt.</p>
+      </>}
       {market?.version === 'googl-operating-1' && <>
+        {market.external_equity && <p><b>Funding is unconfirmed.</b> Cash shortfalls are modeled as new shares issued at 70% of the reference close.
+          {!!market.cases.base.new_capital && <> The base case requires {usd.format(market.cases.base.new_capital/1000)} billion
+            over three years ({market.cases.base.new_shares?.toFixed(0)} million extra shares).</>} This is a stress assumption.</p>}
+        {market.cases.base.after_depreciation != null && <p>Including depreciation in the operating income check gives {usd.format(market.cases.base.after_depreciation)}.
+          The model assumes {usd.format(market.cases.base.fy2027_capex/1000)} billion in 2027 capital spending.</p>}
         <p>The base case is <b>{usd.format(market.cases.base.primary)}</b> at {market.cash.median.toFixed(1)}× operating cash flow.
           EV/EBITDA gives {usd.format(market.cases.base.check)}. {ready ? 'Only the operating cash prices receive weights.' : 'These scenarios have no published target.'}</p>
         <p>Capital spending consumed {((1-market.filed_fcf/(market.filed_sales*market.operating_cash_margin))*100).toFixed(0)}% of the last four quarters’ operating cash.{' '}

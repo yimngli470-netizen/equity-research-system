@@ -18,9 +18,15 @@ def pricing_route(ticker, assignment):
         from . import nvidia_market as nv
         return dict(assignment, primary=nv.PRIMARY, check=nv.CHECK, price_model=nv.MODEL, check_policy=nv.MODEL)
 
+    if ticker == "ETN" and (assignment or {}).get("profile") == "reinvestment":
+        from . import eaton_market as etn
+        return dict(assignment, price_model=etn.MODEL, primary=etn.PRIMARY, check=etn.CHECK, explicit_cash=True)
+    if ticker == "AMAT" and (assignment or {}).get("profile") == "equipment":
+        from . import amat_market as amat
+        return dict(assignment, price_model=amat.MODEL, primary=amat.PRIMARY, check=amat.CHECK)
     if ticker == "GOOGL" and (assignment or {}).get("profile") == "reinvestment":
         return dict(assignment, price_model=alphabet_market.MODEL, primary=alphabet_market.PRIMARY,
-                    check=alphabet_market.CHECK, cash_policy="2026q3-purchase-buffer")
+                    check=alphabet_market.CHECK, cash_policy="2026q3-calendar-v2")
     return amazon_house.pricing_route(ticker, assignment)
 
 

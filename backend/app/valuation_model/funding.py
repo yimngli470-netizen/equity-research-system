@@ -17,7 +17,8 @@ from app.valuation_model.routes import projected_cash
 
 def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: float,
                       reference_price: float, stock_comp_ratio: float, reserve_limit: float = 0.,
-                      retain_cash: bool = False, prefund: bool = False) -> tuple[list[dict], list[dict]]:
+                      retain_cash: bool = False, prefund: bool = False,
+                      issue_price: float | None = None) -> tuple[list[dict], list[dict]]:
     """Return a new funded path and an audit entry for each binding cash constraint.
 
     Requested net issuance is preserved, including issuance beyond the SBC share proxy.
@@ -32,6 +33,9 @@ def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: fl
     if not isinstance(quarters, list) or not quarters:
         raise ValueError("A nonempty quarterly forecast is required for share funding")
 
+    if issue_price is not None and (number(issue_price) is None or not 0 < issue_price <= reference_price
+                                    or not prefund or retain_cash or reserve_limit or len(quarters) != 12):
+        raise ValueError("Conditional equity needs a separate twelve-quarter prefunding path")
     if reserve_limit < 0:
         raise ValueError("Negative operating reserve")
     # Use only projected cash already generated, setting it aside as late as
@@ -65,7 +69,7 @@ def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: fl
         fcf, sbc = projected_cash(row, ni, conversion), revenue * stock_comp_ratio
         if not math.isfinite(fcf) or not math.isfinite(sbc):
             raise ValueError("Projected cash funding amounts must be finite")
-        if any(k in row for k in ("reserve_drawn", "reserve_change", "set_aside", "earmarked")):
+        if any(k in row for k in ("reserve_drawn", "reserve_change", "set_aside", "earmarked", "new_capital", "issue_price", "issue_shares")):
             raise ValueError("Cash reserves must be calculated from the original forecast")
         if retain_cash:
             if reserve_limit or "operating_cash_margin" not in row:
@@ -81,6 +85,16 @@ def funded_share_path(quarters: list[dict], shares_now: float, *, conversion: fl
             fcf -= change
             if abs(fcf) < .0001:
                 fcf = 0.
+        if issue_price is not None:
+            # Conditional new common equity covers only the residual cash gap. No
+            # fee or debt proceeds are credited separately. Preserve gross FCF.
+            need = max(0., -fcf)
+            issued = need / issue_price
+            row = dict(row, new_capital=need, issue_price=issue_price, issue_shares=issued)
+            fcf += need
+            with localcontext() as context:
+                context.prec = 50
+                carry += Decimal.from_float(issued)
         if drawn or fcf < 0:
             # Restore the opening reserve at par first. No new debt, interest,
             # or surplus cash credited as additional value. Preserve gross FCF.

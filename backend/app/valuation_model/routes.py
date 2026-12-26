@@ -69,7 +69,7 @@ def directions(route):
                  "and positive cash capex, with no buyback deduction. Explain replacement vs expansion, "
                  "the lag to utilization and incremental returns." +
                  (" Both arrays are required. Label unguided projections as assumptions."
-                  if profile == "subscription" else " Omit both if unsupported."))
+                  if profile == "subscription" or route.get("explicit_cash") else " Omit both if unsupported."))
     if profile in SCALE_PROFILES:
         extra = (" Include sustainable_net_margin as a fraction of mature revenue, after all costs and tax. "
                  "Separate changes in business scale from temporary margins. Explain the investment "
@@ -85,6 +85,11 @@ def directions(route):
                       "Use sustainable_net_margin only for DCF maturity. Explain the capacity, cost base "
                       "and pricing required at maturity separately from the twelve explicit quarters. "
                       "Python computes and checks the applicability of all multiples.")
+        elif profile == "equipment" and route.get("price_model"):
+            extra += (" Test whether sales can persist across a wafer-fab spending cycle. "
+                      "The 12-month estimates use sales and operating profit at historical multiples "
+                      "from 20 post-filing observations. The separate ownership DCF uses average "
+                      "sales across the three years grown to maturity at the stable rate.")
         else:
             extra += (" For DCF, sales at maturity use the three annual sales forecasts grown to maturity "
                       "at the stable growth rate, then averaged. The mid-cycle P/E "
@@ -101,6 +106,26 @@ def directions(route):
 def forecast_directions(ticker, route, period, at):
     """The prompt, cache and target must all refer to the very same dated instructions."""
     from . import nvidia, software_market, software_cash
+    from . import amat_cash
+    if amat_cash.applies(ticker, (route or {}).get("profile"), period) and str(at) >= amat_cash.FILED:
+        from .market import pricing_route
+        return directions(pricing_route(ticker, route)) + amat_cash.guidance()
+    if ticker == "ETN" and (route or {}).get("profile") == "reinvestment":
+        from .market import pricing_route
+        from . import eaton_market as etn
+        text = directions(pricing_route(ticker, route)) + (
+            " Include gross_margin_path for all 12 quarters in every case. Use consolidated GAAP "
+            "gross profit and cash from operations after interest including the SBC add-back. "
+            "Model backlog conversion, working capital and acquisition costs. Use the current "
+            "consolidated perimeter. Treat the Mobility exchange as a separate risk, without "
+            "assuming a reduction in shares or counting proceeds. Do not add acquisitions twice. "
+            "Check 12-month pricing against post-capex cash and the cost of carrying acquisition debt.")
+        if str(period) == str(etn.PERIOD) and str(etn.FILED) <= str(at) <= "2027-02-15":
+            text += (f" Eaton Q3 2026 presentation, appendix ({etn.GUIDE}) projects FY26 operating "
+                     "cash $5.0–5.4B, capex $1.15B. Less $2.943B and $721M YTD implies Q4 at "
+                     "$2.257B and $429M at midpoint. These are cash inputs only, not EPS guidance. "
+                     "Include Q4 in year one. Do not annualize one seasonal quarter.")
+        return text
     if software_market.applies(ticker, route):
         from .market import pricing_route
         return (directions(pricing_route(ticker, route))
@@ -141,7 +166,13 @@ def forecast_directions(ticker, route, period, at):
             "fy2027_capex_usd, your independent estimate of calendar 2027 spending in whole US dollars, "
             "and explain it in basis. Reconcile any departure from that direction. This number is your "
             "assumption, never numeric issuer guidance. It sets the spending total for forecast quarters "
-            "2–5. Still supply the three rolling margin assumptions for seasonal allocation and later years.")
+            "2–5. Spread this one annual envelope across those four quarters in proportion to "
+            "their projected sales. Still supply both rolling cash margin arrays for later years. "
+            "Think through utilization, depreciation on the new fleet and sales of TPU systems. "
+            "The same Q3 call reports a $5.2B European Commission payment and a TPU inventory build. "
+            "Separate the one-off payment from recurring capital needs. Do not assume immediate "
+            "inventory release. Reflect debt service in operating cash and distinguish operating "
+            "earnings from investments. No shareholder distributions from future borrowings.")
 
 
 def validate_inputs(route, assumptions):

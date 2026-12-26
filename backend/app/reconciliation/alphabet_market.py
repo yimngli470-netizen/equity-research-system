@@ -35,6 +35,32 @@ async def inputs(audit, db, ticker, forecast_id, values, at):
             raw = values["scenarios"][name]
             terms = f.assumptions["scenarios"][name]["valuation_inputs"]
             expected = allocate(f.projections[name]["quarters"], terms, budget)
+            if budget.get("calendar_capex"):
+                from app.valuation_model.alphabet_cash import CALENDAR
+                if budget["calendar_capex"] not in (CALENDAR, "fy27-sales-weighted-v1"):
+                    raise ValueError("Unexpected spending convention")
+                if budget["calendar_capex"] == CALENDAR:
+                    from app.valuation_model.alphabet_cash import conditional_price, available_assets
+                    from app.valuation_model.funding import funded_share_path
+                    spot = values["price_at"]
+                    price = conditional_price(expected, spot, available_assets())
+                    capital = method["share_funding"]
+                    rebuilt, _ = funded_share_path(expected, capital["opening_shares"], prefund=True,
+                        issue_price=price, reference_price=spot, conversion=1.,
+                        stock_comp_ratio=capital["stock_comp_ratio"],
+                        reserve_limit=0. if price else available_assets()["limit"])
+                    if rebuilt != raw["funded_quarters"] or raw["valuation_inputs"] != terms:
+                        raise ValueError("Inconsistent dilution or liquidity path")
+                    year2 = raw["funded_quarters"][4:8]
+                    audit.compare("calendar_capex", name+" second rolling year", sum(q["revenue"]*q["capex_margin"] for q in year2),
+                                  terms["capex_margin"][1]*sum(q["revenue"] for q in year2), .01)
+                annual = terms["fy2027_capex_usd"]
+                year = raw["funded_quarters"][1:5]
+                for q in year:
+                    audit.compare("calendar_capex", name+" calendar margin", q["capex_margin"],
+                                  annual/sum(y["revenue"] for y in year), 1e-9)
+                audit.compare("calendar_capex", name+" calendar total",
+                              market["cases"][name]["fy2027_capex"]*1e6, annual, .01)
             for q, check in zip(raw["funded_quarters"], expected):
                 for key in ("operating_cash_margin", "capex_margin"):
                     audit.compare("market_budget", name + " " + key, q[key], check[key], 1e-9)
@@ -68,7 +94,7 @@ def prices(audit, value, cases, packet):
         ev = model["earnings"]["median"] * model["earnings"]["factors"][name]
         proxy = row["operating_income"] + row["sales"]*model["depreciation_ratio"]
         debt = model["opening_debt"] + row["reserve_draw"] - row["earmarked"]
-        audit.compare("market_commitments", name, row["purchase_buffer"], max(0., 213400-row["capex"]), .001)
+        audit.compare("market_commitments", name, row["purchase_buffer"], max(0., 213400-row.get("commitment_capex", row["capex"])), .001)
         if name == "base" and model["capital_conflict"] != (row["fy2027_capex"] <= 200000):
             raise ValueError("Incorrect issuer spending comparison")
         audit.compare("market_debt", name, row["net_debt"], debt, .001)
@@ -77,4 +103,24 @@ def prices(audit, value, cases, packet):
                       cash*row["operating_cash"]/row["shares"], .00501)
         audit.compare("market_price", name + " EV/EBITDA", row["check"],
                       (ev*proxy-debt)/row["shares"], .00501)
+    if model.get("window") == "to_target":
+        from app.valuation_model.alphabet_cash import ISSUE_FRACTION
+        if model["external_equity"] != any(r["new_capital"] > 0 for r in model["cases"].values()):
+            raise ValueError("Conditional financing disclosure missing")
+        for name, row in model["cases"].items():
+            audit.compare("dilution", name+" issue dollars", row["new_capital"],
+                          row["new_shares"] * ISSUE_FRACTION * value["price_at"], 1e-5)
+    if "depreciation_check" in model:
+        from app.valuation_model.alphabet_cash import liquidity
+        check = model["depreciation_check"]
+        if len(check["inputs"]) != 8 or not all(numeric(x) and x > 0 for x in check["inputs"]):
+            raise ValueError("Invalid EV / operating income calibration")
+        audit.compare("market_median", "EV / operating income", check["median"], median(check["inputs"]), 1e-9)
+        for name, row in model["cases"].items():
+            audit.compare("market_price", name+" EV / operating income", row["after_depreciation"],
+                          (check["median"]*row["operating_income"]-row["net_debt"])/row["shares"], .00501)
+            audit.compare("market_cash", name, row["after_capex"], row["operating_cash"]-row["capex"], .001)
+        peak = max(row["reserve_peak"] + row["purchase_buffer"] for row in model["cases"].values())
+        if model["needs_corporate_bonds"] != (peak*1e6 > liquidity()["limit"]):
+            raise ValueError("Incorrect corporate bond stress result.")
     audit.measures["market_cases"] = len(CASES)

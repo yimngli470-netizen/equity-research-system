@@ -152,6 +152,21 @@ def cash_flows(audit, scenarios, at, due):
                                 gross -= move
                                 if abs(gross) < .0001:
                                     gross = 0.
+                            if "new_capital" in quarter:
+                                from app.valuation_model.alphabet_cash import verified, ISSUE_FRACTION, CALENDAR
+                                if (not verified(reserve) or (case.get("cash_budget") or {}).get("calendar_capex") != CALENDAR
+                                        or drawn or quarter.get("reserve_change") or "set_aside" not in quarter):
+                                    raise ValueError("unverified external funding")
+                                required = max(0., -gross)
+                                audit.compare("dilution", label+" capital", quarter["new_capital"], required, .01)
+                                audit.compare("dilution", label+" price", quarter["issue_price"],
+                                              dcf["repurchase_reference_price"]*ISSUE_FRACTION, 1e-8)
+                                audit.compare("dilution", label+" shares", quarter["issue_shares"]*quarter["issue_price"],
+                                              required, .01)
+                                if required and row["repurchase_cash"] > .01:
+                                    raise ValueError("issuance cannot pay for repurchases")
+                                gross += required
+                                cash += required
                             opening = drawn
                             drawn = max(0., drawn - gross)
                             peak = max(peak, drawn)
@@ -179,6 +194,8 @@ def cash_flows(audit, scenarios, at, due):
                     if verified(reserve):
                         limit += (.8 * reserve["government"] - reserve["current_debt"]
                                   - reserve["equity_commitments"] - reserve["dividend_allowance"])
+                        if "corporate_bonds" in reserve:
+                            limit += .50 * reserve["corporate_bonds"]
                     audit.compare("reserve", label + " limit", reserve["limit"], limit, .01)
                     audit.compare("reserve", label + " peak", reserve["peak"], peak, .01)
                 terminal = ledger[-1][2] * (1 + growth) / (rate - growth)
@@ -358,6 +375,8 @@ def pricing(audit, value, judge):
             if (method.get("market_model") or packet.get("market_model")
                     or (method.get("assignment") or {}).get("price_model")):
                 from app.valuation_model.alphabet_market import MODEL as ALPHABET
+                from app.valuation_model.eaton_market import MODEL as EATON
+                from app.valuation_model.amat_market import MODEL as APPLIED
                 from app.valuation_model.nvidia_market import MODEL as NVIDIA
                 from app.valuation_model.software_market import MODELS as SOFTWARE
                 model = (method.get("assignment") or {}).get("price_model")
@@ -365,6 +384,10 @@ def pricing(audit, value, judge):
                     from .nvidia_market import prices
                 elif any(model == version for version, _, _ in SOFTWARE.values()):
                     from .software_market import prices
+                elif model in (EATON, "etn-cash-1"):
+                    from .eaton_market import prices
+                elif model == APPLIED:
+                    from .amat_market import prices
                 elif model == ALPHABET:
                     from .alphabet_market import prices
                 else:

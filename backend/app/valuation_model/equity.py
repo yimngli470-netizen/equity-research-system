@@ -31,7 +31,7 @@ class TailFundingGap(ValueError):
 def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: ValuationPolicy,
                as_of: date, target_date: date, shares_now: float, *, reference_price: float,
                stock_comp_ratio: float, operating=False,
-               tax_rate=.21, terminal_roe=.15, normalized_income=None, sales_path=None, financing=None) -> dict:
+               tax_rate=.21, terminal_roe=.15, normalized_income=None, sales_path=None, financing=None, issue_price=None) -> dict:
     """Value one continuing share, including dilution after the target date.
 
     ``shares_now`` anchors the forecast's first quarter at its preceding actual date.
@@ -70,6 +70,18 @@ def equity_dcf(quarters: list[dict], conversion: float, rate: float, policy: Val
             income *= 1 - tax_rate
         reported_fcf = income * conversion if operating else projected_cash(q, income, conversion)
         available = 0. if financing else reported_fcf + (0 if operating else q.get("reserve_change", 0) - q.get("set_aside", 0))
+        if issue_price is not None or any(k in q for k in ("new_capital", "issue_price", "issue_shares")):
+            from math import isclose
+            if (operating or financing or not issue_price or not 0 < issue_price <= reference_price
+                    or q.get("issue_price") != issue_price or "reserve_change" in q or "set_aside" not in q
+                    or not isclose(q["new_capital"], max(0., -available), abs_tol=.01)
+                    or not isclose(q["issue_shares"] * issue_price, q["new_capital"], abs_tol=.01)):
+                raise ValueError("Unmatched conditional financing cash flow")
+            if q["new_capital"]:
+                if (shares - previous_shares + .0001 <
+                        q["issue_shares"] + revenue*stock_comp_ratio/reference_price):
+                    raise ValueError("Conditional capital is missing the corresponding dilution")
+                available = 0.
         sbc = revenue * stock_comp_ratio
         share_change = shares - previous_shares
         repurchases = max(0., sbc - share_change * reference_price)

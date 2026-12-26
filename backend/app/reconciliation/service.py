@@ -114,6 +114,10 @@ async def _corporate_inputs(audit, db, ticker, forecast_id, values, at):
             from .nvidia_market import inputs
         elif ticker in ("MSFT", "NOW"):
             from .software_market import inputs
+        elif ticker == "ETN":
+            from .eaton_market import inputs
+        elif ticker == "AMAT":
+            from .amat_market import inputs
         elif ticker == "GOOGL":
             from .alphabet_market import inputs
         else:

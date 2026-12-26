@@ -343,12 +343,21 @@ export interface PriceTargetInfo {
       sales: {factors: {bear: number; bull: number}};
       cases: Record<string, {primary: number; check: number; required_margins: Record<string, number>}>;
     } | {
-      version: 'googl-operating-1'; capital_conflict: boolean; operating_cash_margin: number;
+      version: 'amat-equipment-1';
+      sales: {base: number}; earnings: {base: number};
+      cases: Record<string, {primary: number; check: number; sales: number; operating_income: number}>;
+    } | {
+      version: 'etn-cash-1' | 'etn-cycle-2'; cash: {median: number}; current_multiple: number;
+      cases: Record<string, {primary: number; check: number; operating_cash: number; capex: number;
+        no_rerating: number; split_sensitivity: number; post_disposal?: number; post_disposal_check?: number}>;
+    } | {
+      version: 'googl-operating-1'; external_equity?: boolean; needs_corporate_bonds?: boolean; capital_conflict: boolean; operating_cash_margin: number;
       filed_sales: number; filed_fcf: number;
       cash: {median: number; factors: {bear: number; bull: number}};
       earnings: {median: number};
       cases: Record<string, {primary: number; check: number; operating_cash: number; capex: number;
-        shares: number; ebitda: number; net_debt: number; fy2027_capex: number}>;
+        shares: number; ebitda: number; net_debt: number; fy2027_capex: number; after_depreciation?: number;
+        new_capital?: number; new_shares?: number; issue_price?: number | null}>;
     } | {
       version: 'nvda-operating-2';
       pe: number; first_eps: number; gross_multiple: number;

@@ -29,7 +29,8 @@ def system_prompt(ticker):
     """Keep the forecast contract consistent with the issuer's actual calculation."""
     from app.valuation_model.routes import route_for
     from app.valuation_model.software_market import applies
-    required = applies(ticker, route_for(ticker))
+    route = route_for(ticker)
+    required = applies(ticker, route) or (ticker == "ETN" and (route or {}).get("profile") == "reinvestment")
     gross = ("Report a full gross_margin_path in every case for the gross profit valuation."
              if required else "You MAY also emit gross_margin_path as optional context, but it is\n  not used to compute operating income.")
     margins = ("REQUIRED consolidated GAAP gross margins, one per quarter" if required

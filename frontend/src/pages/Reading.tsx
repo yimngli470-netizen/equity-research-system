@@ -34,7 +34,8 @@ type Brief = {
   thesis?: string; driver?: string; next_test?: string; next_event?: string; period?: string;
   view?: {eps_url?:string; eps_filed?:string; label: string; ownership?: string; entry: string; review?: string};
   metrics: [string,string][]; risks: Risk[]; target: number|null; target_day?: string; reference_only: boolean;
-  conditional?: {low: number; base: number; high: number; check: number; dcf: number; spending: number; conflict: boolean};
+  conditional?: {low: number; base: number; high: number; check: number; dcf: number; spending: number; conflict: boolean;
+    funding?: {shortfall: number; equity: number; shares: number}};
   implied?: {required: number; modeled: number; years: number; price: number; date: string};
   independent: {issued:string; near_stance?:string; near_due?:string; quote?:number;quote_day?:string; author: string; verdict: string; near: number|null; price: number|null; due?: string; driver?: string; blocked: boolean}[];
   disputes: {title: string; driver?: string; test?: string}[];
@@ -162,7 +163,11 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
     check.target_date === r.target_day && check.period === r.period ? check : null;
   const hurdle = r.implied;
   const watch = r.risks.find(x=>x.kind!=='monitor');
-  const test = c.resolution || checkup?.test || r.next_test || r.risks[0]?.text;
+  const funding = band?.funding;
+  const model = pt?.method.market_model;
+  const eaton = model?.version === 'etn-cycle-2' && (band || check || pt?.price_target === r.target) && !blocked ? model : null;
+  const test = funding ? 'Check the next spending outlook, operating cash flow and the mix of debt and new shares needed to fund the gap.'
+    : c.resolution || checkup?.test || r.next_test || r.risks[0]?.text;
   // A historical change in the analyst's entry view must not contradict the live entry guard.
   const reportChange = r.changed?.split(' · ').filter(part =>
     !part.startsWith('Entry ') || (c.label && part.endsWith(' → '+c.entry))).join(' · ');
@@ -188,7 +193,8 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
     {check?.status === 'unavailable' && <p className="rd-notice"><b>Fundamental value unavailable</b> {check.reason}</p>}
     {issue && <div className="rd-notice"><b>Review</b> {issue}</div>}
     {c.rating_basis && <div className="rb-explain">
-      <b>Rating only</b> {c.rating_basis} {c.target_reason}
+      {funding ? <><b>Target withheld</b> The base case spends ${funding.shortfall.toFixed(1)}B more than operations generate in the target year. Both market estimates use figures before capital spending.</>
+        : <><b>Rating only</b> {c.rating_basis} {c.target_reason}</>}
     </div>}
     {c.eps_diagnostic && issue!==c.eps_diagnostic && <div className="rb-explain">
       <b>EPS evidence</b> {c.eps_diagnostic}
@@ -220,10 +226,18 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
       </div>
       <div className="rd-question">
         <h3>{checkup ? 'The key question' : r.disputes.length?'What divides the estimates':'What matters most'}</h3>
-        {checkup ? <><b>{checkup.question}</b><p>{checkup.finding}</p></> : r.disputes.length ? r.disputes.map((g,i)=><div key={i}><b>{g.title}</b><p>{g.driver}</p></div>)
+        {funding ? <><b>How would Alphabet fund its investment?</b>
+          <p>At ${band.spending.toFixed(0)}B of assumed 2027 spending, the base case needs ${funding.equity.toFixed(1)}B over three years.
+          That would mean {funding.shares.toFixed(0)} million new shares at the modeled 30% discount. Financing is unconfirmed.</p></>
+        : eaton ? <><b>How much depends on investors paying a higher multiple?</b>
+          <p>The base case is {price(eaton.cases.base.primary)} at {eaton.cash.median.toFixed(1)}× operating cash flow.
+            At the current {eaton.current_multiple.toFixed(1)}×, it falls to {price(eaton.cases.base.no_rerating)}.
+            The gross profit check gives {price(eaton.cases.base.check)} after net debt.</p></>
+        : checkup ? <><b>{checkup.question}</b><p>{checkup.finding}</p></> : r.disputes.length ? r.disputes.map((g,i)=><div key={i}><b>{g.title}</b><p>{g.driver}</p></div>)
           : <p>{r.driver||r.risks[0]?.text||'No same-run disagreement available.'}</p>}
         {test && <><h3>{c.resolution ? 'What needs to clear' : 'What would change the view'}</h3><p>{test}</p></>}
         {checkup && <details className="rb-checks"><summary>{checkup.status==='limited'?'Model limits and evidence':'Assumptions and calculations'}</summary>
+          {(funding || eaton) && <p><b>{checkup.question}</b> {checkup.finding}</p>}
           <p>{checkup.basis}</p>
           {checkup.checks.map((x,i)=><p key={i}><b>{x.label} · {x.value}</b><br/>{x.detail}</p>)}
           <p>These checks test assumptions. A value gap does not predict a loss.</p>

@@ -251,7 +251,9 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                            .order_by(Valuation.date.desc()).limit(1))).scalar_one_or_none()
     instructions = route_for(ticker)
     assignment = pricing_route(ticker, instructions)
-    pricing = {amazon_house.MODEL: amazon_house, alphabet_market.MODEL: alphabet_market,
+    from . import eaton_market, amat_market, amat_cash
+    pricing = {eaton_market.MODEL: eaton_market, amat_market.MODEL: amat_market,
+               amazon_house.MODEL: amazon_house, alphabet_market.MODEL: alphabet_market,
                nvidia_market.MODEL: nvidia_market,
                **{values[0]: software_market for values in software_market.MODELS.values()}}.get(
         (assignment or {}).get("price_model"))
@@ -361,7 +363,9 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             raise ValueError("The forecast omitted a 2027 capex estimate. Check calendar spending in all three cases.")
         if pricing is nvidia_market and horizon_months != 12:
             raise ValueError("NVIDIA prices require a 12-month horizon.")
-        if pricing in (amazon_house, alphabet_market, software_market) and (not reinvest or horizon_months != 12):
+        if pricing is amat_market and (horizon_months != 12 or not amat_cash.applies(ticker, profile, fins[0].period_end_date)):
+            raise ValueError("Review the equipment cash budget for this period and 12-month horizon.")
+        if pricing in (amazon_house, alphabet_market, software_market, eaton_market) and (not reinvest or horizon_months != 12):
             raise ValueError(f"{ticker} needs a 12-month horizon and three funded reinvestment cases.")
         if profile == "reinvestment" and not reinvest:
             method["warnings"].append("Incomplete three-case reinvestment budget. Historical cash conversion fallback.")
@@ -400,6 +404,14 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 start, finish = annual["start"], annual["end"]
             method["share_funding"].update(start=start, end=finish, source=annual["basis"])
             method["warnings"].append(annual["basis"])
+        equipment_cash = amat_cash.applies(ticker, profile, fins[0].period_end_date)
+        if equipment_cash:
+            if not prior_method:
+                raise ValueError("Refresh AMAT's operating forecast using the filed equipment cash assumptions.")
+            inputs, method["equipment_cash"] = amat_cash.budget(fins, px.date, at, f.projections, inputs, sbc_ratio)
+            method["explicit_reinvestment"] = True
+            method["cash_conversion"]["role"] = "Historical sensitivity only. DCF uses the annual equipment cash budget."
+            opconv = None
         e = forecast_economics(stock, f.projections.get("base") or {}, at, cap, debt)
         if e is None:
             raise ValueError("Forecast must cover the next 24 months with complete revenue and earnings data.")
@@ -462,6 +474,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 software_cash.prepare(ticker, budget, fins[0], px.date, at)
             if pricing is alphabet_market:
                 alphabet_cash.qualify(budget, fins[0], px.date, at)
+            elif pricing is eaton_market:
+                eaton_market.qualify(budget, fins[0], px.date, at)
             method["cash_budget"] = budget
             method["cash_plan"] = dict(
                 basis=budget["basis"], quarters_filed=len(budget["history"]),
@@ -491,7 +505,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             method["warnings"].append("Using historical cycle margins. Incomplete evidence for a structural shift.")
         if profile in CYCLE:
             method["scale_version"] = 2
-            if not matched_cycle:
+            if not matched_cycle and not pricing:
                 method["multiple_basis"] += ". Same historical margin on target-year sales (equivalent to historical P/S)."
         if matched_cycle:
             method["multiple_window"] = "Forecast quarters 1–12 around fiscal year one, annualized."
@@ -536,6 +550,10 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 method["cash_plan"]["first_quarters"][name] = dict(
                     end=first["end_approx"], operating=first["revenue"]*first["operating_cash_margin"],
                     capex=first["revenue"]*first["capex_margin"])
+            if equipment_cash:
+                from .routes import cash_path
+                quarters = cash_path(quarters, terms)
+            if reinvest or equipment_cash:
                 year_income = sum(q["net_income"] for q in quarters[-4:])
                 year_cash = sum(q["revenue"] * (q["operating_cash_margin"] - q["capex_margin"]) for q in quarters[-4:])
                 if year_income <= 0 or year_cash <= 0:
@@ -559,13 +577,15 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                         and row.cash_and_equivalents > 0):
                     reserves = dict(period=str(row.period_end_date), filed=str(row.filed_date),
                                     cash=row.cash_and_equivalents, limit=.10 * row.cash_and_equivalents)
+            issue_price = None
             if reserves and pricing is alphabet_market:
-                reserves = alphabet_cash.liquidity()
+                reserves = alphabet_cash.available_assets()
+                issue_price = alphabet_cash.conditional_price(quarters, px.close, reserves)
             if microsoft:
                 reserves = software_cash.liquidity()
             qs, funding_adjustments = funded_share_path(quarters, shares, retain_cash=bool(financing),
                 prefund=pricing is alphabet_market or microsoft,
-                reserve_limit=reserves["limit"] if reserves else 0.,
+                reserve_limit=reserves["limit"] if reserves and not issue_price else 0., issue_price=issue_price,
                 conversion=case_conv, reference_price=px.close, stock_comp_ratio=sbc_ratio)
             if reserves:
                 reserves["peak"] = max(q.get("reserve_drawn", 0.) for q in qs)
@@ -594,7 +614,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             try:
                 dcf = equity_dcf(qs, case_conv, discount.cost_of_equity, sp, at, target_date, shares,
                                  normalized_income=income_anchor, sales_path=scale, reference_price=px.close,
-                                 stock_comp_ratio=sbc_ratio, financing=financing)
+                                 stock_comp_ratio=sbc_ratio, financing=financing, issue_price=issue_price)
                 if financing:
                     method["financing"]["cases"][name] = summary(dcf["financing"])
             except TailFundingGap as exc:
@@ -612,8 +632,12 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 stress = stress_cash(quarters, case_conv, discount.cost_of_equity, sp, at, target_date,
                                      shares, px.close, sbc_ratio, income_anchor, reserves["limit"] if reserves else 0.,
                                      dcf, conversion_history(fins, operating_tax=nvidia.TAX if pricing is nvidia_market else None),
-                                     sales_path=scale, financing=financing,
+                                     sales_path=scale, financing=financing, issue_price=issue_price,
                                      prefund=pricing is alphabet_market or microsoft)
+                if equipment_cash:
+                    method["equipment_cash"]["flat_conversion_tests"] = amat_cash.sensitivities(
+                        method["equipment_cash"], proj["quarters"], conv, discount.cost_of_equity,
+                        sp, at, target_date, shares, px.close, sbc_ratio, scale)
                 method["cash_stress"] = stress
                 if stress["crosses_price"]:
                     method["warnings"].append("Base DCF sensitivities fall on both sides of the reference price.")
@@ -627,7 +651,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                     cycle_earnings = micron_cycle.earning_power(qs)
                     case_income = sum(cycle_earnings["annual_net_income"]) / 3
                     mult_eps = cycle_earnings["eps"]
-            elif profile in CYCLE:
+            elif profile in CYCLE and not pricing:
                 # Both sides use the same margin. An assumed structural margin gain
                 # belongs to the DCF and never re-rates the historical multiple.
                 sales_at_due = window_total(qs, _add_months(target_date, -12), target_date, "revenue")
@@ -687,9 +711,17 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                                               f"${limit/1e9:.1f}B. This assumes access to US government securities.")
             if pricing is alphabet_market:
                 peak = max(r["reserve_peak"] + r["purchase_buffer"] for r in market["cases"].values())
-                limit = alphabet_cash.liquidity()["limit"]/1e9
-                method["warnings"].append(f"Peak cash need including the purchase buffer is ${peak/1000:.1f}B of a modeled "
-                                          f"${limit:.1f}B limit. This assumes access to government bonds.")
+                assets = alphabet_cash.available_assets()
+                limit = assets["limit"]/1e9
+                strict = assets["government_only"]/1e9
+                if market.get("external_equity"):
+                    method["warnings"].append("Conditional price only. Uncommitted new shares fund deficits at "
+                        "70% of the reference close, including costs. No credit for the existing ATM, "
+                        "additional borrowings or investment sales. Defer entry pending a financing plan.")
+                method["warnings"].append(f"Peak reserve draw including the purchase buffer is ${peak/1000:.1f}B. "
+                    f"Cash plus discounted government securities allow ${strict:.1f}B after reserves. "
+                    f"Adding half of marketable corporate debt raises conditional capacity to ${limit:.1f}B. "
+                    "No extra financing or share value from these assets.")
         complete = all(s["multiple_value"] is not None for s in scenarios.values())
         prefer_multiple = pricing is not None or (cyclical and profile != "equipment") or profile == "earnings"
         use_multiple = prefer_multiple and complete
@@ -730,7 +762,10 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             check = scenarios["base"]["check_price"]
             if disagreement(check, base_multiple, px.close):
                 prices = [s[k] for s in scenarios.values() for k in ("multiple_value", "check_price")]
-                if software:
+                if pricing in (eaton_market, amat_market):
+                    message = (f"{assignment['primary']} ${base_multiple:,.2f} vs {assignment['check']} ${check:,.2f}. "
+                               f"{assignment['driver']} Entry deferred.")
+                elif software:
                     message = (f"{assignment['primary']} ${base_multiple:,.2f} vs {assignment['check']} ${check:,.2f}. "
                                "Review gross margins, operating leverage and cash conversion before entering.")
                 elif pricing is nvidia_market:
@@ -760,6 +795,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         grid = [[equity_dcf(funded_projections["base"], scenarios["base"]["dcf"]["fcf_conversion"], r, replace(policy, terminal_growth=g),
                 at, target_date, shares, normalized_income=None if profile in SCALE_PROFILES else scenarios["base"]["cycle_income"],
                 sales_path=scenarios["base"]["dcf"].get("sales_path"), financing=financing,
+                issue_price=funded_projections["base"][0].get("issue_price"),
                 reference_price=px.close, stock_comp_ratio=sbc_ratio)["fair_value_per_share"]
                 if r > g else None for g in growths] for r in rates]
         values.update(fair_value=round(fv, 2), price_target=round(pt, 2), upside=round(pt / px.close - 1, 4),
