@@ -47,6 +47,26 @@ def attempt(run, report, author, facts):
     return report.status if report else "pending"
 
 
+def _same_model(body, price):
+    method = price.method or {}
+    packet = method.get("scenario_packet") or {}
+    model = method.get("specialist_model")
+    if not (model or body.get("specialist_id") or packet.get("specialist_id")):
+        return bool(body.get("forecast_id") and body["forecast_id"] == packet.get("forecast_id"))
+    from app.valuation_model import specialist_pricing as sp
+    from app.valuation_model.target import scenario_summary
+    try:
+        model = sp.replay(model)
+        return (body.get("forecast_id") is None and price.forecast_as_of is None
+                and price.ticker == model["ticker"] and str(price.as_of) == model["valuation_date"]
+                and method["price_date"] == model["price_date"] and price.price_at == model["price"]
+                and method["target_date"] == model["target_date"] and body.get("specialist_basis") == model["basis"]
+                and packet == sp.packet(method, model) and packet["specialist_id"] == body.get("specialist_id")
+                and body.get("scenarios") == scenario_summary(price.scenarios))
+    except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError):
+        return False
+
+
 def linked(body, day, price):
     """The mutable price_targets table must match the publication even across same-day reruns."""
     if not price or price.as_of != day or price.horizon_months != 12 or body.get("valuation_day") != str(day):
@@ -56,7 +76,7 @@ def linked(body, day, price):
     issued = day_of(body.get("price_date"))
     return bool(issued and issued <= day and (day-issued).days <= 7 and positive(price.price_at)
         and body.get("price_at") == price.price_at and body.get("price_date") == method.get("price_date")
-        and body.get("forecast_id") and body["forecast_id"] == (method.get("scenario_packet") or {}).get("forecast_id")
+        and _same_model(body, price)
         and body.get("probabilities") == price.probabilities and method.get("status") == "ready"
         and due == after(day, 12) and positive(price.price_target)
         and body.get("targets") == [{"date": str(due), "usd": price.price_target}])
@@ -135,21 +155,43 @@ def recommendation(row, *, run, facts, reports, periods, price, quote, expected,
             reasons.append("The published inputs did not reconcile.")
         if not view.get("ownership"):
             reasons.append("The report has no supported ownership thesis.")
-        fund_basis = bool(basis and specialist and specialist["current_basis"])
-        # A model exception and an evidence conflict have different scopes.
-        # Suppress only the generic missing-company test for an evidenced fund.
+        fund_basis = bool(basis and specialist and specialist["kind"] == "fund" and specialist["current_basis"])
+        # Use a separately checked current listing basis only in place of missing domestic rows.
+        approved = body.get("specialist_basis") or {}
+        instrument = (row.get("investigation") or {}).get("instrument") or {}
+        foreign_basis = bool(approved.get("kind") == "foreign" and approved.get("valid")
+                             and instrument.get("same_inputs") and instrument.get("valid")
+                             and instrument.get("latest_close") == str(expected) and (basis or linked(body, day, price))
+                             and price
+                             and reviewed_packet == price.method["scenario_packet"])
+        if foreign_basis:
+            row["period"] = day_of(approved["period"])
+        if approved and (not instrument.get("same_inputs") or not instrument.get("valid")
+                         or instrument.get("latest_close") != str(expected)
+                         or not price or reviewed_packet != (price.method or {}).get("scenario_packet")):
+            reasons.append("Specialist inputs or the reviewed valuation changed. Recheck the latest statement and plan.")
         evidence_issue = row.get("evidence_issue", row.get("issue"))
-        if evidence_issue and not (fund_basis and evidence_issue == "No current filed financials to compare."):
+        if row.get("distribution") and evidence_issue == "A distribution affects the price comparison. Check the share basis.":
+            evidence_issue = None  # The distribution-specific explanation below includes the affected claims.
+        if evidence_issue and not ((fund_basis or foreign_basis) and evidence_issue == "No current filed financials to compare."):
             if specialist and evidence_issue == "No current filed financials to compare.":
                 reasons.append(specialist["reason"])
             else:
                 reasons.append(evidence_issue)
-        if row.get("distribution"):
-            reasons.append("A distribution affects the price comparison. Check the share basis.")
+        package_hold = (basis and row.get("ticker") == "FLEX" and specialist
+                        and specialist["kind"] == "distribution" and view.get("label") == "Hold"
+                        and body.get("status") == "unavailable" and view.get("entry") == "Wait")
+        if row.get("distribution") and not package_hold:
+            reasons.append(specialist["reason"] if specialist and specialist["kind"] == "distribution" else
+                           "A distribution affects the price comparison. Check the share basis.")
         if revised := _revision(facts, periods):
             reasons.append(revised)
-        if not fund_basis and (not periods or (now.date() - periods[0]["period_end_date"]).days > 150):
+        if not (fund_basis or foreign_basis) and (not periods or (now.date() - periods[0]["period_end_date"]).days > 150):
             reasons.append("Recent quarterly evidence is missing.")
+        if foreign_basis and row.get("issue") == "No current filed financials to compare.":
+            row["issue"] = None
+            if row.get("level") == "system" and not reasons:
+                row.update(level="investigate", title="Listing reviewed", reason="Review the EUR assumptions and dollar sensitivity.")
         if body.get("status") != "ready" or body.get("method_disagreement"):
             target_error = specialist["reason"] if specialist else target_problem(body)
         elif not linked(body, day, price):
@@ -213,8 +255,8 @@ def recommendation(row, *, run, facts, reports, periods, price, quote, expected,
                 guard=gate, quote=quote.close if quote and positive(quote.close) else None,
                 quote_day=quote.date if quote else None, expected_close=expected,
                 original_quote=body.get("price_at"), original_day=body.get("price_date"),
-                target=row["target"] if opinion and not target_error else None,
-                target_day=row["target_day"] if opinion and not target_error else None,
+                target=row["target"] if opinion and not target_error and not row.get("distribution") else None,
+                target_day=row["target_day"] if opinion and not target_error and not row.get("distribution") else None,
                 target_reason=target_error, eps_diagnostic=(view.get("eps_diagnostic") or {}).get("detail"),
                 run_id=row["key"], requested=run.event_at if run else None,
                 evidence_id=run.evidence_id if run else None, issued=h.event_at if body else None,
@@ -285,11 +327,20 @@ async def attach(db, results, runs, reports, evidence, periods, now, packets):
         saved = packets.get(h.evidence_id) if h else None
         facts = evidence.get(key, {})
         r["investigation"] = checks.get(t)
-        special = specialist_review(t, r, facts, current_body, expected)
+        special = specialist_review(t, r, facts, current_body, expected, as_of=now.date(), quote=quotes.get(t))
         basis = await opinion_basis(db, r, run, h, saved, prices.get(t), facts, special, now.date())
         if special:
             r["next_test"] = special["next_test"]
-            if r["investigation"]:
+            if special["kind"] == "distribution" and special["checks"] and t == "FLEX":
+                from app.valuation_model.investigation import _card
+                r["investigation"] = _card("distribution", "FLEX and Axiom",
+                    "What would a holder of one regular-way share receive?", special["reason"],
+                    special["next_test"], special["checks"], f"Separation terms reviewed {special['as_of']}",
+                    limited=True)
+                r["investigation"]["sources"] = special["sources"]
+                r["issue"] = r["reason"] = special["reason"]
+                r["title"] = "Pending separation"
+            elif r["investigation"]:
                 r["investigation"]["checks"].extend(special["checks"])
         c = recommendation(r, run=run, facts=facts, basis=basis, specialist=special,
             reviewed_packet=((saved or {}).get("judge") or {}).get("reviewed_scenarios"),
@@ -300,6 +351,18 @@ async def attach(db, results, runs, reports, evidence, periods, now, packets):
         if c.get("rating_basis") and (r.get("investigation") or {}).get("compensation_ready"):
             c["target_reason"] = "The original forecast lacked dilution inputs. A filing estimate is now available."
         c["resolution"] = resolution(r, c, periods[t])
+        if c["rating_basis"] and not c["target"] and not r.get("distribution"):
+            # A linked Hold is a decision. Give the investor the concrete assumption
+            # under dispute and the next issuer check from that exact review.
+            reviewed = (saved or {}).get("judge") or {}
+            gap = current_body.get("gap_review") or {}
+            driver = gap.get("gap_driver") if isinstance(gap, dict) else None
+            trigger = (reviewed.get("investment_action") or {}).get("review_trigger")
+            if (current_body.get("status") == "review_required" and isinstance(driver, str)
+                    and 0 < len(driver.strip()) <= 350):
+                c["target_reason"] = driver.strip()
+                if isinstance(trigger, str) and 0 < len(trigger.strip()) <= 350:
+                    c["resolution"] = trigger.strip()
         r.pop("evidence_issue", None)
         if c["rating_basis"]:
             r["issue"] = None
@@ -316,14 +379,15 @@ async def attach(db, results, runs, reports, evidence, periods, now, packets):
                     change = trend[-1]/trend[-2]-1
             except ValueError:
                 pass
-        c.update(trend=trend, change_pct=change, forecast_id=(reports[key]["house"].body.get("forecast_id")
+        c.update(trend=trend, change_pct=change, specialist_id=current_body.get("specialist_id"), forecast_id=(reports[key]["house"].body.get("forecast_id")
                  if reports[key].get("house") else None), last_published=previous[t], last_valid=valid.get(t), covered=t in covered,
                  held=r["held"], position=book["basis"].get(t, "unheld"), portfolio_guard=book["reason"])
-        r.update(current=c, monitoring=m, investigation=checks.get(t))
+        r.update(current=c, monitoring=m)
         if c["attempts"]["house"] == "not_requested":
             r["house_publication"]["status"] = "not_requested"
         if c["reason"] and r["level"] in ("quiet", "system"):
-            r.update(level="system", reason=c["reason"], title="Review deferred")
+            title = "Pending separation" if (r.get("investigation") or {}).get("kind") == "distribution" else "Review deferred"
+            r.update(level="system", reason=c["reason"], title=title)
         if c["blocked"]:
             r["reference_only"] = True
         if c["risk_review"] and r["risks"][0]["kind"] == "breach":
@@ -347,6 +411,6 @@ async def attach(db, results, runs, reports, evidence, periods, now, packets):
                     item[field] = None
         if r.get("distribution"):
             r.update(implied=None, disputes=[], conditional=None)
-            if (r.get("investigation") or {}).get("kind") != "compensation":
+            if (r.get("investigation") or {}).get("kind") not in ("compensation", "distribution"):
                 r["investigation"] = None
     return dict(monitoring={k: v for k, v in health.items() if k != "tickers"}, book=book)

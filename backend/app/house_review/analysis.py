@@ -161,6 +161,16 @@ def diagnostic(pt, body):
     reasons = []
     if gap.get("direction") == "split":
         reasons.append("The methods reverse the direction of the valuation gap.")
+    power = base.get("cycle_earnings")
+    if power and "aggregate_net_margin" in power and positive(multiple):
+        reasons.append(f"At a {power['aggregate_net_margin']:.1%} three-year net margin, annualized earnings "
+                       f"of ${power['eps']:,.2f} per funded share use {base['multiple_pe']:.2f}×.")
+    elif power and positive(multiple):
+        reasons.append(
+            f"Average annual sales of ${power['average_sales_per_share']:,.2f} per funded share at "
+            f"{power['sustainable_net_margin']:.1%} net margin imply ${power['eps']:.2f} in cycle EPS. "
+            f"The matched historical multiple is {base['multiple_pe']:.2f}×."
+        )
     if gap.get("effective_ps"):
         reasons.append(
             f"Cycle normalization makes the comparison equivalent to {gap['effective_ps']:.2f}× sales."

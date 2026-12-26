@@ -29,6 +29,8 @@ async def publish_decision(db, run_id, decision, target, judge, *, valuation_row
             "forecast_id": (method.get("scenario_packet") or {}).get("forecast_id"),
             "probabilities": target.get("probabilities"), "scenarios": target.get("scenarios")}
     packet = method.get("scenario_packet") or {}
+    if packet.get("specialist_id"):
+        body.update(specialist_id=packet["specialist_id"], specialist_basis=method["specialist_model"]["basis"])
     body["valuation_version"] = method.get("version")
     body["peer_aggregation"] = method.get("peer_aggregation")
     body["scale_version"] = method.get("scale_version")

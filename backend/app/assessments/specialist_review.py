@@ -11,10 +11,15 @@ def _result(kind, reason, test, checks=(), *, current=False):
     return dict(kind=kind, reason=reason, next_test=test, current_basis=current, checks=list(checks))
 
 
-def specialist_review(ticker, row, facts, body, expected):
+def specialist_review(ticker, row, facts, body, expected, *, as_of=None, quote=None):
     if not body or body.get("status") == "ready" and not row.get("distribution"):
         return None
     if row.get("distribution"):
+        if ticker == "FLEX":
+            from app.valuation_model.flex_package import flex_review
+            package = flex_review(facts, expected, as_of, quote)
+            if package:
+                return package
         return _result("distribution",
             "The price comparison crosses a possible distribution. One listed price cannot value both claims.",
             "Verify the ex-date and entitlement ratio, then reconcile the continuing shares and distributed rights once.")
@@ -33,6 +38,10 @@ def specialist_review(ticker, row, facts, body, expected):
         through, period = inst["through"], inst["period"]
         checks = [dict(label="Instrument evidence", value=period,
                        detail=f"Reference close {through}. Scenarios are unweighted and cannot authorize an entry.")]
+        if kind in ("bank", "foreign") and body.get("specialist_id"):
+            return _result(kind, "The House reviewed the specialist scenarios and withheld a target.",
+                           (body.get("gap_review") or {}).get("resolution_test") or test,
+                           current=bool(inst.get("same_inputs") and body.get("status") == "review_required"))
         if kind == "bank":
             return _result(kind,
                 "The bank check reconciles common equity and credit costs. An industrial cash-flow test cannot price a bank.",

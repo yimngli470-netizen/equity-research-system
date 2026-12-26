@@ -10,7 +10,8 @@ from app.assessments.differences import differences
 from app.assessments.history import NY
 from app.assessments.recommendations import attach, members
 from app.assessments.investigation import analyst_reason, investigations
-from app.assessments.performance import distribution_review
+from app.assessments.performance import after, distribution_review
+from app.valuation_model.flex_package import flex_guard
 from app.decision.current import current_view, latest_price_target
 from app.decision.presentation import house_view
 from app.kill_signals.baseline import assessment, status_expression
@@ -220,6 +221,7 @@ def house_publication(report):
     body = report.body if report and report.status == "published" else {}
     findings = (body.get("reconciliation") or {}).get("findings") or []
     return dict(status=report.status if report else "pending", valuation_day=body.get("valuation_day"),
+                **({"specialist_id": body["specialist_id"]} if body.get("specialist_id") else {}),
                 forecast_id=body.get("forecast_id"), blocked=any(f.get("level") == "block" for f in findings))
 
 
@@ -311,7 +313,7 @@ async def briefing(db, ticker=None, *, coverage=False):
         differences([dict(author=p.author, attempt=p.attempt, body=p.body, status=p.status, verdict=p.verdict,
                           house_view=dated_view(p) if p.author == "house" else None) for p in items.values()],
                     (evidence[row.id].get("prior_daily_close") or {}).get("price"), splits=splits)
-        requests[row.id] = t, items, splits, distribution_review(items)
+        requests[row.id] = t, items, splits, distribution_review(items) or bool(flex_guard(t, now.date(), after(now.date(), 12)))
     gaps = await investigations(db, requests)
     judge_ids = [r["house"].evidence_id for _, r, _, _ in requests.values()
                  if "house" in r and r["house"].status == "published"]

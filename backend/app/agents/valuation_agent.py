@@ -100,6 +100,14 @@ class ValuationAgent(BaseAgent):
         assignment = pricing_route(ticker, route_for(ticker))
         profile = (assignment or {}).get("profile")
         extra = {}
+        from app.valuation_model.specialist_pricing import SUPPORTED
+        if ticker in SUPPORTED:
+            from app.valuation_model.target import compute_price_target
+            preview = await compute_price_target(db, ticker, None, persist=False)
+            extra["specialist_id"] = preview.method["scenario_packet"].get("specialist_id")
+            f = None
+        if ticker == "CEG":
+            extra["comparability"] = "calpine-first-full-quarter-2026Q2"
         supplement = evidence_marker(ticker)
         if supplement:
             extra["compensation_evidence"] = supplement
@@ -143,7 +151,8 @@ class ValuationAgent(BaseAgent):
         archetype = _regime(route_for(ticker), stock.archetype if stock else None)
         ne = await compute_normalized_earnings(db, ticker, archetype)
         market_cap = (snapshot.valuation or {}).get("market_cap") if snapshot.valuation else None
-        regime_block = _format_normalized_earnings(archetype, ne, market_cap)
+        from app.valuation_model.specialist_pricing import SUPPORTED
+        regime_block = "" if ticker in SUPPORTED else _format_normalized_earnings(archetype, ne, market_cap)
         if regime_block:
             context += "\n\n" + regime_block
 
@@ -208,7 +217,11 @@ class ValuationAgent(BaseAgent):
         # OUR MODEL (roadmap 4.2): the driver-based forecast — our own numbers, the primary
         # anchor for forward earnings power. Price targets stay outside the prompt.
         from app.forecast.engine import _latest_forecast, summarize_forecast
-        f = await _latest_forecast(db, ticker)
+        from app.valuation_model.flex_package import flex_guard
+        issue = flex_guard(ticker, date.today(), date.max)
+        f = None if ticker in SUPPORTED or issue else await _latest_forecast(db, ticker)
+        if issue:
+            context += "\n" + issue
         if f is not None:
             context += "\n\n--- OUR FORECAST MODEL (4.2; basis-cited, deterministic compile) ---\n"
             context += summarize_forecast(f)
@@ -219,6 +232,10 @@ class ValuationAgent(BaseAgent):
         if not hasattr(self, "_model_values"):
             self._model_values = {}
         self._model_values[ticker] = model
+        if ticker in SUPPORTED:
+            context += ("\nUse only the dated specialist scenarios for this listing. Identify the key uncertainty in "
+                        "the primary cases. The sensitivity is unweighted. No industrial DCF or GAAP EPS forecast "
+                        "applies. The forward P/E uses a model-specific EPS proxy. Never mix currency units.")
         context += "\n\n=== DETERMINISTIC VALUATION — THE ONLY SOURCE OF NUMERIC VALUE CLAIMS ===\n" + json.dumps({k: v for k, v in model.items() if k != "street_target_mean"})
         return context
 
@@ -234,7 +251,11 @@ Explain whether this company's growth duration, operating margin path, reinvestm
 dilution and risk justify the chosen method. Companies sharing an archetype can have different
 economics. Small market cap by itself earns no premium. Cyclicals use normalized earning power;
 financial companies need capital/distribution models. For a cyclical, describe the modeled sales
-scale and sustainable margin separately. Check the P/E on the same margin for history and forecast.
+scale and sustainable margin separately. Follow the supplied multiple basis. For matched memory
+cycles, compare realized historical earnings with annualized GAAP EPS from all 12 funded quarters.
+A mature margin belongs only in DCF. Respect cycle_diagnostic eligibility. Outside the observed
+range P/E is a stress test only. Overlapping windows use subsequent realized earnings. For other cycle
+models, flag any common margin that cancels on both sides of P/E.
 For structural growth, assess the case-specific sales path after year three and mature profitability.
 Identify unsupported assumptions honestly.
 Compare like periods and accounting bases: fiscal-year estimates are not NTM; provider-unspecified
@@ -298,6 +319,8 @@ Use null for consensus_comparison or guidance_assessment when evidence is unavai
             "assumptions": {"cost_of_equity": (model.get("wacc") or {}).get("cost_of_equity"),
                             "terminal_growth": (model.get("method") or {}).get("terminal_growth")},
             "methodology_note": "Present equity DCF, calculated in code. The future target uses the same forecast; the decision headline weights all three scenarios."}
+        if (model.get("method") or {}).get("specialist_model"):
+            report["dcf_analysis"]["methodology_note"] = model["method"]["period_note"]
         vals = [s.get("blended") for s in scenarios.values() if s.get("blended") is not None] if ready else []
         report["target_price_range"] = {"low": min(vals) if vals else None, "mid": target, "high": max(vals) if vals else None}
         report["margin_of_safety"] = upside
@@ -312,7 +335,7 @@ Use null for consensus_comparison or guidance_assessment when evidence is unavai
         div = target / street - 1 if target is not None and street and ready else None
         tri.update(your_fair_value=fair, your_target_price=target, street_mean_target=street,
                    divergence_pct=round(div, 4) if div is not None else None,
-                   comparison_basis="base future target vs street target; present DCF shown separately")
+                   comparison_basis="base future target vs street target")
         if div is not None and abs(div) > .20 and not tri.get("divergence_justification"):
             tri["divergence_justification"] = "Large divergence remains unexplained; review assumptions before using this target."
         report["triangulation"] = tri

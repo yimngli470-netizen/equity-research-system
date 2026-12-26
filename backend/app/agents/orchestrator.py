@@ -117,6 +117,14 @@ async def _run_forecast(ticker: str, mode: str) -> AgentResult:
         async with async_session() as db:
             from app.ingestion.earnings_disclosures import ingest_disclosures
             await ingest_disclosures(db, ticker)
+            from app.valuation_model.specialist_pricing import SUPPORTED
+            from app.valuation_model.flex_package import flex_guard
+            from datetime import date
+            if issue := flex_guard(ticker, date.today(), date.max):
+                return AgentResult(agent_type="forecast", success=True, report={"skipped": issue})
+            if ticker in SUPPORTED:
+                return AgentResult(agent_type="forecast", success=True, report={
+                    "skipped": "Dedicated scenarios are built during valuation from dated specialist inputs."})
             row, cached = await ensure_forecast(db, ticker, mode=mode if mode != "cache" else "smart")
         if row is None:
             return AgentResult(agent_type="forecast", success=True,

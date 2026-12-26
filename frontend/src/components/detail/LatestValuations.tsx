@@ -31,6 +31,7 @@ type Brief = {
     status: 'pending' | 'failed' | 'published';
     valuation_day: string | null;
     forecast_id: number | null;
+    specialist_id?: string;
     blocked: boolean;
   };
 };
@@ -107,6 +108,7 @@ function houseRows(ticker: string, decision: Decision | null, brief: Brief | nul
   if (!target || !decision || decision.ticker !== ticker) return { reason: 'Decision unavailable' };
   const method = target.method;
   if (!brief.day || decision.date !== brief.day || target.as_of !== brief.day ||
+      pub?.specialist_id !== method.scenario_packet?.specialist_id ||
       (pub && (pub.valuation_day !== brief.day || (pub.forecast_id != null &&
         pub.forecast_id !== method.scenario_packet?.forecast_id)))) {
     return { reason: 'Different publication' };
@@ -133,6 +135,7 @@ export function LatestValuationsTable({ ticker, decision, pilot, scenario, asOf,
   Props & { brief: Brief | null | undefined; retry: () => void }) {
   const { target, reason } = houseRows(ticker, decision, brief);
   const leg = target?.scenarios?.[scenario];
+  const specialist = target?.method.scenario_packet?.specialist_id;
   const check = target?.fundamental_value;
   const validCheck = target && check?.status === 'ready' && check.as_of === target.as_of &&
     check.target_date === target.method.target_date && check.period === brief?.period;
@@ -165,15 +168,15 @@ export function LatestValuationsTable({ ticker, decision, pilot, scenario, asOf,
             day: asOf, present: pilot.today, near: pilot.month_12, nearDay: pilotDue(1),
             far: pilot.month_36, farDay: pilotDue(3),
           })}
-          {target && leg && row('House DCF', scenario + ' case', {
+          {target && leg && (leg.dcf_today != null || leg.dcf != null) && row('House DCF', scenario + ' case', {
             day: target.as_of, present: leg.dcf_today, near: leg.dcf, nearDay: target.method.target_date,
           })}
-          {target ? row('House', 'Weighted DCF and target', {
+          {target ? row('House', specialist ? target.method.selected ?? 'Weighted target' : 'Weighted DCF and target', {
             day: target.as_of, present: target.fair_value, near: target.price_target, nearDay: target.method.target_date,
           }) : row('House', reason, { day: brief?.day })}
           {validCheck ? row(check.version, check.reconstructed ? 'Rebuilt base case' : 'Base case', {
             day: check.as_of, near: check.value, nearDay: check.target_date,
-          }) : row('fundamental-1', reason ?? 'Unavailable')}
+          }) : !specialist && row('fundamental-1', reason ?? 'Unavailable')}
           {analystRow('Opus')}
           {analystRow('Astra')}
         </tbody>

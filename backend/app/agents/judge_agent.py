@@ -35,6 +35,16 @@ class JudgeAgent(BaseAgent):
         self._eps_input = await latest_issuer_eps(db, ticker)
         context = await build_judge_context(db, ticker)
         context += "\n\n" + judge_context(self._eps_input)
+        if packet.get("specialist_id"):
+            context += """
+SPECIALIST REVIEW. These cases replace the industrial forecast. Evaluate the year-one prices,
+not a current intrinsic value. Copy cases.target and cases.implied_forward_pe exactly. The P/E
+uses the disclosed forward EPS proxy, not reported diluted EPS. Challenge the economics before
+weighting. Check the credit loss, capital floor and transition to mature ROE for a bank. For a
+foreign listing, check normalized margins, growth duration, reinvestment, terminal value, share
+conversion and FX. The alternate prices are sensitivities, never additional weighted cases.
+If the evidence cannot support the range, identify the specific issue and withhold weights.
+"""
         if ticker in ("MSFT", "NOW") and packet.get("market_model"):
             from datetime import date
             from app.valuation_model.software_cash import guidance

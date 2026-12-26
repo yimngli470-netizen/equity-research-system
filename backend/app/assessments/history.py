@@ -50,10 +50,12 @@ async def starting_evidence(db, stock, day):
 # The scope belongs to the immutable starting receipt. Legacy batches always
 # requested both independents. Never reclassify a run after a position changes.
 HOUSE_ONLY = "technical_house_only_v1"
+MANUAL_HOUSE = "manual_house_refresh_v1"
+HOUSE_SCOPES = (HOUSE_ONLY, MANUAL_HOUSE)
 
 
 def requested_authors(facts):
-    return ("house",) if facts.get("coverage_mode") == HOUSE_ONLY else ("house", "opus", "astra")
+    return ("house",) if facts.get("coverage_mode") in HOUSE_SCOPES else ("house", "opus", "astra")
 
 
 async def house_only_ids(db, ids):
@@ -61,22 +63,24 @@ async def house_only_ids(db, ids):
         return set()
     return set(await db.scalars(select(AssessmentRun.id)
         .join(ResearchEvidence, AssessmentRun.evidence_id == ResearchEvidence.id)
-        .where(AssessmentRun.id.in_(ids), ResearchEvidence.payload["coverage_mode"].astext == HOUSE_ONLY)))
+        .where(AssessmentRun.id.in_(ids), ResearchEvidence.payload["coverage_mode"].astext.in_(HOUSE_SCOPES))))
 
 
-async def begin_run(db, ticker: str, request_id: UUID, origin="company_pipeline", *, house_only=False):
+async def begin_run(db, ticker: str, request_id: UUID, origin="company_pipeline", *, house_only=False, house_refresh=False):
     """The caller allocates one UUID per click/ticker and preserves it for transport retries."""
     if origin not in {"company_pipeline", "batch_pipeline"}:
         raise ValueError("Unknown explicit assessment origin")
     key, ticker = str(request_id), ticker.strip().upper()
     await lock(db, "assessment-run:" + key)
+    if house_refresh and (origin != "company_pipeline" or house_only):
+        raise ValueError("Manual House refresh requires a single company")
     if house_only and origin != "batch_pipeline":
         raise ValueError("Single-company research requires independent assessments")
     old = await db.get(AssessmentRun, key)
     if old:
         if (old.ticker, old.origin) != (ticker, origin):
             raise ValueError("Request id already belongs to another assessment run")
-        if house_only != (key in await house_only_ids(db, [key])):
+        if (house_only or house_refresh) != (key in await house_only_ids(db, [key])):
             raise ValueError("Assessment scope cannot change during a retry")
         return old
     if house_only:
@@ -89,8 +93,8 @@ async def begin_run(db, ticker: str, request_id: UUID, origin="company_pipeline"
     now = utcnow()
     day = now.astimezone(NY).date()
     facts = await starting_evidence(db, stock, day)
-    if house_only:
-        facts["coverage_mode"] = HOUSE_ONLY
+    if house_only or house_refresh:
+        facts["coverage_mode"] = MANUAL_HOUSE if house_refresh else HOUSE_ONLY
     else:
         # This snapshot is retained for House research and later comparisons only.
         from app.assessments.research import INPUT_POLICY
@@ -175,7 +179,7 @@ async def read_run(db, ticker, key):
                                                   r.body.get("report_markdown"))
                          if r.author == "house" and r.status == "published" else None}
                         for r in rows]}
-    result["house_only"] = result["evidence"].get("coverage_mode") == HOUSE_ONLY
+    result["house_only"] = result["evidence"].get("coverage_mode") in HOUSE_SCOPES
     from app.valuation_model.notice import valuation_notice
     for report in result["reports"]:
         if report["author"] == "house" and report["status"] == "published" and not report["body"].get("targets"):

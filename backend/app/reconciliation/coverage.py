@@ -5,6 +5,7 @@ from .audit import CASES, iso, numeric
 
 
 def coverage(facts, value, judge):
+    from .specialist import identified
     method = value.get("method") or {}
     status = method.get("status")
     issues = method.get("issues") or []
@@ -25,6 +26,8 @@ def coverage(facts, value, judge):
         data.update(category="challenged", reason="The judge declined to assign probabilities.")
     elif " ETF" in (facts.get("company", {}).get("name") or "").upper():
         data.update(category="fund", reason="A fund needs holdings and distributions. The company model has no issuer forecast.")
+    elif identified(method):
+        data.update(category="specialist review", reason=text[:240] or "The dated specialist cases need review.")
     elif not (method.get("scenario_packet") or {}).get("forecast_id"):
         if releases and max(releases) > end:
             data.update(category="stale statements",

@@ -37,6 +37,9 @@ def route_for(ticker):
         raise ValueError(f"Invalid house valuation assignment for {name}")
     primary, check = PROFILES[row["profile"]]
     route = dict(version=2 if row["profile"] in SCALE_PROFILES else 1, profile=row["profile"], driver=row["driver"], primary=primary, check=check)
+    if name == "MU" and row["profile"] == "cycle":
+        from .micron_cycle import MODEL
+        route.update(cycle_model=MODEL, primary="12-quarter funded EPS × matched P/E")
     if "reporting_currency" in row:
         currency = row["reporting_currency"]
         if (not isinstance(currency, str) or not currency.isascii() or len(currency) != 3
@@ -75,6 +78,13 @@ def directions(route):
             extra += (" Also give post_forecast_sales_growth, annual revenue growth as a signed fraction "
                       "from the year-three sales level to maturity. Justify with segment demand, capacity, "
                       "competitive share and pricing. The maturity margin applies to that future scale.")
+        elif route.get("cycle_model"):
+            extra += (" Model memory pricing, bit demand, HBM mix, inventory and capacity through all 12 "
+                      "forecast quarters. Tie each year's margins to prices, volumes, manufacturing costs "
+                      "and depreciation in that same period. Test whether a shortage can persist or unwind. "
+                      "Use sustainable_net_margin only for DCF maturity. Explain the capacity, cost base "
+                      "and pricing required at maturity separately from the twelve explicit quarters. "
+                      "Python computes and checks the applicability of all multiples.")
         else:
             extra += (" For DCF, sales at maturity use the three annual sales forecasts grown to maturity "
                       "at the stable growth rate, then averaged. The mid-cycle P/E "

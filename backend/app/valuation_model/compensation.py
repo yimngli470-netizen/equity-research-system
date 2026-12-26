@@ -141,6 +141,8 @@ def evidence_marker(ticker):
     if not re.fullmatch(r"[A-Z0-9.-]{1,15}", ticker):
         return None
     path = ROOT / (ticker + ".compensation.json")
+    if not path.is_file() and ticker == "CEG":
+        path = ROOT / "CEG.issuance.json"
     if not path.is_file() and ticker in ANNUAL_DIGESTS:
         path = ROOT / (ticker + ".annual.json")
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None

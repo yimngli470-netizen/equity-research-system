@@ -164,9 +164,55 @@ def extract_issuer_eps(content, url, filed):
             merged.append((start, end))
     # Keep the shared excerpt marker stable. The judge separately fingerprints
     # the period-bound rows, including text outside these shortened excerpts.
-    return IssuerEps(url, str(filed) if filed else None, tuple(text[a:b] for a, b in merged),
-                     extract_facts(text, str(filed)) if url and filed else (),
+    facts = extract_facts(text, str(filed)) if url and filed else ()
+    excerpts = [text[a:b] for a, b in merged]
+    for row in facts:
+        if row.label == "adjusted operating diluted EPS" and not any(row.quote in s for s in excerpts):
+            excerpts.append(row.quote)
+    return IssuerEps(url, str(filed) if filed else None, tuple(excerpts), facts,
                      basis_change(text) if url and filed else None)
+
+
+async def _linked_release(db, ticker, today):
+    """A joint filing can carry its earnings release as a linked current exhibit.
+
+    Require a dated 2.02 report and its 99.1 earnings release in the same
+    accession as each other under the issuer of the latest financial row.
+    An unrelated current report, presentation or press release cannot qualify.
+    """
+    from app.ingestion.earnings_disclosures import release_period
+    row = await db.scalar(select(Financial).where(
+        Financial.ticker == ticker, Financial.period_end_date <= today
+    ).order_by(Financial.period_end_date.desc()).limit(1))
+    if (not row or row.source != "edgar" or not row.filed_date
+            or not row.period_end_date <= row.filed_date <= today or (today-row.period_end_date).days > 150):
+        return None
+    cik = (re.fullmatch(r"https://www\.sec\.gov/Archives/edgar/data/(\d+)/\d{18}/[\w.-]+\.html?", row.source_url or "")
+           or re.fullmatch(r"https://data\.sec\.gov/api/xbrl/companyfacts/CIK(\d{10})\.json", row.source_url or ""))
+    if not cik:
+        return None
+    base = f"https://www.sec.gov/Archives/edgar/data/{int(cik[1])}/"
+    docs = await db.scalars(select(Document).where(
+        Document.ticker == ticker, Document.doc_type.in_(("current_report", "current_exhibit")),
+        Document.source_url.startswith(base), Document.date.between(row.period_end_date, today)))
+    reports, exhibits = set(), []
+    for doc in docs:
+        if (not re.fullmatch(re.escape(base) + r"\d{18}/[\w.-]+\.html?", doc.source_url or "")
+                or (doc.date - row.period_end_date).days > 120):
+            continue
+        key = doc.date, doc.source_url.rsplit("/", 1)[0]
+        text = " ".join(doc.content.split())
+        if doc.doc_type == "current_report":
+            if (re.search(r"\bItem 2\.02\b", text, re.I) and re.search(
+                    r"\b99\.0?1 (?:Press|Earnings|News) release\b", text, re.I)
+                    and release_period(text) == row.period_end_date):
+                reports.add(key)
+        elif (re.match(r"EX-99\.0?1\b", text, re.I) and re.search(
+                r"\b(?:reports|announces)\b.{0,75}\bquarter\b.{0,45}\bresults\b", text[:900], re.I)
+              and release_period(text) == row.period_end_date):
+            exhibits.append((key, doc))
+    matches = [doc for key, doc in exhibits if key in reports]
+    return matches[0] if len(matches) == 1 else None
 
 
 async def latest_issuer_eps(db, ticker):
@@ -176,6 +222,8 @@ async def latest_issuer_eps(db, ticker):
     doc = await db.scalar(select(Document).where(Document.ticker == ticker,
         Document.doc_type == "earnings_release", Document.date <= date.today(),
         Document.date >= func.coalesce(period, Document.date)).order_by(Document.date.desc(), Document.id.desc()).limit(1))
+    if doc is None:
+        doc = await _linked_release(db, ticker, date.today())
     return extract_issuer_eps(doc.content, doc.source_url, doc.date) if doc and doc.source_url else IssuerEps()
 
 

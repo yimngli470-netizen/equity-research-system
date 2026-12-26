@@ -49,6 +49,33 @@ def cash_flows(audit, scenarios, at, due):
                 margin = terms.get("sustainable_net_margin") if path.get("margin_source") == "forecast" else path["net_margin"]
                 audit.compare("maturity", name + " revenue at maturity", path["sales"], sales, .01)
                 audit.compare("maturity", name + " final profit", d["ni_years"][-1], margin * sales, .01)
+                power = case.get("cycle_earnings")
+                if power:
+                    if norm or path["margin_source"] != "forecast" or path["basis"] != "through_cycle":
+                        raise ValueError("Conflicting through-cycle earnings bases")
+                    from app.valuation_model.micron_cycle import MODEL, LEGACY_MODEL
+                    if power["annual_sales"] != annual:
+                        raise ValueError("Cycle sales differ from the funded projection")
+                    if power["model"] == LEGACY_MODEL:
+                        sales_per_share = sum(q["revenue"] / q["shares"] for q in funded) / 3
+                        expected_eps = sales_per_share * margin
+                        for field, expected in (("average_sales", sum(annual) / 3),
+                                                ("average_sales_per_share", sales_per_share),
+                                                ("sustainable_net_margin", margin)):
+                            audit.compare("cycle_basis", f"{name} {field}", power[field], expected, 1e-8)
+                    elif power["model"] == MODEL:
+                        earnings = [sum(q["net_income"] for q in funded[i:i+4]) for i in (0,4,8)]
+                        eps_path = [sum(q["net_income"]/q["shares"] for q in funded[i:i+4]) for i in (0,4,8)]
+                        if (power["annual_net_income"] != earnings or power["annual_eps"] != eps_path
+                                or power["annual_net_margins"] != [a/b for a,b in zip(earnings,annual)]):
+                            raise ValueError("Cycle earnings differ from the funded quarters")
+                        audit.compare("cycle_basis", name + " aggregate net margin",
+                                      power["aggregate_net_margin"], sum(earnings) / sum(annual), 1e-9)
+                        expected_eps = sum(q["net_income"] / q["shares"] for q in funded) / 3
+                    else:
+                        raise ValueError("Unknown cycle earnings model")
+                    audit.compare("cycle_basis", name + " annualized EPS", power["eps"], expected_eps, 1e-8)
+                    audit.compare("cycle_basis", name + " multiple EPS", eps, expected_eps, 1e-8)
                 if norm:
                     target_sales = window_total(funded, _add_months(due,-12), due, "revenue")
                     audit.compare("cycle_basis", name + " target sales", norm["sales"], target_sales, .01)
@@ -162,6 +189,11 @@ def cash_flows(audit, scenarios, at, due):
                         fraction = min(1., max(0., (stop - day).days / (stop - start).days))
                         pv += value * fraction / (1 + rate) ** ((stop - day).days / 365.25)
                     audit.compare("discount", f"{label} {field}", dcf[field], round(pv, 2), .005)
+                if key == "dcf" and case.get("retention"):
+                    from app.valuation_model.memory_cash import retention
+                    saved = case["retention"]
+                    if retention(dcf, at, due, saved["declaration"]) != saved:
+                        raise ValueError("Cash retained to target differs from the dated ledger")
                 count += 1
             except (ValueError, ArithmeticError, TypeError, KeyError, IndexError) as exc:
                 audit.add("block", "cash_ledger", f"Cannot reconcile {label} ({exc}).")
@@ -200,6 +232,9 @@ def peer_check(audit, method, cases, packet):
 
 
 def annual_compensation_check(audit, method, cases, packet):
+    from app.valuation_model.issuer_claims import check_issuance
+    if check_issuance(method, cases, packet):
+        return
     from app.valuation_model.compensation import ANNUAL_POLICY, annual_ratio
     proof = method.get("compensation_evidence") or {}
     reviewed = packet.get("compensation_evidence") or {}
@@ -219,7 +254,10 @@ def annual_compensation_check(audit, method, cases, packet):
 
 
 def pricing(audit, value, judge):
+    from . import specialist
     method = value.get("method") or {}
+    if specialist.identified(method):
+        return specialist.prices(audit, value, judge)
     ready = method.get("status") == "ready"
     cases = value.get("scenarios") or {}
     packet = review_packet(method.get("scenario_packet") or {})
@@ -252,6 +290,17 @@ def pricing(audit, value, judge):
             if method.get("selected") and w not in (0, 1):
                 audit.add("block", "method_mix", "Selected valuation cannot average competing methods.")
             blend = w * case["dcf"] + (1 - w) * (case["multiple"] if w < 1 else 0)
+            retained = case.get("retention")
+            required = (method.get("cycle_diagnostic") or {}).get("eligible") is False
+            if required != bool(retained) or retained != packet["cases"][name].get("retention"):
+                raise ValueError("Missing or changed retained cash in the reviewed price")
+            if retained:
+                from app.valuation_model.memory_cash import VERSION
+                if (w != 1 or case["multiple"] is not None or retained["version"] != VERSION
+                        or retained["price"] != case["blended"]
+                        or (method.get("assignment") or {}).get("cycle_model") != "memory-cycle-earnings-v2"):
+                    raise ValueError("Invalid retained cash adjustment")
+                blend += retained["retained_per_share"]
             audit.compare("blend", name + " price", case["blended"], round(blend, 2), .011)
             eps = case["eps_at_horizon"]
             if eps > 0:
@@ -272,6 +321,39 @@ def pricing(audit, value, judge):
             if (any(method.get(k) != packet.get(k) for k in ("assignment", "selected"))
                     or displayed.get("disagreement") != packet.get("disagreement")):
                 audit.add("block", "method_review", "The assigned method or disagreement changed after review.")
+            cycle_version = (method.get("assignment") or {}).get("cycle_model")
+            if cycle_version and (base.get("multiple") is not None or base.get("cycle_earnings")):
+                from statistics import median
+                from app.valuation_model.bridge import _history
+                from app.valuation_model.micron_cycle import MODEL, LEGACY_MODEL, comparison
+                anchor = method["comparable_anchor"]
+                ratios = _history(anchor, method["price_date"])
+                if (cycle_version not in (MODEL, LEGACY_MODEL) or not ratios or anchor.get("model") != cycle_version
+                        or anchor["cutoff"] != method["price_date"]
+                        or any(not row["date"] < row["realized_through"] <= row["last_filing"] <= anchor["cutoff"]
+                               for row in anchor["samples"])):
+                    raise ValueError("Unverified through-cycle calibration")
+                pe = median(ratios)
+                audit.compare("cycle_basis", "Cycle multiple", anchor["multiple"], pe, 1e-8)
+                eligible = True
+                if cycle_version == MODEL:
+                    diagnostic = comparison(anchor, cases)
+                    if diagnostic != method["cycle_diagnostic"] or diagnostic != packet["cycle_diagnostic"]:
+                        raise ValueError("Cycle eligibility or historical sensitivity changed")
+                    eligible = diagnostic["eligible"]
+                for name, case in cases.items():
+                    reviewed = packet["cases"][name]["cycle_earnings"]
+                    if case.get("cycle_earnings") != reviewed or reviewed["model"] != cycle_version:
+                        raise ValueError("Changed cycle earnings basis")
+                    if not eligible:
+                        if case["w_dcf"] != 1 or case["multiple"] is not None or case["multiple_pe"] is not None:
+                            raise ValueError("A diagnostic P/E cannot affect the issued target")
+                        continue
+                    if case["w_dcf"] != 0:
+                        raise ValueError("Changed cycle method")
+                    audit.compare("cycle_basis", name + " matched multiple", case["multiple_pe"], pe, 1e-8)
+                    audit.compare("cycle_basis", name + " reviewed price", case["multiple"],
+                                  round(pe * reviewed["eps"], 2), .005)
             compared = base["dcf"]
             if (method.get("market_model") or packet.get("market_model")
                     or (method.get("assignment") or {}).get("price_model")):

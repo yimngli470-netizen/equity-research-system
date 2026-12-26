@@ -88,6 +88,8 @@ def explain_gap(method, scenarios, close, *, as_of=None):
     terms = base.get("valuation_inputs") or {}
     cycle = _positive(base.get("cycle_income"))
     label = "normalized EPS" if cycle else "trailing GAAP EPS at target"
+    if "aggregate_net_margin" in (base.get("cycle_earnings") or {}):
+        label = "annualized forecast EPS over twelve quarters"
     lines = [
         f"{n} post-filing prices through {latest['date']} give a median {pe:.2f}×. "
         f"Applied to ${eps:.2f} {label}, that gives ${value:,.2f}. "
@@ -99,6 +101,19 @@ def explain_gap(method, scenarios, close, *, as_of=None):
                 eps=eps, median_pe=pe, price_implied_pe=close / eps, recent_pe=recent,
                 excluding_recent_pe=earlier, recent_value=round(recent * eps, 2),
                 excluding_recent_value=round(earlier * eps, 2), explanation=lines)
+    power = base.get("cycle_earnings") or {}
+    if power and power.get("model") == anchor.get("model") and power.get("eps") == eps:
+        if "aggregate_net_margin" in power:
+            lines.append(f"Modeled annual net margins of "
+                         + ", ".join(f"{m:.1%}" for m in power["annual_net_margins"])
+                         + " apply to each year’s own sales. The mature margin applies only to DCF.")
+        margin, sales = power.get("sustainable_net_margin"), power.get("average_sales_per_share")
+        if _positive(sales) and _positive(margin) and math.isclose(sales * margin, eps):
+            info.update(scenario_margin=margin, price_implied_margin=close / pe / sales)
+            lines.append(f"Average annual sales of ${sales:,.2f} per funded share at a {margin:.1%} "
+                         f"sustainable net margin give ${eps:.2f} of cycle EPS. Holding sales and P/E "
+                         f"constant, the close requires a {close / pe / sales:.1%} margin. Historical "
+                         "ratios include two subsequent reported years and overlap.")
     normalized = base.get("normalized_pe") or {}
     if normalized and "historical mid-cycle margin" in anchor["source"]:
         # When the same constant net margin is used for all historical samples

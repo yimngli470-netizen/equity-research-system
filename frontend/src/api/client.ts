@@ -294,6 +294,7 @@ export interface PriceTargetInfo {
   // Operating cash-conversion variants present when an operating DCF was computed.
   scenarios?: Record<string, {
     dcf: number | null; dcf_today?: number | null; check_price?: number; multiple: number | null; blended: number | null;
+    retention?: { assumed_annual_dividend: number; retained_per_share: number; price: number };
     implied_forward_pe?: number | null; eps_at_horizon?: number | null; multiple_pe?: number | null; w_dcf?: number;
     revenue_growth?: number; operating_margin?: number;
     dcf_operating?: number | null; multiple_operating?: number | null; blended_operating?: number | null;
@@ -302,7 +303,11 @@ export interface PriceTargetInfo {
   modes?: Record<string, { fair_value: number | null; price_target: number | null; upside: number | null }> | null;
   method: {
     financial_end?: string | null;
-    scenario_packet?: { forecast_id?: number | null } | null;
+    scenario_packet?: {
+      forecast_id?: number | null;
+      specialist_id?: string;
+      cases?: Record<string, { driver?: string; detail?: string }>;
+    } | null;
     version?: string;
     status?: 'ready' | 'unavailable' | 'refresh_required' | 'review_required';
     issues?: string[];
@@ -361,6 +366,11 @@ export interface PriceTargetInfo {
       history:{window:string;end:string;conversion:number|null}[];
     };
     cycle_sensitivity?: { normalized_income_today: number; targets: Record<string, number> };
+    cycle_diagnostic?: {
+      eligible: boolean; observations: number; last_price: string; realized_margin_range: [number, number];
+      multiples: { full: number; recent_four: number };
+      cases: Record<'bear' | 'base' | 'bull', { aggregate_net_margin: number; eps: number }>;
+    };
     comparable_anchor?: { source: string; reason?: string; constituents?: { ticker: string; pe: number; weight: number; forecast_as_of: string }[] };
     cash_conversion?: { observed_conversion?: number; source?: string; start?: string; end?: string };
     share_funding?: {

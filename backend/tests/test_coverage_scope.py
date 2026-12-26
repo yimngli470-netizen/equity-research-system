@@ -145,3 +145,21 @@ async def test_holding_and_single_click_cannot_be_downgraded(db):
     for origin in ("company_pipeline", "batch_pipeline"):
         with pytest.raises(ValueError):
             await begin_run(db, "XYZ", uuid4(), origin, house_only=True)
+
+
+@pytest.mark.asyncio
+async def test_explicit_house_refresh_is_separate_from_click_and_technical_coverage(db):
+    from app.assessments.history import house_only_ids, requested_authors, MANUAL_HOUSE
+    db.add(Stock(ticker="XYZ", name="Example"))
+    db.add(PortfolioPosition(ticker="XYZ", shares=1))
+    await db.commit()
+    key = uuid4()
+    run = await begin_run(db, "XYZ", key, house_refresh=True)
+    assert run.id in await house_only_ids(db, [run.id])
+    assert requested_authors({"coverage_mode": MANUAL_HOUSE}) == ("house",)
+    assert requested_authors({}) == ("house", "opus", "astra")
+    assert (await coverage.coverage_usage(db, run.as_of))["pending"] == 0
+    with pytest.raises(ValueError):
+        await begin_run(db, "XYZ", key)
+    with pytest.raises(ValueError):
+        await begin_run(db, "XYZ", uuid4(), "batch_pipeline", house_refresh=True)

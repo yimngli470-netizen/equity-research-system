@@ -21,7 +21,7 @@ type Current = {
   target:number|null; target_day?:string; quote:number|null; quote_day?:string; original_quote:number|null; original_day?:string;
   expected_close?:string; trend:number[]; change_pct:number|null; requested?:string; run_id?:string; issued?:string;
   attempts:Record<string,string>; last_valid?:Publication; last_published:Record<string,Publication>;
-  position:string; portfolio_guard:string; street:number|null; forecast_id?:number;
+  position:string; portfolio_guard:string; street:number|null; forecast_id?:number; specialist_id?:string;
 };
 type Check = {title:string; question:string; finding:string; test:string; basis:string; status:string;
   checks:{label:string;value:string;detail:string}[]};
@@ -148,8 +148,10 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
   const band = r.conditional;
   const blocked = !c.label;
   // The briefing refreshes independently. Never pair different report dates or targets.
-  const pt = decision?.ticker === ticker && decision.date === r.day && c.forecast_id &&
-    c.forecast_id === decision.price_target?.method.scenario_packet?.forecast_id ? decision.price_target : null;
+  const packet = decision?.price_target?.method.scenario_packet;
+  const sameModel = c.specialist_id ? c.specialist_id === packet?.specialist_id
+    : c.forecast_id && c.forecast_id === packet?.forecast_id && !packet?.specialist_id;
+  const pt = decision?.ticker === ticker && decision.date === r.day && sameModel ? decision.price_target : null;
   const eps = pt && !c.recheck ? epsNotice(decision) : null;
   const existing = eps && r.issue === 'Adjusted EPS needs comparable issuer figures.' ? null : r.issue;
   const issue = c.reason || existing || (eps && pt?.method?.disagreement ? 'The valuation methods still disagree.' : null);
@@ -161,6 +163,9 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
   const hurdle = r.implied;
   const watch = r.risks.find(x=>x.kind!=='monitor');
   const test = c.resolution || checkup?.test || r.next_test || r.risks[0]?.text;
+  // A historical change in the analyst's entry view must not contradict the live entry guard.
+  const reportChange = r.changed?.split(' · ').filter(part =>
+    !part.startsWith('Entry ') || (c.label && part.endsWith(' → '+c.entry))).join(' · ');
   const calls = r.independent;
   const same = calls.length===2 && !calls.some(x=>x.blocked) && calls[0].verdict===calls[1].verdict;
   return <section className={'reading rd-company rd-'+r.level} aria-label="Decision brief">
@@ -202,7 +207,9 @@ export function CompanyBrief({ticker, decision}:{ticker:string; decision:Decisio
       <div>
         <h3>{r.thesis?'Investment thesis':'What to verify'}</h3>
         <p className="rd-thesis">{r.thesis||r.driver||'No linked house thesis. The full research history is below.'}</p>
-        {r.changed && !c.recheck && <div className="rd-change"><b>Since {day(r.previous)}</b> {r.changed}</div>}
+        {reportChange && !c.recheck && <div className="rd-change">
+          <b>{r.previous === r.day ? 'Since the earlier same-day report' : 'Since '+day(r.previous)}</b> {reportChange}
+        </div>}
         {watch && !r.issue?.includes('cash') && <RiskWatch risk={watch}/>}
         {hurdle && !r.issue && <section className="rd-hurdle">
           <h3>What the price assumes</h3>

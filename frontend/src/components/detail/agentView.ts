@@ -365,14 +365,15 @@ export function normalizeAgent(report: AnalysisReport): NormalizedAgent {
     const fair = verified ? asNumber(dcf.intrinsic_value_base) : null;
     const upside = verified ? asNumber(r.margin_of_safety) : null;
 
-    tiles.push({ label: verified ? 'Base present DCF' : 'DCF needs refresh', value: fmtPriceTile(fair) });
+    const specialist = (method.scenario_packet as { specialist_id?: string } | undefined)?.specialist_id;
+    if (!specialist) tiles.push({ label: verified ? 'Base present DCF' : 'DCF needs refresh', value: fmtPriceTile(fair) });
     tiles.push({ label: 'Model reference price', value: fmtPriceTile(current) });
     if (upside != null) {
       // upside is sometimes given as percent number (e.g. 28.2 means 28.2%)
       const pct = upside;
       tiles.push({ label: 'DCF vs reference', value: fmtSignedPct(pct), tone: pct >= 0 ? 'pos' : 'neg' });
     }
-    if (verified && typeof r.valuation_verdict === 'string') {
+    if (verified && !specialist && typeof r.valuation_verdict === 'string') {
       tiles.push({ label: 'Verdict', value: r.valuation_verdict.replace(/_/g, ' ') });
     }
 

@@ -72,6 +72,26 @@ def date_from(sample):
     return date.fromisoformat(sample["date"])
 
 
+def history_for_scope(ticker, fins, closes, at, **options):
+    """An acquired business must enter all four denominators used with the enlarged equity."""
+    from datetime import date
+    original = own_history(fins, closes, at, **options)
+    if ticker != "CEG" or at < date(2026, 1, 7) or options.get("sales") or options.get("cycle"):
+        return original
+    # Calpine closed Jan 7. Q1 is partial. First whole trailing year ends March 2027.
+    full = [r for r in fins if r.period_end_date >= date(2026, 6, 30)]
+    same_scope = own_history(full, closes, at, **options)
+    if same_scope["multiple"] is None:
+        same_scope["transition"] = dict(
+            transaction="Calpine", closed="2026-01-07", first_full_quarter="2026-06-30",
+            source="https://www.sec.gov/Archives/edgar/data/1868275/000186827526000119/ceg-20260930.htm",
+            matched=len(same_scope["samples"]), combined_history=len(original["samples"]),
+            prior_multiple=original["multiple"], role="sensitivity_only",
+            reason="The old trailing P/E series includes pre-acquisition earnings and a different debt and share base. "
+                   "Require eight post-filing observations spanning 700 days, each covering a full year after closing.")
+    return same_scope
+
+
 async def historical_anchor(db, ticker, fins, at, *, supplement=None, **options):
     if supplement:
         # Only use the corrected share base once BOTH filings were public.
@@ -87,4 +107,4 @@ async def historical_anchor(db, ticker, fins, at, *, supplement=None, **options)
     prices = (await db.execute(select(DailyPrice.date, DailyPrice.close).where(
         DailyPrice.ticker == ticker, DailyPrice.date <= at, DailyPrice.date >= at - timedelta(days=365*6),
         DailyPrice.volume > 0))).all()
-    return own_history(fins, dict(prices), at, **options)
+    return history_for_scope(ticker, fins, dict(prices), at, **options)

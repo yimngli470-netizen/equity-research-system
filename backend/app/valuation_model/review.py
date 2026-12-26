@@ -1,6 +1,7 @@
 """The exact, unweighted valuation cases presented to the house judge."""
 from app.valuation_model.economics import number
 from .bridge import explain_gap
+from . import ceg_cash
 from .hurdle import reverse_dcf
 
 CASES = ("bear", "base", "bull")
@@ -50,7 +51,8 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
         dcf = s.get("dcf") or {}
         weight = s["w_dcf"]
         if weight == 1:
-            applied = "Equity DCF only. No P/E is used to set this price."
+            applied = ("DCF plus retained cash after funded repurchases and assumed dividends. No P/E applied."
+                       if s.get("retention") else "Equity DCF only. No P/E is used to set this price.")
         elif weight == 0:
             applied = method.get("selected", "Earnings multiple only.")
         else:
@@ -61,6 +63,8 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                            cycle_income=None if dcf.get("sales_path") else s.get("cycle_income"),
                            **({"maturity": dcf["sales_path"], "normalized_pe": s.get("normalized_pe")}
                               if dcf.get("sales_path") else {}),
+                           **({"retention": s["retention"]} if s.get("retention") else {}),
+                           **({"cycle_earnings": s["cycle_earnings"]} if s.get("cycle_earnings") else {}),
                            target=price, forward_gaap_eps=round(eps, 4),
                            implied_forward_pe=round(price / eps, 2) if eps > 0 else None,
                            upside_pct=round(100 * (price / price_at - 1), 2),
@@ -79,6 +83,8 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                                                 if f.get("phase") == "cash_settled_tail"])
         if s.get("cash_budget") and dcf.get("cash_flows"):
             cases[name]["cash_phases"] = cash_phases(s, dcf, method["target_date"])
+            if (s.get("operating_reserve") or {}).get("policy") == ceg_cash.POLICY:
+                cases[name]["reserve_restoration"] = ceg_cash.restoration(s["funded_quarters"], method["valuation_date"])
     gap = explain_gap(method, scenarios, price_at)
     hurdle = reverse_dcf((scenarios or {}).get("base"), method.get("valuation_date"), price_at)
     anchor = method.get("comparable_anchor") or {}
@@ -95,6 +101,8 @@ def scenario_packet(method, scenarios, price_at, forecast_id):
                 **({"peer_basket": peers} if peers else {}),
                 **({"treasury": method["treasury"]} if method.get("treasury") else {}),
                 **({"multiple_check": gap} if gap else {}),
+                **({"scope_change": method["scope_change"]} if method.get("scope_change") else {}),
+                **({"cycle_diagnostic": method["cycle_diagnostic"]} if method.get("cycle_diagnostic") else {}),
                 **({"compensation_evidence": method["compensation_evidence"]} if method.get("compensation_evidence") else {}),
                 **({"reference_only": method["reference_check"]} if method.get("reference_check") else {}),
                 **({"reserve_tests": method["reserve_tests"]} if method.get("reserve_tests") else {}),
@@ -116,7 +124,8 @@ def check_review(report, packet):
         return "A complete set of scenario targets is unavailable."
     from .alphabet_cash import reviewed_liquidity
     from .software_cash import reviewed_liquidity as software_liquidity
-    if packet.get("reserve_tests") and not (reviewed_liquidity(packet) or software_liquidity(packet)):
+    if packet.get("reserve_tests") and not (reviewed_liquidity(packet) or software_liquidity(packet)
+                                            or ceg_cash.reviewed_liquidity(packet)):
         return "A stress case requires available cash. Verify liquidity and commitments before publishing."
     targets = [number(case.get("target")) if isinstance(case, dict) else None
                for case in (packet["cases"][k] for k in CASES)]

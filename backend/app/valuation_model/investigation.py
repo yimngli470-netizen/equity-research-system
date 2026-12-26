@@ -416,6 +416,20 @@ async def investigate(db, publications: dict[str, str], *, today=None):
                         and saved.get("captured") == instrument["captured"]
                         and method.get("assignment") == route == body.get("assignment")
                         and body.get("price_date") == method.get("price_date"))
+                    if body.get("specialist_id"):
+                        from .specialist_pricing import pricing_route
+                        approved = body.get("specialist_basis") or {}
+                        instrument["same_inputs"] = bool(
+                            instrument["valid"] and approved.get("valid")
+                            and all(approved.get(k) == instrument.get(k)
+                                    for k in ("kind", "ticker", "period", "source", "plan", "captured"))
+                            and method.get("assignment") == pricing_route(ticker, route) == body.get("assignment")
+                            and body.get("price_date") == method.get("price_date")
+                            and (instrument["through"] != approved.get("through")
+                                 or result.get("matched_fx") == saved.get("matched_fx")))
+                        if instrument["same_inputs"] and body.get("status") == "ready":
+                            out[ticker]["checks"] = [_check("Reviewed cases", method.get("selected"),
+                                "The House weights the primary cases. The alternate calculation tests sensitivity.")]
                     out[ticker]["instrument"] = instrument
                 continue
             day, close = date.fromisoformat(body["price_date"]), body["price_at"]

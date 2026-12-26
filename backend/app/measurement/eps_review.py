@@ -31,7 +31,7 @@ def judge_context(evidence: IssuerEps) -> str:
         rate = "" if row.growth_pct is None else f", issuer change {row.growth_pct:g}%"
         lines.append(f"{key} {row.period} {row.label} {row.current:g} vs {row.prior:g}{rate}.")
     if evidence.basis_note:
-        lines.append("Basis warning from the issuer. Prior figures were not recast. " + evidence.basis_note)
+        lines.append("Basis warning from the issuer. Prior figures were not recast. Use comparable GAAP diluted EPS instead of adjusted growth. " + evidence.basis_note)
     if len(lines) == 1:
         return "No structured EPS pair. Use a verified issuer passage or leave historical growth unknown."
     return "\n".join(lines)

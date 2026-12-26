@@ -134,7 +134,7 @@ def bank(content, end, equity, price_day, close):
                 book_per_share=book, price_book=ratio, implied_roe=ratio * hurdle)
 
 
-async def specialist_check(db, ticker, route, today=None):
+async def specialist_check(db, ticker, route, today=None, *, receipt=None):
     """Use a captured snapshot or a matched filing. No network or inference on page reads."""
     today = today or datetime.now(ZoneInfo("America/New_York")).date()
     profile = (route or {}).get("profile")
@@ -172,7 +172,8 @@ async def specialist_check(db, ticker, route, today=None):
                                          DailyPrice.volume > 0, DailyPrice.close > 0)
         latest = await db.scalar(query.order_by(DailyPrice.date.desc()).limit(1))
         if (isinstance(item, Foreign) and currency == "EUR" and latest
-                and day < latest.date and (today-latest.date).days <= 7):
+                and (day < latest.date or (receipt is not None and day == latest.date))
+                and (today-latest.date).days <= 7):
             from app.ingestion.reference_fx import matched_rate
             matched = matched_rate(ROOT, latest.date, today)
             if matched:
@@ -205,12 +206,26 @@ async def specialist_check(db, ticker, route, today=None):
         if path.exists():
             from .specialist_models import attach
             try:
-                if currency and await db.scalar(select(Financial.period_end_date).where(
-                        Financial.ticker == ticker, Financial.period_end_date > item.quarters[-1].end,
+                if (currency or (profile == "bank" and receipt is not None)) and await db.scalar(select(Financial.period_end_date).where(
+                        Financial.ticker == ticker, Financial.period_end_date > (
+                            item.quarters[-1].end if currency else statement.period_end_date),
                         Financial.period_end_date <= today).limit(1)):
-                    raise ValueError("Refresh the foreign statements for the newest period.")
-                attach(result, path.read_bytes(), "bank" if profile == "bank" else item.kind,
-                       ticker, today, latest.date, item=item, close=price.close, doc=doc, rows=rows)
+                    raise ValueError("Refresh the specialist statements for the newest period.")
+                plan = path.read_bytes()
+                attach(result, plan, "bank" if profile == "bank" else item.kind,
+                       ticker, today, latest.date, item=item, close=price.close, doc=doc, rows=rows,
+                       receipt=receipt)
+                # Only a prospective House run requests the compact replay material.
+                # Keep original bytes for source hashes. Never copy the entire SEC release.
+                if receipt is not None:
+                    receipt.update(plan=plan.decode(), price=price.close, price_date=str(price.date))
+                    if profile == "bank":
+                        receipt.update(book=_BOOK.search(" ".join(doc.content.split()) + " ").group(),
+                            release_date=str(doc.date), release_url=doc.source_url, source_hash=result["source_hash"],
+                            quarters=[dict(end=str(q.period_end_date), filed=str(q.filed_date),
+                                           income=q.net_income, equity=q.total_equity) for q in rows])
+                    elif isinstance(item, Foreign):
+                        receipt.update(snapshot=raw.decode(), matched_fx=matched)
             except (ValueError, OSError, ArithmeticError, TypeError) as exc:
                 result["outlook_issue"] = (str(exc) if type(exc) is ValueError and str(exc).endswith(".")
                                            else "Recheck the scenario inputs and dates.")

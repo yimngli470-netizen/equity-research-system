@@ -77,7 +77,7 @@ async def opinion_basis(db, row, run, report, saved, price, facts, specialist, t
     """Return the justification for a non-entry opinion. All common checks still apply."""
     view = row.get("view") or {}
     if (view.get("review") or view.get("label") not in ("Hold", "Reduce", "Sell", "Strong Sell")
-            or row.get("distribution") or not report or report.status != "published"):
+            or not report or report.status != "published"):
         return None
     body = report.body
     if body.get("status") not in {"unavailable", "review_required"}:
@@ -103,6 +103,37 @@ async def opinion_basis(db, row, run, report, saved, price, facts, specialist, t
         return None
     status = (judge.get("scenario_review") or {}).get("status")
     if {"unavailable": "unavailable", "review_required": "challenged"}[body["status"]] != status:
+        return None
+    if row.get("distribution"):
+        # An explicit Hold of both rights can stand without valuing either security.
+        # Never infer it from a fallback HOLD or carry it through the ex-date.
+        from app.valuation_model.flex_package import EXPECTED, REVIEWED, flex_guard
+        packet = judge["reviewed_scenarios"]
+        if (run.ticker == "FLEX" and REVIEWED <= run.as_of <= today < EXPECTED
+                and specialist and specialist["kind"] == "distribution" and specialist.get("multiple_low")
+                and specialist.get("price_date") and specialist.get("high") and specialist.get("low")
+                and body["status"] == "unavailable" and not packet.get("cases")
+                and packet.get("issues") == body.get("issues") == [flex_guard("FLEX", run.as_of, after(run.as_of, 12))]
+                and price.method.get("financial_end") == str(row["period"]) == "2026-09-25"
+                and report.verdict == "HOLD" and view.get("label") == "Hold" and view.get("entry") == "Wait"
+                and action.get("entry") == "wait" and action.get("exit_basis") == "none"
+                and not judge.get("adjusted_eps_review_required")
+                and "AXM" in _normalized(body.get("report_markdown"))
+                and "AXM" in _normalized(action.get("review_trigger"))):
+            return "The House explicitly assessed both FLEX and the conditional AXM right. Wait for separate trading."
+        return None
+    if body.get("specialist_id"):
+        # Only a deliberate wait supported by the same reviewed specialist facts.
+        # A missing model, unresolved EPS issue or default HOLD never qualifies.
+        from .recommendations import _same_model
+        if (specialist and specialist["kind"] in ("foreign", "bank")
+                and specialist["current_basis"] and status == "challenged"
+                and report.verdict == "HOLD" and view.get("label") == "Hold"
+                and view.get("entry") == "Wait" and action.get("entry") == "wait"
+                and judge.get("leaning") in ("neutral", "bull", "strong_bull")
+                and _same_model(body, price) and price.method.get("specialist_model")
+                and body["specialist_id"] == (body.get("reconciliation") or {}).get("measures", {}).get("specialist_id")):
+            return "The House explicitly advised waiting. It reviewed the specialist cases and declined to weight them."
         return None
     if specialist:
         if report.verdict == "HOLD" and specialist["current_basis"] and specialist["kind"] == "fund" and action.get("entry") == "wait":

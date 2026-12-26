@@ -15,6 +15,7 @@ from .forecast import compiled
 from .coverage import coverage, preview
 from .independent import independent
 from .valuation import cash_flows, pricing, decision
+from . import specialist
 
 NY = ZoneInfo("America/New_York")
 AUTHORS = ("house", "opus", "astra")
@@ -66,6 +67,22 @@ async def before_target(db, ticker, forecast_id, values, judge, at):
     from app.valuation_model.target import scenario_summary
     audit = Audit()
     method = values["method"]
+    if specialist.identified(method):
+        await specialist.inputs(audit, db, ticker, forecast_id, values, at)
+    else:
+        await _corporate_inputs(audit, db, ticker, forecast_id, values, at)
+    pricing(audit, dict(values, scenarios=scenario_summary(values["scenarios"]), as_of=str(at)), judge or {})
+    method["reconciliation"] = audit.snapshot()
+    errors = [f["detail"] for f in audit.findings if f["level"] == "block"]
+    if errors:
+        method["status"] = "review_required"
+        method["issues"].extend(errors[:3])
+        values.update(price_target=None, fair_value=None, upside=None, modes={},
+                      probabilities={"source": "financial reconciliation required"})
+
+
+async def _corporate_inputs(audit, db, ticker, forecast_id, values, at):
+    method = values["method"]
     rows = await live_rows(db, ticker)
     statements(audit, {"financials": rows}, at)
     if forecast_id:
@@ -106,21 +123,21 @@ async def before_target(db, ticker, forecast_id, values, judge, at):
         from .nvidia import check
         check(audit, rows, values, at)
     cash_flows(audit, values["scenarios"], at, iso(method["target_date"]))
-    pricing(audit, dict(values, scenarios=scenario_summary(values["scenarios"]), as_of=str(at)), judge or {})
-    method["reconciliation"] = audit.snapshot()
-    errors = [f["detail"] for f in audit.findings if f["level"] == "block"]
-    if errors:
-        method["status"] = "review_required"
-        method["issues"].extend(errors[:3])
-        values.update(price_target=None, fair_value=None, upside=None, modes={},
-                      probabilities={"source": "financial reconciliation required"})
 
 
 async def house_checks(db, run, facts, verdict, body, judge, value, *, replay=False):
     audit = Audit()
-    await forecast_check(db, audit, run.ticker, body.get("forecast_id"), facts.get("financials", []), replay=replay)
     if value and replay:
         audit.measures["coverage"] = coverage(facts, value, judge)
+    if body.get("specialist_id") or specialist.identified((value or {}).get("method") or {}):
+        if value:
+            pricing(audit, value, judge)
+        specialist.publication(audit, run, facts, body, value or {})
+        decision(audit, verdict, body, judge, value or {})
+        if any(f["level"] == "block" for f in audit.findings):
+            audit.measures.pop("weighted_target", None)
+        return audit
+    await forecast_check(db, audit, run.ticker, body.get("forecast_id"), facts.get("financials", []), replay=replay)
     if value:
         method = value.get("method") or {}
         if method.get("financial_end") and audit.measures.get("driver_end") and method["financial_end"] > audit.measures["driver_end"]:

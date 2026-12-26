@@ -65,6 +65,18 @@ _DIRECT = re.compile(
     r",? (?:compared (?:with|to)|vs\.?|versus) " + _USD +
     r" (?:in |for )?Q\1 (\d{4})\b\.?", re.I)
 
+_OPERATING = re.compile(
+    r"\bAdjusted \(non-GAAP\) Operating Earnings for the (first|second|third|fourth) quarter of (20\d\d) "
+    r"(increased|decreased) to " + _USD + r" per share from " + _USD +
+    r" per share in the \1 quarter of (20\d\d)\.", re.I)
+_OPERATING_TABLE = re.compile(
+    r"\bThree Months Ended ([A-Za-z]+ \d{1,2}, 20\d\d) (20\d\d) \(In millions, except per share data\) "
+    r"Earnings Per Share \(a\) Earnings Per Share \(a\) "
+    r"(?:(?!Months Ended|Years Ended|Adjusted \(non-GAAP\) Operating Earnings).){0,2200}?"
+    r"Adjusted \(non-GAAP\) Operating Earnings \$ [\d,]+ " + _USD + r" \$ [\d,]+ " + _USD +
+    r" _+ \(a\) Amounts may not sum due to rounding\. Earnings per share amount is based on "
+    r"average diluted common shares outstanding\b", re.I)
+
 _SEQ = re.compile(
     r"\b(Non[- ]GAAP \([^)]{1,90}\) )?Q([1-4]) (FY)?(20\d\d|\d\d) "
     r"Q([1-4]) (?(3)FY)(20\d\d|\d\d) Q([1-4]) (?(3)FY)(20\d\d|\d\d) Q/Q\*? Y/Y\*? "
@@ -121,6 +133,21 @@ def _timely(q, year, filed):
 
 
 def _pairs(text, filed):
+    # This release prints both dollars in millions and per-share amounts.
+    # Require the same two quarterly values in the narrative and the
+    # diluted reconciliation. The separate annual outlook cannot qualify.
+    for m in _OPERATING.finditer(text):
+        word, year, change, a, b, prior = m.groups()
+        q = _QUARTERS.index(word.lower()) + 1
+        if (int(year) != int(prior) + 1 or not _timely(q, int(year), filed) or _unsupported(text, m, m)
+                or not (float(a) > float(b) if change.lower() == "increased" else float(a) < float(b))):
+            continue
+        end = date(int(year) + (q == 4), q * 3 % 12 + 1, 1) - timedelta(days=1)
+        tables = [t for t in _OPERATING_TABLE.finditer(text)
+                  if t[1] == f"{end:%B} {end.day}, {year}" and t[2] == prior and not _unsupported(text, t, t)]
+        if len(tables) == 1 and tables[0].group(3, 4) == (a, b):
+            yield Fact("adjusted operating diluted EPS", f"Q{q} {year}", float(a), float(b), None, m[0], None)
+
     for rule in (_PROSE, _DIRECT):
         for m in rule.finditer(text):
             if _unsupported(text, m, m):

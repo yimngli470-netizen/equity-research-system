@@ -39,6 +39,18 @@ def _current_method(method, *, as_of, forecast_as_of=None, today=None, latest_fi
         method["status"] = "refresh_required"
         issues.append("Valuation is more than 30 days old; refresh before using it as a current target.")
     modeled_end = _date(method.get("financial_end")) or _date(forecast_as_of)
+    packet = method.get("scenario_packet") or {}
+    if method.get("specialist_model") or packet.get("specialist_id"):
+        # A plan can expire before the usual 30-day target refresh. Neither a fresh
+        # listing close nor a new FX observation extends its approved assumptions.
+        specialist = (method.get("specialist_model") or {}).get("reference") or {}
+        plan = (specialist.get("outlook") or {}).get("assumptions") or {}
+        reviewed = (packet.get("specialist") or {}).get("assumptions") or {}
+        expiry = _date(plan.get("review_by"))
+        if (not expiry or expiry < today or reviewed != plan or not modeled_end
+                or not 0 <= (today - modeled_end).days <= 150):
+            method["status"] = "refresh_required"
+            issues.append("Refresh the dated specialist assumptions and their statement evidence before using this target.")
     if latest_financial_end and modeled_end and latest_financial_end > modeled_end:
         method["status"] = "refresh_required"
         issues.append("A newer financial quarter is available than the underlying forecast.")
@@ -90,7 +102,7 @@ def price_target_payload(pt, *, today=None, latest_financial_end=None):
         method.pop("reverse_dcf", None)
         method.pop("market_model", None)
         method.pop("fundamental_value", None)
-    else:
+    elif not method.get("specialist_model"):
         test = reverse_dcf((pt.scenarios or {}).get("base"), pt.as_of, pt.price_at)
         if test:
             method["reverse_dcf"] = test
@@ -166,7 +178,8 @@ def valuation_report_payload(report, *, price_target=None, report_date=None, tod
         **{f"intrinsic_value_{name}": (scenarios.get(name) or {}).get("dcf_today") for name in ("bear", "base", "bull")},
         "assumptions": {"cost_of_equity": (current.get("wacc") or {}).get("cost_of_equity"),
                         "terminal_growth": method.get("terminal_growth")},
-        "methodology_note": "Present equity DCF from the stored deterministic calculator. Future targets have a separate date.",
+        "methodology_note": (method["period_note"] if method.get("specialist_model") else
+                             "Present equity DCF from the stored deterministic calculator. Future targets have a separate date."),
     }
     targets = [s["blended"] for s in scenarios.values() if s.get("blended") is not None]
     out["target_price_range"] = {"low": min(targets) if targets else None, "mid": target, "high": max(targets) if targets else None}
@@ -181,7 +194,7 @@ def valuation_report_payload(report, *, price_target=None, report_date=None, tod
     street = current.get("street_target_mean")
     tri.update(your_fair_value=fair, your_target_price=target, street_mean_target=street,
                divergence_pct=round(target / street - 1, 4) if target is not None and street else None,
-               comparison_basis="base future target vs street target; present DCF shown separately")
+               comparison_basis="base future target vs street target")
     out["triangulation"] = tri
     if narrative_stale:
         # The original prose can contain old dollar claims; retain it only in stored history.

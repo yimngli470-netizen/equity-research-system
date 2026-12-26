@@ -30,7 +30,7 @@ from app.valuation_model.routes import CYCLE, SCALE_PROFILES, forecast_direction
 from app.valuation_model.scale import scale_inputs
 from app.valuation_model.history import historical_anchor
 from app.assessments.differences import disagreement
-from . import amazon_house, alphabet_market, alphabet_cash, nvidia, nvidia_market, software_market, software_cash
+from . import amazon_house, alphabet_market, alphabet_cash, ceg_cash, nvidia, nvidia_market, software_market, software_cash
 from .market import pricing_route
 
 logger = logging.getLogger(__name__)
@@ -43,6 +43,8 @@ def scenario_summary(scenarios: dict | None) -> dict:
         "dcf": (s.get("dcf") or {}).get("price_at_horizon"),
         **({"annual_sbc_ratio": (s.get("dcf") or {}).get("stock_comp_ratio")} if s.get("annual_compensation") else {}),
         **({"check_price": s["check_price"]} if "check_price" in s else {}),
+        **({"retention": s["retention"]} if s.get("retention") else {}),
+        **({"cycle_earnings": s["cycle_earnings"]} if s.get("cycle_earnings") else {}),
         "dcf_today": (s.get("dcf") or {}).get("fair_value_per_share"),
         "implied_forward_pe": round(s["blended"] / s["eps_at_horizon"], 2)
         if number(s.get("blended")) is not None and (number(s.get("eps_at_horizon")) or 0) > 0 else None,
@@ -273,6 +275,20 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         probabilities={**probs, "source": prob_source}, scenarios={}, modes={}, method=method,
         wacc={}, sensitivity={}, forecast_as_of=f.as_of if f else None,
         street_target_mean=val.target_mean_price if val else None)
+    from . import specialist_pricing
+    if stock and ticker in specialist_pricing.SUPPORTED:
+        # Never let a previous industrial forecast supply the dated bank or EUR receipt.
+        values["forecast_as_of"] = None
+        try:
+            model = await specialist_pricing.build(db, ticker, assignment, at=at, quote_day=px.date if px else None,
+                                                   close=values["price_at"], horizon_months=horizon_months)
+            specialist_pricing.apply(model, method, values, probs)
+            packet = specialist_pricing.packet(method, model)
+        except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+            method.update(status="unavailable", issues=[str(exc)])
+            values.update(price_target=None, upside=None, scenarios={})
+            packet = scenario_packet(method, {}, values["price_at"], None)
+        return await _finish(db, ticker, at, values, packet, judge_report, persist)
     try:
         from app.forecast.issuer_guidance import guidance_marker, check_forecast_period
         if not stock:
@@ -295,6 +311,9 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             raise ValueError("Fund look-through requires dated holdings, NAV, FX and distributions. Company valuation disabled.")
         if profile == "bank":
             raise ValueError("Residual income requires verified common book value, capital distributions and loss provisions. Company FCF disabled.")
+        from .flex_package import flex_guard
+        if issue := flex_guard(ticker, at, target_date):
+            raise ValueError(issue)
         await check_forecast_period(db, ticker)
         if not f:
             # The forecast step can correctly skip an issuer. Explain why before suggesting a rerun.
@@ -359,7 +378,8 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         compensation_rows = fins[:8]
         from .compensation import annual_basis, supplement as compensation_supplement
         calculation_rows, compensation_proof = compensation_supplement(ticker, compensation_rows, at)
-        annual = None if compensation_proof else annual_basis(ticker, fins, at)
+        from .issuer_claims import ceg_issuance
+        annual = None if compensation_proof else (annual_basis(ticker, fins, at) or ceg_issuance(ticker, fins, px, at))
         if annual:
             compensation_proof, sbc_ratio = annual, annual["ratio"]
         else:
@@ -373,8 +393,12 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             "assumption": "Repurchases are capped at modeled quarterly FCF, with unmet share retirements carried as additional dilution in EPS and DCF. Funding uses a constant reference price. Cash reserves and financing proceeds cannot fund repurchases.",
             "adjustments_by_scenario": {}}
         if annual:
-            first_year, last_year = sorted(annual["filing"]["annual"])
-            method["share_funding"].update(start=f"{first_year}-01-01", end=f"{last_year}-12-31", source=annual["basis"])
+            if "annual" in annual["filing"]:
+                first_year, last_year = sorted(annual["filing"]["annual"])
+                start, finish = f"{first_year}-01-01", f"{last_year}-12-31"
+            else:
+                start, finish = annual["start"], annual["end"]
+            method["share_funding"].update(start=start, end=finish, source=annual["basis"])
             method["warnings"].append(annual["basis"])
         e = forecast_economics(stock, f.projections.get("base") or {}, at, cap, debt)
         if e is None:
@@ -393,8 +417,16 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             raise ValueError("Cyclical valuation requires positive normalized earning power.")
         own = profile in ("subscription", "franchise", "reinvestment")
         sales = profile == "subscription"
+        matched_cycle = (assignment or {}).get("cycle_model")
         if pricing:
             pe, anchor = None, {}
+        elif matched_cycle:
+            from . import micron_cycle
+            if matched_cycle != micron_cycle.MODEL or ticker != "MU" or profile != "cycle":
+                raise ValueError("Unsupported memory-cycle valuation assignment.")
+            anchor = await micron_cycle.load_history(db, px.date)
+            pe = anchor["multiple"]
+            method.update(earnings_basis="through-cycle EPS", multiple_basis=anchor["source"])
         elif own or profile in CYCLE:
             anchor = await historical_anchor(db, ticker, fins, at, supplement=supplement, sales=sales, cycle=cyclical,
                 margin=ne.midcycle_net_margin if cyclical else e.operating_margin)
@@ -413,6 +445,9 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 pe = anchor["multiple"]
                 method["multiple_basis"] = anchor["source"]
         method["comparable_anchor"] = anchor
+        if transition := anchor.get("transition"):
+            method["scope_change"] = dict(transition)
+            method["warnings"].append(transition["reason"])
         financing = budget = None
         if reinvest:
             from app.forecast.issuer_guidance import guidance_sources
@@ -456,8 +491,22 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             method["warnings"].append("Using historical cycle margins. Incomplete evidence for a structural shift.")
         if profile in CYCLE:
             method["scale_version"] = 2
-            method["multiple_basis"] += ". Same historical margin on target-year sales (equivalent to historical P/S)."
-        if own or profile in CYCLE:
+            if not matched_cycle:
+                method["multiple_basis"] += ". Same historical margin on target-year sales (equivalent to historical P/S)."
+        if matched_cycle:
+            method["multiple_window"] = "Forecast quarters 1–12 around fiscal year one, annualized."
+            method["warnings"].append(
+                f"DCF uses {conv:.1%} historical cash conversion after capex during the explicit forecast. "
+                "This can overstate future cash if memory prices fall while fab spending stays high.")
+            if not cycle_paths or horizon_months != 12:
+                pe = None
+                method["warnings"].append("Matched P/E needs three justified margins and a 12-month horizon. DCF only.")
+            elif pe is not None:
+                method["multiple_basis"] += (
+                    f" {len(anchor['samples'])} overlapping windows, {anchor['nonpositive_windows']} "
+                    "nonpositive P/E windows omitted. Compare to 12 funded quarters of GAAP EPS, annualized. "
+                    "The historical margin range determines whether the P/E is applicable.")
+        elif own or profile in CYCLE:
             method["multiple_window"] = f"{_add_months(target_date, -12)} to {target_date}"
         if assignment and not all(inputs.values()):
             method["warnings"].append("Growth duration falls back to the forecast growth policy where missing.")
@@ -521,7 +570,11 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             if reserves:
                 reserves["peak"] = max(q.get("reserve_drawn", 0.) for q in qs)
                 method.setdefault("reserve_tests", {})[name] = reserves
-                if pricing is not alphabet_market and not microsoft:
+                bridge = (ceg_cash.certify(reserves, qs, fins[0], px.date, at, compensation_proof)
+                          if ticker == "CEG" else None)
+                if bridge:
+                    method["warnings"].append(f"{name.capitalize()} case. {bridge}")
+                elif pricing is not alphabet_market and not microsoft:
                     method["warnings"].append(f"{name.capitalize()} requires a temporary draw of "
                         f"{reserves['peak'] / reserves['cash']:.1%} of filed cash. Verify available liquidity before publication.")
             funded_projections[name] = qs
@@ -567,8 +620,14 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 if stress["blocked"]:
                     method["warnings"].append("Some DCF stresses lack funding or valid economic inputs. Inspect the rejected paths.")
             mult_pe, factor = None, None
-            norm_pe = None
-            if profile in CYCLE:
+            norm_pe = cycle_earnings = None
+            if matched_cycle:
+                mult_eps = None
+                if pe is not None:
+                    cycle_earnings = micron_cycle.earning_power(qs)
+                    case_income = sum(cycle_earnings["annual_net_income"]) / 3
+                    mult_eps = cycle_earnings["eps"]
+            elif profile in CYCLE:
                 # Both sides use the same margin. An assumed structural margin gain
                 # belongs to the DCF and never re-rates the historical multiple.
                 sales_at_due = window_total(qs, _add_months(target_date, -12), target_date, "revenue")
@@ -599,6 +658,7 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 "multiple_pe": None if sales else mult_pe, "multiple_ps": mult_pe if sales else None,
                 "multiple_type": "P/S" if sales else "P/E", "multiple_adjustment": factor, "eps_at_horizon": eps, "multiple_eps": None if sales else mult_eps, "sales_per_share": mult_eps if sales else None,
                 **({"cash_budget": budget} if budget else {}),
+                **({"cycle_earnings": cycle_earnings} if cycle_earnings else {}),
                 "valuation_inputs": terms, "cycle_income": case_income, "operating_reserve": reserves,
                 "blended_operating": op["price_at_horizon"] if op else None,
                 "revenue_growth": economics.revenue_growth, "operating_margin": economics.operating_margin,
@@ -606,6 +666,13 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
                 "funding_adjustments": funding_adjustments, "funded_quarters": qs}
             if annual:
                 scenarios[name]["annual_compensation"] = True
+        if matched_cycle and pe is not None:
+            micron_cycle.assign_role(method, scenarios, anchor)
+        if transition and transition.get("prior_multiple"):
+            # Route selection above never reads the sign or size of this spread.
+            method["scope_change"]["sensitivity"] = {
+                name: round(s["multiple_eps"] * transition["prior_multiple"], 2)
+                for name, s in scenarios.items() if (s.get("multiple_eps") or 0) > 0}
         if funding_notes:
             method["warnings"].append("Cash-limited buybacks increase ending shares versus the requested path ("
                 + ", ".join(funding_notes) + "). EPS and both valuation legs include this additional dilution.")
@@ -644,6 +711,9 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             case["w_dcf"] = 0. if use_multiple else 1.
             case["policy"]["dcf_weight"] = case["w_dcf"]
             case["blended"] = case["multiple_value"] if use_multiple else case["dcf"]["price_at_horizon"]
+        if matched_cycle and (method.get("cycle_diagnostic") or {}).get("eligible") is False:
+            from . import memory_cash
+            await memory_cash.apply(db, at, target_date, method, scenarios)
         method["policy"]["dcf_weight"] = scenarios["base"]["w_dcf"]
         def weighted(key, mode=None):
             return sum(probs[n] * (s[mode][key] if mode else s[key]) for n, s in scenarios.items())
@@ -699,9 +769,16 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
         method["issues"].append(str(exc))
         logger.info("[pt] %s unavailable: %s", ticker, exc)
     packet = scenario_packet(method, values["scenarios"], values["price_at"], f.id if f else None)
+    return await _finish(db, ticker, at, values, packet, judge_report, persist,
+                         independent=independent if pricing else None)
+
+
+async def _finish(db, ticker, at, values, packet, judge_report, persist, *, independent=None):
+    method = values["method"]
     method["scenario_packet"] = packet
     unverified = method.get("reserve_tests") and not (alphabet_cash.reviewed_liquidity(packet)
-                                                     or software_cash.reviewed_liquidity(packet))
+                                                     or software_cash.reviewed_liquidity(packet)
+                                                     or ceg_cash.reviewed_liquidity(packet))
     if (persist or judge_report is not None or unverified) and method["status"] == "ready":
         report = judge_report or {}
         issue = check_review(report, packet)
@@ -718,10 +795,10 @@ async def compute_price_target(db: AsyncSession, ticker: str, judge_report: dict
             if isinstance(trigger, str) and trigger.strip():
                 method["review_trigger"] = trigger.strip()
         from app.reconciliation.service import before_target
-        await before_target(db, ticker, f.id if f else None, values, judge_report, at)
+        await before_target(db, ticker, packet.get("forecast_id"), values, judge_report, at)
     if method["status"] == "unavailable" and persist:
         values["probabilities"] = {"source": "scenarios unavailable"}
-    if independent and pricing and method["status"] == "ready":
+    if independent and method["status"] == "ready":
         method["fundamental_value"] = independent
     row = None
     if persist:

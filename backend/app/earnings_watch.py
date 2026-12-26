@@ -34,7 +34,7 @@ def _iso(d) -> str | None:
 async def earnings_alerts(db: AsyncSession, tickers: list[str] | None = None) -> list[dict]:
     """One row per active ticker: has it reported since the earnings agent last ran?
 
-    Bulk (three grouped queries, no per-ticker loop) because the dashboard calls this for the
+    Bulk (grouped queries, no per-ticker lookups) because the dashboard calls this for the
     whole watchlist on every load.
     """
     if tickers is None:
@@ -70,6 +70,42 @@ async def earnings_alerts(db: AsyncSession, tickers: list[str] | None = None) ->
     latest_report: dict[str, tuple[date, dict | None]] = {}
     for tk, run_date, fp in reports:
         latest_report.setdefault(tk, (run_date, fp))
+
+    # A reviewed specialist model can cover a quarter even though the generic
+    # earnings agent cannot consume that issuer's reporting basis. Restrict this
+    # to a published, reconciled House receipt, never a live preview or a plan.
+    specialist = set()
+    eligible = set(tickers) & {"ASML", "SOFI"}
+    if eligible:
+        from app.models.assessment import AssessmentReport, AssessmentRun
+        from app.models.accountability import ResearchEvidence
+        from app.valuation_model.specialist_pricing import digest
+        rows = await db.execute(select(
+            AssessmentRun.ticker, AssessmentRun.as_of, AssessmentReport.body,
+            ResearchEvidence.payload["valuation"]["method"]["specialist_model"])
+            .join(AssessmentReport, AssessmentReport.run_id == AssessmentRun.id)
+            .join(ResearchEvidence, ResearchEvidence.id == AssessmentReport.evidence_id)
+            .where(AssessmentRun.ticker.in_(eligible), AssessmentRun.origin != "archived_vintage",
+                   AssessmentReport.author == "house", AssessmentReport.status == "published")
+            .distinct(AssessmentRun.ticker)
+            .order_by(AssessmentRun.ticker, AssessmentRun.event_at.desc(), AssessmentRun.id.desc()))
+        for tk, day, body, model in rows:
+            basis = body.get("specialist_basis") or {}
+            findings = (body.get("reconciliation") or {}).get("findings")
+            if (not model or body.get("status") != "ready" or basis.get("ticker") != tk
+                    or not basis.get("valid") or basis.get("historical") is not False
+                    or model.get("basis") != basis or body.get("specialist_id") != digest(model)
+                    or not isinstance(findings, list) or any(f.get("level") == "block" for f in findings)):
+                continue
+            period = date.fromisoformat(basis["period"])
+            if period > day:
+                continue
+            latest_period[tk] = max(period, latest_period.get(tk, period))
+            prior_day, prior = latest_report.get(tk, (None, None))
+            prior = prior if isinstance(prior, dict) else {}
+            if not prior_day or prior_day <= day and str(prior.get("financials") or "") <= str(period):
+                latest_report[tk] = day, {**(prior or {}), "financials": str(period)}
+                specialist.add(tk)
 
     transcripts = (
         await db.execute(
@@ -116,7 +152,8 @@ async def earnings_alerts(db: AsyncSession, tickers: list[str] | None = None) ->
             stale = True
             reason = f"reported {period}; analysis covers {analyzed}"
         else:
-            reason = f"analysis covers the latest quarter ({analyzed})"
+            subject = "specialist House analysis" if ticker in specialist else "analysis"
+            reason = f"{subject} covers the latest quarter ({analyzed})"
 
         # A transcript landing after the report is a softer trigger — the numbers are unchanged
         # but management's commentary is new, and the earnings agent reads it.

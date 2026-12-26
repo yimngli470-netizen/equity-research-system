@@ -58,7 +58,7 @@ def _error_code(message):
     return "unavailable"
 
 
-def feed_health(result, checked, price_day, quarter, previous, *, fund_basis=None):
+def feed_health(result, checked, price_day, quarter, previous, *, fund_basis=None, foreign_basis=None):
     """A cached row, zero required rows or an optional 402 is never a successful sweep."""
     at = checked.astimezone(NY)
     day = completed(checked)
@@ -122,6 +122,26 @@ def feed_health(result, checked, price_day, quarter, previous, *, fund_basis=Non
             feeds["financials"]["required"] = False
         else:
             failures[key] = "unverified"
+    if foreign_basis is not None:
+        # Only a verified EUR statement package can replace an unavailable generic
+        # USD feed. Keep the refusal visible. Never mask an outage or conflict.
+        key = "eur_statements"
+        basis = foreign_basis
+        ok = bool(result and result.ticker == basis.get("ticker") == "ASML" and basis.get("valid")
+                  and basis.get("kind") == "foreign" and basis.get("historical") is False
+                  and basis.get("source") and basis.get("plan") and basis.get("period")
+                  and (not quarter or quarter <= basis["period"]) and price_day and price_day == day
+                  and basis.get("through") == basis.get("latest_close") == basis.get("fx_date") == str(day)
+                  and basis.get("fx_hash") and "fx" not in failures and "prices" not in failures)
+        feeds[key] = dict(required=True, state="ok" if ok else "unverified", rows=4 if ok else 0,
+                          last_success_at=checked.isoformat() if ok else previous.get(key, {}).get("last_success_at"),
+                          as_of=basis.get("period"), fx_date=basis.get("fx_date"), fx_hash=basis.get("fx_hash"))
+        if not ok:
+            failures[key] = "unverified"
+        elif (failures.get("financials") in ("currency", "empty") and not counts.get("financials")
+              and all(msg == "financials: Quarterly statement currency EUR requires a verified USD basis."
+                      for msg in [*result.errors, *result.warnings] if msg.startswith("financials:"))):
+            feeds["financials"]["required"] = False
     required_errors = [k for k in failures if feeds[k]["required"]]
     status = "blocked" if required_errors else "degraded" if failures else "current"
     errors = required_errors or list(failures)
@@ -145,6 +165,9 @@ def evidence_changes(old, new):
     if new.get("fund_inputs") and old.get("fund_inputs") != new["fund_inputs"]:
         items.append(dict(kind="fund_inputs", period=new["fund_inputs"]["period"],
                           message="Fund holdings, NAV reference or scenario inputs changed. Recheck the fund thesis."))
+    if new.get("foreign_inputs") and new["foreign_inputs"] != old.get("foreign_inputs"):
+        items.append(dict(kind="foreign_inputs", period=new["foreign_inputs"]["period"],
+                          inputs=new["foreign_inputs"], message="EUR statements or valuation assumptions changed."))
     earlier, current = _quarters(old), _quarters(new)
     if earlier and current and max(current) < max(earlier):
         items.append(dict(kind="correction", period=max(earlier),
@@ -190,6 +213,23 @@ async def _latest_checks(db, names):
     return {p["ticker"]: (key, p) for key, p in rows}
 
 
+async def _eur_basis(db, ticker, route, packet, checked):
+    """Reuse the same dated specialist checks as publication, with no network calls."""
+    from app.valuation_model.specialist_pricing import build
+    quote = packet.get("prior_daily_close") or {}
+    try:
+        model = await build(db, ticker, route, at=checked.astimezone(NY).date(),
+                            quote_day=quote["date"], close=quote["price"])
+        fx = model["evidence"]["matched_fx"]
+        if (datetime.fromisoformat(fx["observed_at"]) > checked
+                or any((r.get("period_end") or "") > model["period"]
+                       for r in packet.get("issuer_disclosures", []) if r.get("kind") == "earnings_release")):
+            return {}
+        return dict(model["basis"], fx_date=fx["date"], fx_hash=fx["sha256"])
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        return {}
+
+
 async def record_check(db, run_id, ticker, result, *, checked=None, scheduled=False):
     await lock(db, "monitor-check:" + ticker)
     checked = (checked or utcnow()).astimezone(timezone.utc)
@@ -214,15 +254,23 @@ async def record_check(db, run_id, ticker, result, *, checked=None, scheduled=Fa
     period = financials[0]["period_end_date"] if financials else None
     from app.valuation_model.routes import route_for
     route = route_for(ticker) or {}
-    fund_basis = None
+    fund_basis = foreign_basis = None
     if route.get("profile") == "fund":
         from app.valuation_model.specialist import instrument_basis, specialist_check
         today = checked.astimezone(NY).date()
         ref = await specialist_check(db, ticker, route, today) if result is not None else None
         fund_basis = instrument_basis(ref, ticker, route, today) or {}
+    elif ticker == "ASML" and route.get("reporting_currency") == "EUR":
+        foreign_basis = await _eur_basis(db, ticker, route, packet, checked)
     status, reason, feeds = feed_health(result, checked, price_day, period, previous.get("feeds", {}),
-                                        fund_basis=fund_basis)
-    verified = feeds["fund_holdings" if fund_basis is not None else "financials"]["state"] == "ok"
+                                        fund_basis=fund_basis, foreign_basis=foreign_basis)
+    if foreign_basis is not None:
+        verified = (feeds["eur_statements"]["state"] == "ok" and status != "blocked")
+        if verified:
+            # Do not store unsupported vendor dollars as verified EUR financials.
+            financials, period = [], foreign_basis["period"]
+    else:
+        verified = feeds["fund_holdings" if fund_basis is not None else "financials"]["state"] == "ok"
     new_changes, readings = [], {}
     pending = previous.get("pending", [])
     # Financial observations remain useful during a quote outage. A failed financial
@@ -233,6 +281,9 @@ async def record_check(db, run_id, ticker, result, *, checked=None, scheduled=Fa
                         conditions=await observed_conditions(db, ticker))
         if fund_basis is not None:
             snapshot["fund_inputs"] = {k: fund_basis[k] for k in ("period", "source", "plan", "through")}
+        if foreign_basis is not None:
+            # Daily FX and quote changes belong on the check, not the thesis observation.
+            snapshot["foreign_inputs"] = {k: foreign_basis[k] for k in ("period", "source", "plan")}
         observation_id = (await save_evidence(db, snapshot)).id
         readings = _readings(snapshot)
         if observation_id != prior_id:
@@ -257,7 +308,9 @@ async def _published(db, names, now):
     # A saved, current publication needs to include the actual changed input. An
     # in-flight or failed rerun cannot clear a correction by its timestamp alone.
     rows = await db.execute(select(
-        AssessmentRun.ticker, AssessmentRun.event_at, Evidence.payload["financials"].label("quarters"))
+        AssessmentRun.ticker, AssessmentRun.event_at, Evidence.payload["financials"].label("quarters"),
+        AssessmentReport.body["specialist_basis"].label("specialist_basis"),
+        AssessmentReport.body["status"].astext.label("status"))
         .join(AssessmentReport, AssessmentRun.id == AssessmentReport.run_id)
         .join(Evidence, Evidence.id == AssessmentRun.evidence_id)
         .where(AssessmentRun.ticker.in_(names), AssessmentRun.origin != "archived_vintage",
@@ -276,7 +329,12 @@ def _unresolved(changes, latest, financials):
     pending = []
     for change in changes:
         period = change.get("period")
-        if change["kind"] in ("correction", "results") and period and period in current:
+        if change["kind"] == "foreign_inputs":
+            basis = latest.specialist_basis or {}
+            if (latest.status != "ready" or not basis.get("valid")
+                    or any(basis.get(k) != v for k, v in change["inputs"].items())):
+                pending.append(change)
+        elif change["kind"] in ("correction", "results") and period and period in current:
             actual = current[period]
             if not all(recorded.get(period, {}).get(k) == v for k, v in actual.items() if k != "as_of"):
                 pending.append(change)

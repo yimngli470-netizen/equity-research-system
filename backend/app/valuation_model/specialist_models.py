@@ -1,4 +1,4 @@
-"""Dated, unweighted specialist sensitivities. Never an input to the rating or order path."""
+"""Dated, unweighted sensitivities. A separate checked review is required to price a target."""
 from __future__ import annotations
 
 from datetime import date
@@ -48,7 +48,7 @@ class BankPlan(Plan):
     scenarios: dict[str, Credit]
 
 
-def bank_cases(plan, result, doc, rows):
+def bank_cases(plan, result, doc, rows, *, receipt=None):
     """Project common book per share. Reproduce the price independently with dividends."""
     if (len(rows) != 4 or rows[0].period_end_date != plan.period
             or not plan.period <= doc.date <= plan.captured or doc.source_url != str(plan.source)
@@ -68,8 +68,11 @@ def bank_cases(plan, result, doc, rows):
                 r"CET1 risk-based capital \$ " + thousands(plan.cet1) + " "
                 + re.escape(f"{100 * plan.cet1 / plan.rwa:.1f}") + r" % \$ [\d,]+ [\d.]+ % "
                 + re.escape(f"{plan.minimum * 100:.1f}") + " %"]
-    if not all(re.search(pattern, text, re.I) for pattern in required):
+    matches = [re.search(pattern, text, re.I) for pattern in required]
+    if not all(matches):
         raise ValueError("Reconcile consolidated provisions, loan exposure and capital to the release.")
+    if receipt is not None:
+        receipt["capital"] = " ".join(m.group() for m in matches)
     equity = rows[0].total_equity
     book = result["book_per_share"]
     shares = equity / book
@@ -250,7 +253,7 @@ def fund_cases(plan, item, close):
             "End price assumes no premium to NAV. Illustrative cash distributions enter total return only.")
 
 
-def attach(result, raw, kind, ticker, today, latest_day, *, item=None, close=None, doc=None, rows=None):
+def attach(result, raw, kind, ticker, today, latest_day, *, item=None, close=None, doc=None, rows=None, receipt=None):
     """Keep a valid historical check even if the forward inputs are incomplete."""
     plan = {"bank": BankPlan, "fund": FundPlan, "foreign": ForeignPlan}[kind].model_validate_json(raw)
     start = date.fromisoformat(result["through"])
@@ -261,7 +264,7 @@ def attach(result, raw, kind, ticker, today, latest_day, *, item=None, close=Non
             or (item is not None and item.captured > plan.captured)):
         raise ValueError("Recheck the listing, dates and all three scenarios.")
     if kind == "bank":
-        title, cases, extra, detail = bank_cases(plan, result, doc, rows)
+        title, cases, extra, detail = bank_cases(plan, result, doc, rows, receipt=receipt)
     elif kind == "foreign":
         if quote := result.get("matched_fx"):
             if item.currency != "EUR" or quote["date"] != str(start):
