@@ -23,6 +23,7 @@ import FinancialsTable from '../components/detail/FinancialsTable';
 import PriceChart from '../components/detail/PriceChart';
 import ResearchNotePanel from '../components/detail/ResearchNotePanel';
 import RiskFlagsPanel from '../components/detail/RiskFlagsPanel';
+import { signalDisplay, signalState } from '../components/detail/killSignalState';
 import KillSignalsPanel from '../components/detail/KillSignalsPanel';
 import ScoreBreakdownPanel from '../components/detail/ScoreBreakdownPanel';
 import ScreenRankBar from '../components/detail/ScreenRankBar';
@@ -65,7 +66,7 @@ export default function StockDetail() {
   const [signals, setSignals] = useState<KillSignalBuckets | null>();
   const risks = signals?.ticker === ticker ? signals : undefined;
   const tripped = risks?.tripped.length ?? 0;
-  const near = risks?.active.filter(r => r.evaluation?.verdict === 'approaching').length ?? 0;
+  const near = risks?.active.filter(r => signalState(r) === 'approaching').length ?? 0;
 
   const { running, message: pipelineMsg, warnings: pipelineWarnings } = usePipelineState(ticker);
   const [dataRefreshKey, setDataRefreshKey] = useState(0);
@@ -241,8 +242,13 @@ export default function StockDetail() {
             panel.querySelector('summary')?.focus({preventScroll:true});
             panel.scrollIntoView({block:'start'});
           }}>
-            <strong>{signals === null ? 'Risk check unavailable' :
-              [tripped ? tripped+' flagged' : '', near ? near+' to monitor' : ''].filter(Boolean).join(' · ')}</strong>
+            <strong>
+              {signals === null ? 'Risk check unavailable' : <>
+                {tripped > 0 && <span style={{ color: signalDisplay.tripped.color }}>{tripped} flagged</span>}
+                {tripped > 0 && near > 0 && ' · '}
+                {near > 0 && <span style={{ color: signalDisplay.approaching.color }}>{near} to monitor</span>}
+              </>}
+            </strong>
             <span>Review thesis risks ↓</span>
           </button>}
       </ErrorBoundary>

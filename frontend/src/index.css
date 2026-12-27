@@ -22,6 +22,7 @@
   --color-pos-bg-soft: oklch(96% 0.025 155);
   --color-warn-fg: oklch(58% 0.13 60);
   --color-warn-bg: oklch(95% 0.04 60);
+  --color-threshold-near: #846400;
   --color-watch-fg: oklch(60% 0.10 85);
   --color-watch-bg: oklch(96% 0.035 85);
   --color-neg-fg: oklch(50% 0.14 25);
@@ -44,6 +45,7 @@
   --color-pos-bg: oklch(28% 0.06 155);
   --color-warn-fg: oklch(76% 0.14 60);
   --color-warn-bg: oklch(28% 0.06 60);
+  --color-threshold-near: #f1cc4e;
   --color-watch-fg: oklch(78% 0.12 85);
   --color-watch-bg: oklch(28% 0.05 85);
   --color-neg-fg: oklch(70% 0.16 25);

@@ -2,28 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import Card from '../primitives/Card';
 import Btn from '../primitives/Btn';
 import { api } from '../../api/client';
-import type { KillSignal, KillSignalBuckets, KillSignalSeverity, KillVerdict } from '../../api/client';
+import type { KillSignal, KillSignalBuckets, KillSignalSeverity } from '../../api/client';
+import { signalDisplay, signalState } from './killSignalState';
 
 interface Props {
   ticker: string;
   refreshKey?: number;
   onSignals?: (data: KillSignalBuckets | null) => void;
 }
-
-const SEVERITY_COLOR: Record<KillSignalSeverity, string> = {
-  critical: 'var(--color-neg-fg)',
-  high: 'var(--color-warn-fg)',
-  medium: 'var(--color-ink-3)',
-};
-
-// The evaluator's read on the latest reported quarter. "undetermined" is shown, not hidden —
-// it means the condition isn't checkable from earnings materials, which is worth knowing.
-const VERDICT: Record<KillVerdict, { label: string; color: string }> = {
-  tripped: { label: 'Tripped', color: 'var(--color-neg-fg)' },
-  approaching: { label: 'Approaching', color: 'var(--color-warn-fg)' },
-  not_tripped: { label: 'Clear', color: 'var(--color-pos-fg)' },
-  undetermined: { label: 'Not checkable', color: 'var(--color-ink-3)' },
-};
 
 const SOURCE_LABEL: Record<KillSignal['source'], string> = {
   llm: 'AI',
@@ -132,6 +118,7 @@ export default function KillSignalsPanel({ ticker, refreshKey, onSignals }: Prop
   const live = [...tripped, ...active];
 
   const row = (s: KillSignal, isCandidate: boolean) => {
+    const { label, color } = signalDisplay[signalState(s)];
     const editing = editingId === s.id;
     const disabled = busy === s.id;
     return (
@@ -139,7 +126,7 @@ export default function KillSignalsPanel({ ticker, refreshKey, onSignals }: Prop
         key={s.id}
         style={{
           padding: '12px 14px',
-          borderLeft: `2px solid ${s.status === 'tripped' ? 'var(--color-neg-fg)' : SEVERITY_COLOR[s.severity]}`,
+          borderLeft: `2px solid ${color}`,
           background: s.status === 'tripped' ? 'var(--color-neg-bg, var(--color-surface-2))' : 'var(--color-surface-2)',
           borderRadius: 4,
           opacity: disabled ? 0.55 : 1,
@@ -179,13 +166,13 @@ export default function KillSignalsPanel({ ticker, refreshKey, onSignals }: Prop
               <span
                 style={{
                   ...labelStyle,
-                  color: s.status === 'tripped' ? 'var(--color-neg-fg)' : SEVERITY_COLOR[s.severity],
+                  color,
                   whiteSpace: 'nowrap',
                 }}
               >
-                {s.status === 'tripped' ? 'Tripped' : s.severity}
+                {isCandidate ? s.severity : label}
               </span>
-              <span style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--color-ink)' }}>{s.signal}</span>
+              <span style={{ fontSize: 12.5, lineHeight: 1.5, color }}>{s.signal}</span>
             </div>
             {s.rationale && (
               <div style={{ fontSize: 11.5, color: 'var(--color-ink-2)', lineHeight: 1.5, marginBottom: 4 }}>
@@ -199,11 +186,11 @@ export default function KillSignalsPanel({ ticker, refreshKey, onSignals }: Prop
                   lineHeight: 1.5,
                   marginBottom: 6,
                   paddingLeft: 8,
-                  borderLeft: `2px solid ${VERDICT[s.evaluation.verdict].color}`,
+                  borderLeft: `2px solid ${signalDisplay[s.evaluation.verdict].color}`,
                 }}
               >
-                <span style={{ color: VERDICT[s.evaluation.verdict].color, fontWeight: 600 }}>
-                  {VERDICT[s.evaluation.verdict].label}
+                <span style={{ color: signalDisplay[s.evaluation.verdict].color, fontWeight: 600 }}>
+                  Latest check · {signalDisplay[s.evaluation.verdict].label}
                 </span>
                 {s.evaluation.period_end_date && (
                   <span style={{ color: 'var(--color-ink-3)' }}> · quarter ended {s.evaluation.period_end_date}</span>
@@ -229,6 +216,7 @@ export default function KillSignalsPanel({ ticker, refreshKey, onSignals }: Prop
               }}
             >
               <span>{SOURCE_LABEL[s.source]}</span>
+              {!isCandidate && <span>· {s.severity} severity</span>}
               {s.by_date && <span>· by {s.by_date}</span>}
               {s.tripped_on && <span>· tripped {s.tripped_on}</span>}
               {s.tripped_note && <span>· {s.tripped_note}</span>}

@@ -66,5 +66,4 @@
 .brief-method small{display:block;color:var(--color-ink-2)}
 .brief-method a{font-weight:570;text-decoration:underline;text-underline-offset:3px}
 .brief-method p{margin:8px 0;max-width:75ch;font-variant-numeric:tabular-nums}
-.brief-risk strong{color:var(--color-neg-fg)}
-.brief-risk:hover span{text-decoration:underline}
+.brief-risk:hover>span{text-decoration:underline}
