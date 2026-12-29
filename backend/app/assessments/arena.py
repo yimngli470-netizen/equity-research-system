@@ -213,6 +213,20 @@ def portfolios(folder, reg, verified, records):
                                       for k,v in live["heads"].items()}
               and change["previous"] == digest(dict(previous=origin, heads=change["heads"])))
         verified["intraday"] = dict(change["policy"], first=change["first"])
+    pricing = None
+    if (folder/"review-quotes.json").exists():
+        receipt = read(folder/"review-quotes.json")
+        pricing = receipt["record"]
+        policy = pricing["policy"]
+        check(live and receipt["digest"] == digest(pricing, ascii_only=True)
+              and set(pricing["heads"]) == set(MANAGERS)
+              and pricing["previous"] == digest(dict(previous=origin, heads=pricing["heads"]))
+              and pricing["after"] == pricing["through"]+"-close" and pricing["effective"] > pricing["through"]
+              and policy["research_max_age_seconds"] == 900
+              and policy["max_age_seconds"] == verified["intraday"]["max_age_seconds"]
+              and policy["expires_seconds"] == verified["intraday"]["expires_seconds"])
+        verified["intraday"].update(research_max_age_seconds=policy["research_max_age_seconds"],
+                                    review_quotes_effective=pricing["effective"])
     updates, status = {}, {}
     for name in MANAGERS:
         row = rows[name]
@@ -242,12 +256,16 @@ def portfolios(folder, reg, verified, records):
                 head = digest(dict(previous=head, intraday=digest(live), manager=name))
                 if change:
                     head = digest(dict(previous=head, purchase_policy=digest(change), manager=name))
+                if pricing:
+                    check(pricing["after"] in row["slots"])
                 for key in row["slots"]:
                     directory = path/"sessions"/key
                     seal = read(directory/"seal.json")
                     check(seal["previous"] == head)
                     entry = sealed(directory, seal)
                     head = digest(seal)
+                    if pricing and key == pricing["after"]:
+                        check(head == pricing["heads"][name])
                     slot, session = entry["slot"], entry["session"]
                     check(key == session+"-"+slot and session >= live["first"]
                           and slot in ("1030","1430","close") and set(entry["accounts"]) == {name})

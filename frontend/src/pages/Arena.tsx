@@ -38,7 +38,8 @@ type Review = {session:string; slot?:string|null; day:string; managers:Record<Ma
   average_execution?:{session:string}|null};
 type Progress = {missed_slots?:string[]; last_slot?:string|null; through?:string; last_review?:string; missed:string[]; gap?:string;
   blocked?:boolean; unavailable?:boolean; in_progress:boolean};
-type Settings = {intraday?:{first:string; max_age_seconds:number; expires_seconds:number; entry_policy?:string};
+type Settings = {intraday?:{first:string; max_age_seconds:number; expires_seconds:number; entry_policy?:string;
+  research_max_age_seconds?:number; review_quotes_effective?:string};
   portfolios?:Partial<Record<Manager,Progress>>; first:string; in_progress:boolean; models:Record<Manager,string>; verified:string;
   missed:string[]; rules:{initial_cash:number; target_limit_pct:number; max_positions:number;
   slippage_bps:number; minimum_commission:number; commission_per_share:number}};
@@ -344,9 +345,13 @@ function Method({data}:{data:Settings}) {
       Cash is allowed. Each target is capped at {r.target_limit_pct}%, with up to {r.max_positions} positions.
       Market moves can take weights above the target. No shorts, options or leverage.</p>
     {data.intraday ? <p>From {dayLabel(data.intraday.first)}, each manager reviews its portfolio at 10:30 AM and 2:30 PM Eastern.
-      Early closes skip the afternoon review. Fresh regular-session prices determine whole shares.
-      We record orders first, then simulate fills using a later Yahoo Finance price up to {data.intraday.max_age_seconds} seconds old.
-      Orders expire within {data.intraday.expires_seconds} seconds. Quotes can be delayed. Earlier orders keep their original opening rules.</p> :
+      Early closes skip the afternoon review.
+      {data.intraday.research_max_age_seconds && data.intraday.review_quotes_effective &&
+        <> From {dayLabel(data.intraday.review_quotes_effective)}, research can use timestamped prices up to {data.intraday.research_max_age_seconds/60} minutes old.
+          Arena refreshes expired quotes individually.</>}
+      {' '}After each decision, Arena requests fresh prices to size orders. A paper fill requires a Yahoo Finance trade after submission.
+      Sizing and fill prices must be at most {data.intraday.max_age_seconds} seconds old. Orders expire within {data.intraday.expires_seconds} seconds.
+      Earlier orders keep their original opening rules.</p> :
       <p>A close determines whole shares for the next regular open. The next completed daily bar confirms fills.</p>}
     {data.intraday?.entry_policy==='purchase-case-v1' && <p>For new purchases and additions, each manager sets a maximum entry price and a required annual return.
       The all-in limit is the lower of that maximum and the price that delivers the required return at the three-year target.

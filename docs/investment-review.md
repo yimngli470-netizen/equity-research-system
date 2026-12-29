@@ -1175,20 +1175,32 @@ It applies from December 21. All earlier receipts retain their original prices
 and timing. Outstanding next-open orders still require a valid opening bar. They are
 processed once when the first session observation is recorded. No new instruction carries overnight.
 
-Each manager receives its own positions and current price timestamps. The
-`last_close` field in an intraday prompt holds that review's regular-session
-mark. The simulator independently refreshes prices for sizing after research,
-commits whole-share orders and waits for a later Yahoo Finance
-`regularMarketTime` and `regularMarketPrice`. It checks the stock, currency,
-date, regular session, day range and volume. Prices must be at most 60 seconds old.
-[Feed timing varies](https://help.yahoo.com/kb/SLN2321.html). A last sale is
-a simulation input and cannot guarantee an executable bid or offer. Missing,
-delayed or stale observations cannot fill an order. Retries are bounded and
-orders expire within 90 seconds. Each quote capture allows up to five attempts
-within its deadline. A missing holding or pending order mark before research
-pauses only its owner. A missing new candidate price skips that target. A
-missing holding price during sizing prevents percentage targets while verified
-full exits can proceed. No fresh print after submission leaves that order unfilled.
+The one-time `review-quotes --expected-head <verified-head>` change is
+anchored to both December 28 closing records. It applies from December 29,
+2026. The missed December 28 morning reviews and all earlier receipts retain
+their original rules. Each manager sees only its own holdings and quote history.
+
+- **Research** uses regular-session trades up to 15 minutes old at the snapshot
+  time. `last_close` is the research mark. `regular_quotes` includes the UTC
+  trade time and age in seconds for each symbol. An unavailable holding or
+  pending order mark after retries pauses only that manager.
+- **Sizing** starts with new requests after the decision. Prices must be at
+  most 60 seconds old at sizing. A missing candidate price skips that target.
+  A missing holding price prevents percentage sizing. Verified full exits can
+  still proceed. A research price cannot substitute for a missing sizing price.
+- **Paper fills** require a Yahoo Finance `regularMarketTime` strictly after
+  order submission and a `regularMarketPrice` no more than 60 seconds old at
+  receipt. Each order expires within 90 seconds. The first eligible trade
+  determines the simulated fill, subject to fees, cash and entry limits.
+  [Feed timing varies](https://help.yahoo.com/kb/SLN2321.html). A last sale
+  cannot guarantee an executable bid or offer.
+
+Research and sizing check the age of every quote again once the batch is ready.
+If one expires while the others arrive, only expired symbols are requested again.
+Each stage allows up to five attempts per symbol within its deadline, including
+refreshes. All attempts are saved. Replay checks that a replacement was requested
+only after the previous valid quote expired. All stages still check ticker,
+currency, trading day, regular hours, day range, volume and delayed-feed flags.
 
 Opening actions are applied once per session, checked again at the close and
 kept in `portfolios/<manager>/sessions/<date>-1030`, `-1430` and `-close`.

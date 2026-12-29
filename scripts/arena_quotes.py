@@ -1,4 +1,4 @@
-"""Timestamped US regular-session prints for paper fills. No brokerage or paid feed."""
+"""Timestamped US regular-session marks for research, sizing and paper fills. No brokerage or paid feed."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
@@ -8,6 +8,7 @@ from urllib.request import Request, urlopen
 import arena_market as market
 from arena_market import f, require
 
+RESEARCH_AGE = timedelta(minutes=15)
 AGE = timedelta(seconds=60)
 EXPIRY = timedelta(seconds=90)
 DELAYS = (0, 4, 8, 12, 16)
@@ -19,7 +20,14 @@ def bounds(day):
     return tuple(f.stamp(hours[key]) for key in ("market_open_utc", "market_close_utc"))
 
 
-def read_print(symbol, day, payload, received, *, after=None):
+def age_limit(phase, after):
+    # Default to the original strict contract for sealed jobs and every fill.
+    require(phase in (None, "research", "sizing") and (after is None or phase is None),
+            "Post-order prints cannot use snapshot rules")
+    return RESEARCH_AGE if phase == "research" else AGE
+
+
+def read_print(symbol, day, payload, received, *, after=None, phase=None):
     """Use the timestamped regular price, never the close of a partial daily/minute bar."""
     data = payload["chart"]
     require(data["error"] is None and len(data["result"]) == 1, "Missing chart")
@@ -36,7 +44,8 @@ def read_print(symbol, day, payload, received, *, after=None):
     ts = meta["regularMarketTime"]
     require(type(ts) is int and opened.timestamp() <= ts < close.timestamp(), "Outside regular session")
     at = datetime.fromtimestamp(ts, timezone.utc)
-    require(at <= received < close and received - at <= AGE and (after is None or at > after),
+    require(at <= received < close and received - at <= age_limit(phase, after)
+            and (after is None or at > after),
             "Old, future or pre-order price")
     price = f.number(meta["regularMarketPrice"], True)
     require(f.number(meta["regularMarketDayLow"], True) <= price <= f.number(meta["regularMarketDayHigh"], True)
@@ -81,11 +90,17 @@ def request(symbol, day, at):
         return json.loads(response.read(1_000_000))
 
 
-def capture(folder, symbols, day, since, deadline, *, after=None):
-    """Archive attempts including failures. The first admissible observation wins."""
+def capture(folder, symbols, day, since, deadline, *, after=None, phase=None):
+    """Collect one snapshot, refreshing only expired symbols within their original attempt budgets."""
+    limit = age_limit(phase, after)
+    history = {symbol: [] for symbol in sorted(symbols)}
+
     def collect(symbol):
-        rows = []
-        for delay in DELAYS:
+        rows = history[symbol]
+        # An expired snapshot gets an immediate refresh. Retries still use backoff.
+        first = len(rows)
+        for i in range(first, len(DELAYS)):
+            delay = 0 if i == first else DELAYS[i]
             if f.stamp(f.now()) + timedelta(seconds=delay) >= deadline:
                 break
             if delay:
@@ -103,18 +118,47 @@ def capture(folder, symbols, day, since, deadline, *, after=None):
             if received >= deadline:
                 break
             try:
-                read_print(symbol, day, data, received, after=after)
-                break
+                quote = read_print(symbol, day, data, received, after=after, phase=phase)
+                return f.stamp(quote["at"])
             except BAD_DATA:
                 continue
-        f.write_once(folder/(symbol + ".json"), rows)
-    if symbols:
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            list(pool.map(collect, sorted(symbols)))
+        return None
+
+    if not history:
+        return f.now()
+    def archive(symbol):
+        f.write_once(folder/(symbol + ".json"), history[symbol])
+
+    def collect_fill(symbol):
+        # Preserve each first valid execution immediately, even if other
+        # orders are still waiting for a post-submission print.
+        collect(symbol)
+        archive(symbol)
+
+    pending = list(history)
+    latest = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        if phase is None:
+            list(pool.map(collect_fill, pending))
+            return f.now()
+        while pending:
+            latest.update(zip(pending, pool.map(collect, pending)))
+            # Check all timestamps at the same instant. A slow retry for one name
+            # can cause a previously valid mark for a different name to age out.
+            at = f.now()
+            until = f.stamp(at)
+            if until >= deadline:
+                break
+            pending = [s for s, ts in latest.items() if ts is not None
+                       and until - ts > limit and len(history[s]) < len(DELAYS)]
+    for symbol in history:
+        archive(symbol)
+    return at
 
 
-def batch(folder, symbols, day, since, deadline, until, *, after=None, actions_for=None):
-    """Recompute prices from retained evidence. Missing or expired prints cannot execute."""
+def batch(folder, symbols, day, since, deadline, until, *, after=None, actions_for=None, phase=None):
+    """Replay the same freshness rules without requesting another price."""
+    limit = age_limit(phase, after)
     prices, actions = {}, {}
     for symbol in sorted(symbols):
         rows = f.read(folder/(symbol + ".json"))
@@ -127,11 +171,17 @@ def batch(folder, symbols, day, since, deadline, until, *, after=None, actions_f
             if received >= deadline:
                 continue
             try:
-                quote = read_print(symbol, day, row["data"], received, after=after)
+                quote = read_print(symbol, day, row["data"], received, after=after, phase=phase)
             except BAD_DATA:
                 continue
-            require(i == len(rows)-1, "Skipped a valid price")
-            if after is None and until - f.stamp(quote["at"]) > AGE:
+            printed = f.stamp(quote["at"])
+            if i+1 < len(rows):
+                # Never discard an eligible fill or choose a more favorable fresh
+                # quote. A replacement request is legal only after actual expiry.
+                require(phase is not None and f.stamp(rows[i+1]["requested"]) - printed > limit,
+                        "Skipped a valid price")
+                continue
+            if after is None and until - printed > limit:
                 continue
             prices[symbol] = quote
             if actions_for is not None:

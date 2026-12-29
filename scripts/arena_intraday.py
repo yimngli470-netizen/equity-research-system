@@ -16,6 +16,12 @@ POLICY = dict(entry_policy=purchase.VERSION, reviews_et=list(SLOTS), start_windo
               expires_seconds=int(quotes.EXPIRY.total_seconds()), closing_mark="regular session")
 
 
+# Keep the original intraday registration byte-identical for historical replay.
+QUOTE_POLICY = dict(research_max_age_seconds=int(quotes.RESEARCH_AGE.total_seconds()),
+                    max_age_seconds=POLICY["max_age_seconds"], expires_seconds=POLICY["expires_seconds"],
+                    attempts_per_symbol=len(quotes.DELAYS))
+
+
 def windows(day):
     opened, close = quotes.bounds(day)
     schedule = {s: opened.astimezone(f.NY).replace(hour=int(s[:2]), minute=int(s[2:])) for s in SLOTS}
@@ -152,21 +158,32 @@ def prepare(path, name, state, prior, start, record):
     require(slot_at(start["started"]) == (day, slot), "Wrong review window")
     names, deadline = symbols(state), cutoff(day, slot)
     if record:
+        start["quote_policy"] = QUOTE_POLICY
+    phase = None
+    if "quote_policy" in start:
+        require(start["quote_policy"] == QUOTE_POLICY, "Changed quote policy")
+        phase = "research"
+        deadline = min(deadline, windows(day)[slot] + timedelta(minutes=POLICY["start_window_minutes"]))
+    if record:
         f.write_once(path/"listings.json", market.fetch(market.DIRECTORY))
-        quotes.capture(path/"marks", names, day, since, deadline)
-        start["at"] = f.now()
+        start["at"] = quotes.capture(path/"marks", names, day, since, deadline, phase=phase)
     at = f.stamp(start["at"])
     require(since <= at and slot_at(start["at"]) == (day, slot), "Missed start window")
     directory = f.read(path/"listings.json")
     eligible = market.listings(directory, day, start["at"])
     pending = {o["symbol"] for o in state["pending"]}
-    marks, actions = quotes.batch(path/"marks", names, day, since, deadline, at, actions_for=pending)
-    require(set(marks) == names, "No current price for " + ", ".join(sorted(names-set(marks))))
+    marks, actions = quotes.batch(path/"marks", names, day, since, deadline, at,
+                                  actions_for=pending, phase=phase)
+    require(set(marks) == names, "No valid research price for " + ", ".join(sorted(names-set(marks))))
     begin(state, day, actions)
     for s, position in state["positions"].items():
         position["last_close"] = marks[s]["price"]
     book.audit(state)
     public = dict(session=day, slot_et=slot, as_of=start["at"], regular_quotes=marks)
+    if phase == "research":
+        public["research_max_age_seconds"] = QUOTE_POLICY["research_max_age_seconds"]
+        for mark in marks.values():
+            mark["age_seconds"] = (at - f.stamp(mark["at"])).total_seconds()
     job = managers.question(name, day, public, state, book.RULES, prior, slot=slot)
     # The original jobs are immutable. Only new requests include the tool guide.
     if record:
@@ -196,14 +213,15 @@ def plan(path, start, job, state, listed, record):
                  and (d["symbol"] in held or d["symbol"] in listed)}
     names = held | requested if requested else set()
     since = f.stamp(answered)
+    # Only the retry behavior changes here. Never size from a research snapshot.
+    phase = "sizing" if "quote_policy" in start else None
     if record:
-        quotes.capture(path/"sizing", names, day, since, deadline)
-        at = f.now()
+        at = quotes.capture(path/"sizing", names, day, since, deadline, phase=phase)
     else:
         at = saved["at"]
     committed = f.stamp(at)
     require(since <= committed < deadline, "Review expired")
-    marks, _ = quotes.batch(path/"sizing", names, day, since, deadline, committed)
+    marks, _ = quotes.batch(path/"sizing", names, day, since, deadline, committed, phase=phase)
     for s in held.intersection(marks):
         state["positions"][s]["last_close"] = marks[s]["price"]
     # A missing holding mark compromises percentage sizing. Exact exits can still proceed.
@@ -307,7 +325,7 @@ def process(path, name, state, prior, start, offer=None):
     return dict(session=day, slot=slot, eligible=len(listed), accounts={name:state}, managers={name:review})
 
 
-def replay(folder, name, row, states, memory, note, published):
+def replay(folder, name, row, states, memory, note, published, *, quotes_from=None):
     states[name] = deepcopy(states[name])
     require(row["head"] == note["heads"][name] and f.next_session(row["through"]) == note["first"],
             "Changed pre-switch portfolio")
@@ -329,6 +347,8 @@ def replay(folder, name, row, states, memory, note, published):
         day, slot = start["session"], start["slot"]
         require(path.name == day+"-"+slot and day >= note["first"] and start["previous"] == head
                 and start["manager"] == name, "Out-of-sequence review")
+        if quotes_from and slot != CLOSE:
+            require(("quote_policy" in start) == (day >= quotes_from), "Wrong quote policy for session")
         result = process(path, name, states[name], memory.get(name), start)
         require(result == f.read(path/"result.json"), "Portfolio replay mismatch")
         states[name] = result["accounts"][name]

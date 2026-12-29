@@ -130,6 +130,54 @@ class Intraday(unittest.TestCase):
     def entry(self, name, key="2026-12-16-1030"):
         return f.read(self.root/"portfolios"/name/"sessions"/key/"result.json")
 
+    def test_both_managers_receive_mark_ages_and_trade_only_on_later_data(self):
+        seen = set()
+        def feed(symbol, day, at):
+            data = self.print_feed(symbol, day, at)
+            if symbol in {"EXTRA","OTHER"} and symbol not in seen:
+                seen.add(symbol)
+                meta = data["chart"]["result"][0]["meta"]
+                meta["regularMarketTime"] -= 120
+                meta["regularMarketPrice"] = 98.
+            return data
+        self.request.side_effect = feed
+        result = arena.run("tick")
+        self.assertEqual(result["reviews"], {"astra":"accepted", "opus":"accepted"})
+        self.assertEqual(self.analyst.call_count,2)
+        for call in self.analyst.call_args_list:
+            job = call.args[1]
+            name = job["author"]
+            prompt = job["prompt"]
+            market = prompt["market"]
+            self.assertIn("15 minutes", prompt["assignment"])
+            self.assertEqual(market["research_max_age_seconds"],900)
+            own = "EXTRA" if name == "astra" else "OTHER"
+            mark = market["regular_quotes"][own]
+            self.assertGreaterEqual(mark["age_seconds"],120)
+            self.assertEqual(mark["age_seconds"],(f.stamp(market["as_of"])-f.stamp(mark["at"])).total_seconds())
+            self.assertEqual(prompt["portfolio"]["holdings"][own]["last_close"],98.)
+            session = self.entry(name)
+            self.assertEqual(session["managers"][name]["orders"][0]["reference"],101.)
+            self.assertEqual(session["accounts"][name]["events"][-1]["reference"],103.)
+        self.request.reset_mock()
+        self.assertEqual(arena.run("verify")["head"],result["head"])
+        self.request.assert_not_called()
+        self.assertEqual(self.analyst.call_count,2)
+
+    def test_research_eligible_quote_cannot_size_orders(self):
+        def feed(symbol, day, at):
+            data = self.print_feed(symbol, day, at)
+            data["chart"]["result"][0]["meta"]["regularMarketTime"] -= 70
+            return data
+        self.request.side_effect = feed
+        result = arena.run("tick")
+        self.assertEqual(result["reviews"], {"astra":"accepted","opus":"accepted"})
+        for name in arena.MODELS:
+            review = self.entry(name)["managers"][name]
+            self.assertEqual(review["orders"], [])
+            self.assertEqual(review["checks"][-1]["status"], "not_ordered")
+        self.assertEqual(self.analyst.call_count,2)
+
     def test_two_distinct_reviews_fills_and_model_free_close(self):
         am = arena.run("tick")
         self.assertEqual(am["reviews"],dict(astra="accepted", opus="accepted"),am["portfolios"])
@@ -202,7 +250,8 @@ class Intraday(unittest.TestCase):
             own = "EXTRA" if job["author"] == "astra" else "OTHER"
             self.assertEqual(set(prompt), {"portfolio", "assignment", "market", "rules", "output_schema", "research_tools"})
             self.assertEqual(prompt["research_tools"], live.managers.research.GUIDE)
-            self.assertEqual(set(prompt["market"]), {"session", "as_of", "slot_et", "regular_quotes"})
+            self.assertEqual(set(prompt["market"]), {"session", "as_of", "slot_et", "regular_quotes",
+                                                      "research_max_age_seconds"})
             self.assertEqual(set(prompt["market"]["regular_quotes"]), {own})
             self.assertEqual(set(prompt["portfolio"]), {"cash", "equity", "holdings", "recent_activity", "prior_review"})
             self.assertEqual(set(prompt["portfolio"]["holdings"]), {own})

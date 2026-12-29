@@ -92,6 +92,15 @@ BEFORE_OPUS_56 = {
 }
 
 
+REVIEW_QUOTES = "review-quotes.json"
+BEFORE_REVIEW_QUOTES = {
+    "paper_arena.py": "85c89bbae2a12eeae24dbb9f6b3301cae81404e42cc4cbb3261414936fbcb05b",
+    "arena_quotes.py": "5de9a04449c7aa8ad80bc45cc8eefa5101396d0e782e04804f6c421f4df3ed81",
+    "arena_intraday.py": "54a12e533dd18baf26f0c505644071fd067731e00af5fb8d789edf1274a21488",
+    "arena_managers.py": "06407d80fb0560fe5bb8a7b9cf97730501478b9cab23439508a29b24e782b672",
+}
+
+
 def check_opus_window(change):
     # Both decision windows must have ended. The mechanical closing mark
     # can still run on its normal schedule after this switch.
@@ -117,7 +126,13 @@ def transport_protocol(protocol, origin, installing, filename=ASTRA_TRANSPORT):
             raise ValueError("Missing Opus 5.6 registration")
         return protocol, None
     require(not installing or not path.exists(), "Transport already registered")
-    if filename == OPUS_56:
+    if filename == REVIEW_QUOTES:
+        # The original manifest predates the model upgrade. Keep the upgraded
+        # model in the new receipt and in the check against its predecessor.
+        protocol = dict(protocol, models=models_on(OPUS_56_FIRST))
+        prior = dict(protocol, source={**protocol["source"], **BEFORE_REVIEW_QUOTES})
+        predecessor, label = OPUS_56, "review quotes"
+    elif filename == OPUS_56:
         require(protocol["first"] < OPUS_56_FIRST, "Opus 5.6 already active at registration")
         prior = dict(protocol, source={**protocol["source"], **BEFORE_OPUS_56}, models=MODELS)
         protocol = dict(protocol, models=models_on(OPUS_56_FIRST))
@@ -141,6 +156,10 @@ def transport_protocol(protocol, origin, installing, filename=ASTRA_TRANSPORT):
         require(receipt["after"] == receipt["through"]+"-close"
                 and stamp(receipt["at"]) >= stamp(f.session_times(receipt["through"])["decision_time_utc"]),
                 "Changed "+label+" registration")
+    if filename == REVIEW_QUOTES:
+        require(receipt["policy"] == intraday.QUOTE_POLICY
+                and receipt["effective"] == f.next_session(receipt["through"]),
+                "Changed review quote policy or effective date")
     return prior, receipt
 
 
@@ -162,6 +181,11 @@ def activate_transport(protocol, origin, rows, expected, filename=ASTRA_TRANSPOR
         require(day and all(r["through"] == day and r.get("as_of") == day+"-close" for r in rows.values()),
                 "Register the research update after both closing marks")
         change = dict(protocol=protocol, previous=expected, heads=heads, through=day, after=day+"-close", at=f.now())
+        if filename == REVIEW_QUOTES:
+            change.update(protocol=dict(protocol, models=models_on(OPUS_56_FIRST)),
+                          policy=intraday.QUOTE_POLICY, effective=f.next_session(day))
+            for name, row in rows.items():
+                check_transport_boundary(name, row, change)
     f.model.publish(ROOT/filename, change)
     return transport_protocol(protocol, origin, False, filename)[1]
 
@@ -550,7 +574,10 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
     installing = command == "astra-transport"
     adding_tools = command == "research-tools"
     upgrading = command == "opus-56"
-    research_protocol, opus = transport_protocol(protocol, origin, upgrading, OPUS_56)
+    pricing = command == "review-quotes"
+    before_pricing, quote_change = transport_protocol(protocol, origin, pricing, REVIEW_QUOTES)
+    research_protocol, opus = transport_protocol(before_pricing, origin, upgrading, OPUS_56)
+    require(not (pricing or quote_change) or opus, "Missing predecessor for review quotes")
     previous, tools = transport_protocol(research_protocol, origin, adding_tools, RESEARCH_TOOLS)
     require(not (upgrading or opus) or (active and tools), "Missing Arena research registration")
     registered, transport = transport_protocol(previous, origin, installing)
@@ -564,8 +591,9 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
             require(row["days"][:len(prior_days)] == prior_days, "Previously published decision missing")
             if note:
                 intraday.replay(ROOT/"portfolios"/name, name, row, account, history, note,
-                                published.get(name, {}))
-                for change in (transport, tools, opus):
+                                published.get(name, {}),
+                                quotes_from=quote_change["effective"] if quote_change else None)
+                for change in (transport, tools, opus, quote_change):
                     if change:
                         check_transport_boundary(name, row, change)
             summary[name], states[name], memory[name] = row, account, history
@@ -576,8 +604,10 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
 
     for k in MODELS:
         verify(k)
-    if upgrading or adding_tools or installing:
-        if upgrading:
+    if pricing or upgrading or adding_tools or installing:
+        if pricing:
+            quote_change = activate_transport(protocol, origin, summary, expected_head, REVIEW_QUOTES)
+        elif upgrading:
             opus = activate_transport(protocol, origin, summary, expected_head, OPUS_56)
         elif adding_tools:
             tools = activate_transport(protocol, origin, summary, expected_head, RESEARCH_TOOLS)
@@ -632,15 +662,16 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
             comparisons = {"unavailable": str(exc)[:180]}
     result = {"register":"registered", "isolate":"isolated", "intraday":"activated",
               "entry-policy":"activated", "astra-transport":"activated", "research-tools":"activated",
-              "opus-56":"activated"}.get(command, "verified")
+              "opus-56":"activated", "review-quotes":"activated"}.get(command, "verified")
     if command == "tick":
         result = "recorded" if "recorded" in status.values() else next(iter(status.values()), "blocked")
     if any(r.get("gap") or r.get("blocked") or r.get("error") for r in summary.values()):
         result = "partial"
     return dict(status=result, head=head, first_close=reg["first"], through=through,
-                intraday=intraday.POLICY if note else None, astra_transport_amended=bool(transport),
+                intraday=dict(intraday.POLICY, **intraday.QUOTE_POLICY) if note else None, astra_transport_amended=bool(transport),
                 research_tools=bool(tools or link["protocol"] == protocol),
                 opus_56_effective=opus["effective"] if opus else None,
+                review_quotes_effective=quote_change["effective"] if quote_change else None,
                 models=models_on(stamp(f.now()).astimezone(f.NY).date().isoformat()),
                 next_open=f.next_session(through) if through else None, missed=projection["missed"],
                 accounts={k:dict(equity=f.equity(v[k]), pending=len(v[k]["pending"]))
@@ -650,7 +681,7 @@ def run_portfolios(command, reg, parent, initial, prior, old_days, link, manager
                 portfolios=summary, actions=status, benchmarks=comparisons)
 
 
-PORTFOLIO_UPDATES = ("intraday", "entry-policy", "astra-transport", "research-tools", "opus-56")
+PORTFOLIO_UPDATES = ("intraday", "entry-policy", "astra-transport", "research-tools", "opus-56", "review-quotes")
 UPDATES = ("assume-dec17", "separate", "isolate", *PORTFOLIO_UPDATES)
 
 
@@ -660,7 +691,7 @@ def run(command, expected_head=None, manager=None):
     if command == "preview":
         return dict(status="preview", registered=manifest.exists(),
                     models=models_on(stamp(f.now()).astimezone(f.NY).date().isoformat()),
-                    intraday=intraday.POLICY if (ROOT/"intraday.json").exists() else None,
+                    intraday=dict(intraday.POLICY, **intraday.QUOTE_POLICY) if (ROOT/"intraday.json").exists() else None,
                     window=intraday.slot_at(f.now()) if (ROOT/"intraday.json").exists() else None,
                     eligible_close=None if (ROOT/"intraday.json").exists() else session,
                     rules=book.RULES, benchmarks=PASSIVE)

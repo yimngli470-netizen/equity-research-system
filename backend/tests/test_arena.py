@@ -250,7 +250,7 @@ class ArenaView(unittest.TestCase):
         origin = arena.digest(link)
         old = {k:arena.digest(dict(previous=origin,manager=k)) for k in arena.MANAGERS}
         note = dict(heads=old, previous=arena.digest(dict(previous=origin,heads=old)), first=self.days[2],
-                    policy=dict(reviews_et=["1030","1430"]), protocol=self.reg)
+                    policy=dict(reviews_et=["1030","1430"], max_age_seconds=60, expires_seconds=90), protocol=self.reg)
         receipt("intraday.json",note)
         rows = {k:dict(head=arena.digest(dict(previous=v,intraday=arena.digest(note),manager=k)),
                        through=self.days[1], last_review=self.days[1], days=[], slots=[], missed=[])
@@ -320,6 +320,18 @@ class ArenaView(unittest.TestCase):
         self.assertEqual(v["dates"][-1],self.days[2])
         self.assertEqual(v["books"]["astra"]["equity"],106000)
         self.assertNotIn("current",v["managers"]["astra"])
+        self.assertNotIn("research_max_age_seconds",v["intraday"])
+        heads = {k:r["head"] for k,r in rows.items()}
+        pricing = dict(heads=heads,previous=arena.digest(dict(previous=origin,heads=heads)),
+                       through=self.days[2],after=self.days[2]+"-close",effective=self.days[3],
+                       policy=dict(research_max_age_seconds=900,max_age_seconds=60,expires_seconds=90))
+        receipt("review-quotes.json",pricing)
+        self.assertEqual(view()["intraday"]["research_max_age_seconds"],900)
+        self.assertEqual(view()["intraday"]["review_quotes_effective"],self.days[3])
+        self.assertEqual(view()["intraday"]["max_age_seconds"],60)
+        receipt("review-quotes.json",dict(pricing,policy=dict(pricing["policy"],max_age_seconds=900)))
+        self.assertEqual(view()["phase"],"unavailable")
+        receipt("review-quotes.json",pricing)
         store(afternoon/"result.json",{})
         self.assertEqual(set(view()["managers"]),{"opus"})
 

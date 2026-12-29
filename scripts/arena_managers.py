@@ -60,7 +60,14 @@ future data. Cite sources you actually used. You can hold or change your portfol
 independently at each review.
 """
 
-INTRADAY_MANDATE = RESEARCH + INTRADAY_MARKET + OUTPUT + """The simulator sizes whole
+REVIEW_MARKET = """This review takes place during the regular US session. Holdings' last_close
+fields are research estimates. Each regular_quotes entry gives the trade timestamp
+(at, UTC) and age_seconds as of market.as_of. These prices can be up to 15 minutes
+old. Verify current prices independently and cite sources you actually used. Do not
+use future data. You can hold or change your portfolio independently at each review.
+"""
+
+INTRADAY_EXECUTION = """The simulator sizes whole
 shares using fresh prices after your answer. It records the instructions before
 observing new regular-session prices for paper fills. Sales precede buys, subject
 to costs and cash. Stale orders expire. Twice-daily reviews do not require trading.
@@ -90,7 +97,8 @@ def question(name, day, market, state, cfg, previous, *, slot=None):
         # Original next-open requests must still reproduce byte for byte.
         decision["properties"]["entry"] = entries.SCHEMA
         decision["required"].append("entry")
-        prompt["assignment"] = INTRADAY_MANDATE + entries.MANDATE
+        context = REVIEW_MARKET if "research_max_age_seconds" in market else INTRADAY_MARKET
+        prompt["assignment"] = RESEARCH + context + OUTPUT + INTRADAY_EXECUTION + entries.MANDATE
     return dict(kind="independent-web-v1", run_id=str(uuid5(NAMESPACE_URL, f"paper-arena/013/{day}/{name}")),
                 author=name, model=model, effort=f.model.EFFORT, schema=schema, prompt=prompt)
 
